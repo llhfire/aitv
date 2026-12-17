@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/bootstrap"
+	"infinite-canvas/backend/internal/commerce"
 	"infinite-canvas/backend/internal/creativestudio"
 	"infinite-canvas/backend/internal/handler"
 
@@ -35,10 +36,10 @@ import (
 // PreviewOptions configures the optional isolated multi-tenant canvas assistant.
 type PreviewOptions struct {
 	EnableCanvasAgent    bool
-	AgentHostDir         string // optional; empty reads CREATIVE_AGENT_HOST_DIR or probes ./agent-host
-	AgentHostRemoteURL   string // optional test injection: existing/mock multi-tenant agent-host
-	AgentHostRemoteToken string // optional test injection: expected remote agent-host token
-	ProdMode             bool   // production mode: reject loopback HTTP origins and enforce secure session cookies
+	AgentHostDir         string   // optional; empty reads CREATIVE_AGENT_HOST_DIR or probes ./agent-host
+	AgentHostRemoteURL   string   // optional test injection: existing/mock multi-tenant agent-host
+	AgentHostRemoteToken string   // optional test injection: expected remote agent-host token
+	ProdMode             bool     // production mode: reject loopback HTTP origins and enforce secure session cookies
 	TaskDB               *gorm.DB // optional shared database pool for canvas tasks (PostgreSQL mode)
 }
 
@@ -89,6 +90,13 @@ func OpenWithOptions(ctx context.Context, store *creativestudio.Store, origin, c
 	s := &Server{
 		accounts: accounts, store: store, host: u.Host, origin: u.Scheme + "://" + u.Host,
 		modelKeyDir: filepath.Join(filepath.Dir(canvasDir), "model-keys"), agentHostToken: agentHostToken,
+	}
+	if db := store.DB(); db != nil {
+		commerceStore := commerce.NewStore(db)
+		if err := commerceStore.Migrate(); err != nil {
+			return nil, errors.New("带货工作台存储初始化失败")
+		}
+		s.commerceStore = commerceStore
 	}
 	if agentHostToken != "" {
 		if err := s.startInternalOps(); err != nil {
@@ -150,7 +158,9 @@ func (s *Server) InternalOpsBaseURL() string {
 
 func (s *Server) startInternalOps() error {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil { return errors.New("无法启动内部助手回调监听") }
+	if err != nil {
+		return errors.New("无法启动内部助手回调监听")
+	}
 	server := &http.Server{Handler: http.HandlerFunc(s.serveInternalOps), ReadHeaderTimeout: 10 * time.Second}
 	s.internalOpsBaseURL = "http://" + listener.Addr().String()
 	s.internalOpsServer = server
@@ -159,8 +169,12 @@ func (s *Server) startInternalOps() error {
 }
 
 func (s *Server) stopInternalOps(ctx context.Context) {
-	if s.internalOpsServer == nil { return }
-	if ctx == nil { ctx = context.Background() }
+	if s.internalOpsServer == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	shutdownCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	_ = s.internalOpsServer.Shutdown(shutdownCtx)
@@ -213,7 +227,9 @@ func (s *Server) serveInternalOps(w http.ResponseWriter, r *http.Request) {
 
 func disabledInternalOp(clean string) bool {
 	rest, ok := strings.CutPrefix(clean, "/api/ops/")
-	if !ok || rest == "" || strings.Contains(rest, "/") { return false }
+	if !ok || rest == "" || strings.Contains(rest, "/") {
+		return false
+	}
 	return disabledAgentOperations[rest]
 }
 
@@ -224,7 +240,9 @@ func (s *Server) resolveAssistantRuntimeAuth(ctx context.Context, _ string) (map
 	for _, stage := range verifiedAssistantTextStages {
 		resolved, err := s.store.ResolveStageModel(ctx, s.modelKeyDir, stage)
 		if err != nil {
-			if errors.Is(err, creativestudio.ErrModelUnverified) { continue }
+			if errors.Is(err, creativestudio.ErrModelUnverified) {
+				continue
+			}
 			return nil, err
 		}
 		return map[string]any{
@@ -237,10 +255,14 @@ func (s *Server) resolveAssistantRuntimeAuth(ctx context.Context, _ string) (map
 }
 
 func (s *Server) assistantModelSummary(ctx context.Context) map[string]any {
-	if s == nil || s.store == nil { return nil }
+	if s == nil || s.store == nil {
+		return nil
+	}
 	for _, stage := range verifiedAssistantTextStages {
 		resolved, err := s.store.ResolveStageModel(ctx, s.modelKeyDir, stage)
-		if err != nil { continue }
+		if err != nil {
+			continue
+		}
 		return map[string]any{
 			"id": resolved.Model, "channelId": "creative-managed",
 			"channelName": "平台托管模型", "stage": resolved.Stage,

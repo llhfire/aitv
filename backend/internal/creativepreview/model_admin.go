@@ -16,10 +16,11 @@ type modelPageData struct {
 	CSRF, Notice string
 	Stages       []creativestudio.StageSummary
 	Prices       []creativestudio.PriceSummary
+	External     []creativestudio.ExternalConfigSummary
 }
 
 func (s *Server) serveModelAdmin(w http.ResponseWriter, r *http.Request) bool {
-	if r.URL.Path != "/admin/models" && r.URL.Path != "/admin/models/save" && r.URL.Path != "/admin/models/verify" && r.URL.Path != "/admin/models/price" {
+	if r.URL.Path != "/admin/models" && r.URL.Path != "/admin/models/save" && r.URL.Path != "/admin/models/verify" && r.URL.Path != "/admin/models/price" && r.URL.Path != "/admin/models/external" {
 		return false
 	}
 	if s.modelKeyDir == "" {
@@ -60,11 +61,16 @@ func (s *Server) serveModelAdmin(w http.ResponseWriter, r *http.Request) bool {
 			http.Error(w, "配置暂不可用", 500)
 			return true
 		}
-		notices := map[string]string{"saved": "配置已保存，请验证模型后再使用。", "verified": "模型验证成功。", "priced": "阶段积分已保存。", "price-failed": "积分设置失败，请检查金额。", "save-failed": "保存失败，请检查阶段、模型、HTTPS 地址与密钥。", "verify-failed": "验证失败，请检查服务地址、密钥和模型目录。", "expired": "页面已过期，请刷新后重试。"}
+		external, err := s.store.ListExternalConfigs(r.Context(), account.ID)
+		if err != nil {
+			http.Error(w, "配置暂不可用", 500)
+			return true
+		}
+		notices := map[string]string{"saved": "配置已保存，请验证模型后再使用。", "verified": "模型验证成功。", "priced": "阶段积分已保存。", "price-failed": "积分设置失败，请检查金额。", "save-failed": "保存失败，请检查阶段、模型、HTTPS 地址与密钥。", "verify-failed": "验证失败，请检查服务地址、密钥和模型目录。", "external-saved": "外部数据接口配置已保存。", "external-failed": "保存失败，请检查接口类型、HTTPS 地址与密钥。", "expired": "页面已过期，请刷新后重试。"}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Frame-Options", "DENY")
-		_ = modelTemplate.Execute(w, modelPageData{CSRF: csrf, Notice: notices[r.URL.Query().Get("notice")], Stages: stages, Prices: prices})
+		_ = modelTemplate.Execute(w, modelPageData{CSRF: csrf, Notice: notices[r.URL.Query().Get("notice")], Stages: stages, Prices: prices, External: external})
 		return true
 	}
 	if r.Method != http.MethodPost || r.URL.Path == "/admin/models" {
@@ -89,6 +95,20 @@ func (s *Server) serveModelAdmin(w http.ResponseWriter, r *http.Request) bool {
 	token := r.PostForm["csrf"]
 	if err != nil || len(cookie.Value) != 64 || len(token) != 1 || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(token[0])) != 1 {
 		http.Redirect(w, r, "/admin/models?notice=expired", http.StatusSeeOther)
+		return true
+	}
+	if r.URL.Path == "/admin/models/external" {
+		provider := r.PostForm["provider"]
+		if len(provider) != 1 {
+			http.Error(w, "请求格式错误", http.StatusBadRequest)
+			return true
+		}
+		err = s.store.SaveExternalConfig(r.Context(), account.ID, s.modelKeyDir, strings.TrimSpace(provider[0]), r.PostForm.Get("endpoint"), r.PostForm.Get("key"))
+		notice := "external-saved"
+		if err != nil {
+			notice = "external-failed"
+		}
+		http.Redirect(w, r, "/admin/models?notice="+notice, http.StatusSeeOther)
 		return true
 	}
 	stage := r.PostForm["stage"]

@@ -94,11 +94,20 @@ type Store struct {
 func NewStore(db *gorm.DB) *Store {
 	return &Store{db: db, now: func() time.Time { return time.Now().UTC() }}
 }
+
+// DB exposes the underlying metadata database handle so sibling domain stores
+// (such as the commerce workbench) can share the same workspace database.
+func (s *Store) DB() *gorm.DB {
+	if s == nil {
+		return nil
+	}
+	return s.db
+}
 func (s *Store) Migrate() error {
 	if s == nil || s.db == nil {
 		return ErrInvalid
 	}
-	return s.db.AutoMigrate(&Account{}, &Session{}, &Audit{}, &Ledger{}, &GenerationReservation{}, &StageModel{}, &StagePrice{}, &bootstrapGuard{}, &legacyImport{}, &LegacyLedger{}, &LegacyAudit{})
+	return s.db.AutoMigrate(&Account{}, &Session{}, &Audit{}, &Ledger{}, &GenerationReservation{}, &StageModel{}, &StagePrice{}, &ExternalConfig{}, &bootstrapGuard{}, &legacyImport{}, &LegacyLedger{}, &LegacyAudit{})
 }
 func NormalizeUsername(s string) string {
 	return strings.ToLower(strings.TrimSpace(norm.NFKC.String(s)))

@@ -97,7 +97,7 @@ func TestAccountAndCanvasRequestsAreIsolated(t *testing.T) {
 	if canvasPage.Code != 200 || !strings.Contains(canvasPage.Body.String(), `/static/app.js`) || !strings.Contains(canvasPage.Header().Get("Content-Security-Policy"), "'strict-dynamic'") {
 		t.Fatalf("canvas page: %d %s", canvasPage.Code, canvasPage.Body)
 	}
-	for _, path := range []string{"/studio/oneclick", "/studio/marketing", "/studio/drama", "/studio/skit", "/studio/reference", "/studio/tools", "/tasks", "/library", "/archive"} {
+	for _, path := range []string{"/studio/oneclick", "/studio/marketing", "/studio/drama", "/studio/skit", "/studio/reference", "/studio/tools", "/studio/commerce", "/studio/commerce/demo-canvas", "/tasks", "/library", "/archive"} {
 		if res := request("GET", path, nil, nil, ""); res.Code != 303 {
 			t.Fatalf("anonymous workspace page %s: %d", path, res.Code)
 		}

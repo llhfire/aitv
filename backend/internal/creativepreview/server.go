@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"infinite-canvas/backend/internal/bootstrap"
+	"infinite-canvas/backend/internal/commerce"
 	"infinite-canvas/backend/internal/creativestudio"
 )
 
@@ -35,6 +36,8 @@ type Server struct {
 	tasks              *canvasTaskManager
 	taskUpstreamClient *http.Client
 	taskMediaClient    *http.Client
+	commerceStore      *commerce.Store
+	commerceHTTPClient *http.Client
 }
 
 // Open mounts only the verified canvas-document endpoints on an isolated
@@ -314,6 +317,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.serveCreativeTools(w, r) {
+		return
+	}
+	if s.serveCommerce(w, r) {
 		return
 	}
 	if allowedCanvasRequest(r) {

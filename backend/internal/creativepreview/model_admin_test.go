@@ -146,3 +146,116 @@ func TestModelAdminRequiresAdminOriginAndCSRF(t *testing.T) {
 		t.Fatal("price api did not save")
 	}
 }
+
+func TestModelAdminExternalConfigSavesEncryptedKeyWithoutEcho(t *testing.T) {
+	root := t.TempDir()
+	db, err := database.Open(database.Config{Driver: "sqlite", DSN: filepath.Join(root, "accounts.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := db.DB()
+	defer raw.Close()
+	ctx := context.Background()
+	store := creativestudio.NewStore(db)
+	if err = store.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.BootstrapAdmin(ctx, "admin@example.test", "canvas-task-fixture-pass-2026"); err != nil {
+		t.Fatal(err)
+	}
+	token, admin, err := store.Login(ctx, "admin@example.test", "canvas-task-fixture-pass-2026", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.CreateAccount(ctx, admin.ID, "user@example.test", "{{SECRET_k3fxqj7m}}"); err != nil {
+		t.Fatal(err)
+	}
+	user, _, err := store.Login(ctx, "user@example.test", "{{SECRET_k3fxqj7m}}", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TIKHUB_TOKEN", "")
+	t.Setenv("JUSTONE_TOKEN", "")
+	s := &Server{store: store, host: "localhost:8896", origin: "http://localhost:8896", modelKeyDir: filepath.Join(root, "keys")}
+	csrf := strings.Repeat("c", 64)
+	request := func(method, path, auth, origin string, values url.Values) *httptest.ResponseRecorder {
+		body := ""
+		if values != nil {
+			body = values.Encode()
+		}
+		req := httptest.NewRequest(method, "http://localhost:8896"+path, strings.NewReader(body))
+		if values != nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if auth != "" {
+			req.AddCookie(&http.Cookie{Name: "creative_session", Value: auth})
+		}
+		req.AddCookie(&http.Cookie{Name: "creative_preview_csrf", Value: csrf})
+		rec := httptest.NewRecorder()
+		if !s.serveModelAdmin(rec, req) {
+			t.Fatal("not handled")
+		}
+		return rec
+	}
+	page := request("GET", "/admin/models", token, "", nil)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "外部数据接口配置（带货选品）") ||
+		!strings.Contains(page.Body.String(), "TikHub") || !strings.Contains(page.Body.String(), "JustOneAPI") ||
+		!strings.Contains(page.Body.String(), "未配置") {
+		t.Fatalf("external panel missing: %d %s", page.Code, page.Body)
+	}
+	const tikhubSecret = "tikhub-admin-secret-value"
+	form := url.Values{"csrf": {csrf}, "provider": {"tikhub"}, "endpoint": {"https://api.example.test"}, "key": {tikhubSecret}}
+	if r := request("POST", "/admin/models/external", user, "http://localhost:8896", form); r.Code != http.StatusForbidden {
+		t.Fatal("non-admin saved external config")
+	}
+	if r := request("POST", "/admin/models/external", token, "http://evil.example", form); r.Code != http.StatusForbidden {
+		t.Fatal("foreign origin saved external config")
+	}
+	badCSRF := url.Values{}
+	for key, values := range form {
+		badCSRF[key] = append([]string(nil), values...)
+	}
+	badCSRF.Set("csrf", strings.Repeat("d", 64))
+	if r := request("POST", "/admin/models/external", token, "http://localhost:8896", badCSRF); r.Code != http.StatusSeeOther || !strings.Contains(r.Header().Get("Location"), "expired") {
+		t.Fatal("bad csrf accepted for external config")
+	}
+	if r := request("POST", "/admin/models/external", token, "http://localhost:8896", url.Values{"csrf": {csrf}, "provider": {"tikhub"}, "endpoint": {""}, "key": {""}}); r.Code != http.StatusSeeOther || !strings.Contains(r.Header().Get("Location"), "external-failed") {
+		t.Fatal("missing initial key accepted")
+	}
+	if r := request("POST", "/admin/models/external", token, "http://localhost:8896", url.Values{"csrf": {csrf}, "provider": {"unknown"}, "endpoint": {""}, "key": {"some-key"}}); r.Code != http.StatusSeeOther || !strings.Contains(r.Header().Get("Location"), "external-failed") {
+		t.Fatal("unknown provider accepted")
+	}
+	if r := request("POST", "/admin/models/external", token, "http://localhost:8896", form); r.Code != http.StatusSeeOther || !strings.Contains(r.Header().Get("Location"), "external-saved") {
+		t.Fatalf("external save failed: %d %s", r.Code, r.Body)
+	}
+	page = request("GET", "/admin/models", token, "", nil)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "已配置（数据库）") || !strings.Contains(page.Body.String(), "https://api.example.test") {
+		t.Fatalf("external saved state missing: %s", page.Body)
+	}
+	if strings.Contains(page.Body.String(), tikhubSecret) {
+		t.Fatal("external secret echoed in admin page")
+	}
+	resolved, err := store.ResolveExternalConfig(ctx, s.modelKeyDir, "tikhub")
+	if err != nil || resolved.Token != tikhubSecret || resolved.Endpoint != "https://api.example.test" {
+		t.Fatalf("external config not persisted: %#v %v", resolved, err)
+	}
+	t.Setenv("JUSTONE_TOKEN", "justone-env-secret-value")
+	page = request("GET", "/admin/models", token, "", nil)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "已配置（环境变量）") {
+		t.Fatalf("env source state missing: %s", page.Body)
+	}
+	if strings.Contains(page.Body.String(), "justone-env-secret-value") {
+		t.Fatal("env external secret echoed in admin page")
+	}
+	keepKey := url.Values{"csrf": {csrf}, "provider": {"tikhub"}, "endpoint": {"https://proxy.example.test"}, "key": {""}}
+	if r := request("POST", "/admin/models/external", token, "http://localhost:8896", keepKey); r.Code != http.StatusSeeOther || !strings.Contains(r.Header().Get("Location"), "external-saved") {
+		t.Fatal("empty key did not preserve existing credential")
+	}
+	resolved, err = store.ResolveExternalConfig(ctx, s.modelKeyDir, "tikhub")
+	if err != nil || resolved.Token != tikhubSecret || resolved.Endpoint != "https://proxy.example.test" {
+		t.Fatalf("empty key overwrote credential or endpoint: %#v %v", resolved, err)
+	}
+}

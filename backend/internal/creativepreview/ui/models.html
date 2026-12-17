@@ -23,4 +23,13 @@
  </section></div>
  <section class="panel"><h2 id="price-heading">设置阶段积分</h2><p class="muted">每个步骤使用运营设置的积分，未设置的步骤不会启动。设为 0 表示免费。</p>
  <form method="post" action="/admin/models/price" aria-labelledby="price-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="price-stage">生成阶段</label><select id="price-stage" name="stage" required>{{range .Prices}}<option value="{{.Stage}}">{{.Label}}{{if .Configured}}（当前 {{.Amount}} 积分）{{else}}（未设置）{{end}}</option>{{end}}</select><label for="stage-price">每次积分</label><input id="stage-price" name="amount" type="number" min="0" max="1000000000" step="1" required><button type="submit">保存积分</button></form></section>
+ <section class="panel" aria-labelledby="external-heading"><h2 id="external-heading">外部数据接口配置（带货选品）</h2><p class="muted">用于带货工作台的抖音分享链接商品解析（TikHub 获取视频挂车信息，JustOneAPI 获取商品 SKU 详情）。密钥加密保存在服务端，不会在页面回显。</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="external-caption"><table><caption id="external-caption">外部数据接口配置状态</caption><thead><tr><th scope="col">接口</th><th scope="col">提供方</th><th scope="col">状态</th><th scope="col">服务地址</th></tr></thead><tbody>
+  {{range .External}}<tr><th scope="row">{{.Label}}</th><td>{{.Provider}}</td><td>{{if eq .Source "db"}}已配置（数据库）{{else if eq .Source "env"}}已配置（环境变量）{{else}}未配置{{end}}</td><td>{{if .Endpoint}}{{.Endpoint}}{{else}}—{{end}}</td></tr>{{end}}
+  </tbody></table></div>
+  <form method="post" action="/admin/models/external" aria-labelledby="external-save-heading"><h3 id="external-save-heading">保存外部接口配置</h3><input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label for="external-provider">外部接口</label><select id="external-provider" name="provider" required>{{range .External}}<option value="{{.Provider}}">{{.Label}}</option>{{end}}</select>
+  <label for="external-endpoint">服务地址（可选）</label><input id="external-endpoint" name="endpoint" type="url" maxlength="512" autocapitalize="none" spellcheck="false" aria-describedby="external-endpoint-help"><p id="external-endpoint-help" class="hint">留空使用默认地址；自建代理需填写 HTTPS 基础地址。</p>
+  <label for="external-key">服务密钥</label><input id="external-key" name="key" type="password" autocomplete="off" maxlength="4096" aria-describedby="external-key-help"><p id="external-key-help" class="hint">首次配置必填；已配置时留空可保留原密钥。</p>
+  <button type="submit">保存外部接口配置</button></form></section>
 </main></body></html>
