@@ -1,0 +1,98 @@
+name: beeftv-tools
+
+# Optional Batch 2/3 open-source media sidecars for local/operator use.
+#
+# Commercial license boundaries (verify upstream LICENSE and model cards before
+# any commercial deployment; record pinned image digests and model licenses):
+# - Included:
+#   - speaches (MIT)       OpenAI-compatible local ASR service
+#   - audio-separator (MIT) vocal/instrumental separation
+#   - IOPaint (Apache-2.0) inpainting UI/API using LaMa model weights
+#   - MoneyPrinterTurbo (MIT) short-video generation toolbox
+# - Explicitly excluded and must NOT be added to commercial stacks:
+#   - RMBG-2.0 (CC BY-NC 4.0, non-commercial background removal)
+#   - ProPainter (non-commercial license, video inpainting)
+# - Wrapper code licenses do not automatically cover model weights or datasets;
+#   check each model card and pin verified image tags/digests.
+#
+# All ports bind to 127.0.0.1 only. Never expose these sidecars to the public
+# internet. No credentials are hardcoded; inject any provider keys via .env.
+
+services:
+  speaches:
+    image: ${SPEACHES_IMAGE:-ghcr.io/speaches-ai/speaches:latest-cpu}
+    profiles: ["tools"]
+    environment:
+      # Optional Hugging Face token / model overrides may be supplied via .env.
+      HF_TOKEN: ${HF_TOKEN:-}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${SPEACHES_PORT:-8000}:8000"
+    volumes:
+      - speaches-cache:/home/ubuntu/.cache/huggingface/hub
+    mem_limit: ${SPEACHES_MEM_LIMIT:-4g}
+    stop_grace_period: 30s
+    networks:
+      - tools
+    restart: unless-stopped
+
+  audio-separator:
+    image: ${AUDIO_SEPARATOR_IMAGE:-ghcr.io/beveradb/audio-separator:latest}
+    profiles: ["tools"]
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${AUDIO_SEPARATOR_PORT:-7865}:7865"
+    volumes:
+      - audio-separator-models:/models
+      - audio-separator-input:/input
+      - audio-separator-output:/output
+    mem_limit: ${AUDIO_SEPARATOR_MEM_LIMIT:-4g}
+    stop_grace_period: 30s
+    networks:
+      - tools
+    restart: unless-stopped
+
+  iopaint:
+    image: ${IOPAINT_IMAGE:-docker.io/sanster/iopaint:latest}
+    profiles: ["tools"]
+    # LaMa is the Apache-2.0 inpainting model; do not switch to non-commercial models here.
+    command: ["iopaint", "start", "--model=lama", "--device=cpu", "--host=0.0.0.0", "--port=8080"]
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${IOPAINT_PORT:-8080}:8080"
+    volumes:
+      - iopaint-cache:/root/.cache
+    mem_limit: ${IOPAINT_MEM_LIMIT:-4g}
+    stop_grace_period: 30s
+    networks:
+      - tools
+    restart: unless-stopped
+
+  moneyprinter-turbo:
+    image: ${MONEYPRINTER_IMAGE:-docker.io/harry0703/moneyprinterturbo:latest}
+    profiles: ["tools"]
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${MONEYPRINTER_PORT:-8501}:8501"
+    volumes:
+      - moneyprinter-storage:/MoneyPrinterTurbo/storage
+    mem_limit: ${MONEYPRINTER_MEM_LIMIT:-4g}
+    stop_grace_period: 30s
+    networks:
+      - tools
+    restart: unless-stopped
+
+volumes:
+  speaches-cache:
+  audio-separator-models:
+  audio-separator-input:
+  audio-separator-output:
+  iopaint-cache:
+  moneyprinter-storage:
+
+networks:
+  tools:
+    driver: bridge

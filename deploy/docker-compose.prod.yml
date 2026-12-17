@@ -1,0 +1,170 @@
+name: beeftv-prod
+
+# Full production stack: Caddy (public 80/443) -> API (internal :8080),
+# isolated Media Worker (internal :8090), and PostgreSQL 16 (internal :5432).
+#
+# Every credential is read from the environment / deploy/.env at deploy time.
+# Do not commit .env, .settings-key, TOS keys, or generated credentials.
+# This file deliberately does NOT set CANVAS_STRICT_FAKE_IP_DOH (Fake-IP DoH is
+# for local development only and must not be used in production).
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      SAAS_DOMAIN: ${SAAS_DOMAIN:?set SAAS_DOMAIN to the public domain}
+    ports:
+      # Only Caddy publishes host ports. API, Media Worker, and PostgreSQL stay
+      # on Docker networks and must never be exposed to the public internet.
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - edge
+    restart: unless-stopped
+
+  api:
+    image: beeftv-api:${BEEFTV_IMAGE_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        BUILD_VERSION: ${BUILD_VERSION:-}
+    environment:
+      CANVAS_PROFILE: web
+      CANVAS_BACKEND_ADDR: ":8080"
+      CANVAS_BACKEND_DATA_DIR: /data
+      CANVAS_DATABASE_DRIVER: postgres
+      DATABASE_URL: postgres://${POSTGRES_USER:-beeftv}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-beeftv}?sslmode=disable
+      CANVAS_AUTO_MIGRATE: "true"
+      CANVAS_SHUTDOWN_TIMEOUT: ${CANVAS_SHUTDOWN_TIMEOUT:-10m}
+      CANVAS_WEB_PUBLIC_ORIGIN: https://${SAAS_DOMAIN:?set SAAS_DOMAIN to the public domain}
+      CANVAS_WEB_ALLOWED_ORIGINS: https://${SAAS_DOMAIN:?set SAAS_DOMAIN to the public domain}
+      CANVAS_CORS_ORIGINS: https://${SAAS_DOMAIN:?set SAAS_DOMAIN to the public domain}
+      CANVAS_WEB_SESSION_KEY: ${CANVAS_WEB_SESSION_KEY:?set CANVAS_WEB_SESSION_KEY}
+      BEEFTV_WEB_CLIENT_SECRET: ${BEEFTV_WEB_CLIENT_SECRET:?set BEEFTV_WEB_CLIENT_SECRET}
+      BEEFTV_AGENT_HOST_URL: ${BEEFTV_AGENT_HOST_URL:?set BEEFTV_AGENT_HOST_URL}
+      BEEFTV_AGENT_HOST_TOKEN: ${BEEFTV_AGENT_HOST_TOKEN:?set BEEFTV_AGENT_HOST_TOKEN}
+      # Public deployment rejects private/loopback upstreams by default.
+      CANVAS_ALLOW_PRIVATE_UPSTREAMS: "false"
+      CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: ${CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS:-}
+      TOS_BUCKET: ${TOS_BUCKET:?set TOS_BUCKET}
+      TOS_REGION: ${TOS_REGION:?set TOS_REGION}
+      TOS_ENDPOINT: ${TOS_ENDPOINT:?set TOS_ENDPOINT}
+      TOS_ACCESS_KEY_ID: ${TOS_ACCESS_KEY_ID:?set TOS_ACCESS_KEY_ID}
+      TOS_SECRET_ACCESS_KEY: ${TOS_SECRET_ACCESS_KEY:?set TOS_SECRET_ACCESS_KEY}
+      CANVAS_FFMPEG_PATH: /usr/bin/ffmpeg
+      CANVAS_FFPROBE_PATH: /usr/bin/ffprobe
+      MEDIA_WORKER_API_URL: http://media-worker:8090
+      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN:?set MEDIA_WORKER_TOKEN}
+      TZ: ${TZ:-Asia/Shanghai}
+      GIN_MODE: release
+    volumes:
+      - api-data:/data
+      # 32-byte raw key file mounted read-only; the container must not replace it.
+      - type: bind
+        source: ${BEEFTV_SETTINGS_KEY_HOST_PATH:?set BEEFTV_SETTINGS_KEY_HOST_PATH}
+        target: /data/.settings-key
+        read_only: true
+        bind:
+          create_host_path: false
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health/ready >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    stop_grace_period: ${CANVAS_SHUTDOWN_TIMEOUT:-10m}
+    networks:
+      - edge
+      - backend
+    restart: unless-stopped
+
+  media-worker:
+    image: beeftv-media-worker:${BEEFTV_IMAGE_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.media-worker
+      args:
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+        BUILD_VERSION: ${BUILD_VERSION:-}
+    environment:
+      MEDIA_WORKER_MODE: http
+      MEDIA_WORKER_HTTP_ADDR: ":8090"
+      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN:?set MEDIA_WORKER_TOKEN}
+      MEDIA_WORKER_CONCURRENCY: ${MEDIA_WORKER_CONCURRENCY:-2}
+      MEDIA_WORKER_WORK_DIR: /work
+      CANVAS_FFMPEG_PATH: /usr/bin/ffmpeg
+      CANVAS_FFPROBE_PATH: /usr/bin/ffprobe
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - media-worker-work:/work
+    expose:
+      - "8090"
+    depends_on:
+      api:
+        condition: service_healthy
+    # Separate resource ceiling so transcoding/subtitle burn-in cannot starve
+    # the API process or database.
+    mem_limit: ${MEDIA_WORKER_MEM_LIMIT:-4g}
+    cpus: ${MEDIA_WORKER_CPUS:-2.0}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8090/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 30s
+    networks:
+      - backend
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-beeftv}
+      POSTGRES_USER: ${POSTGRES_USER:-beeftv}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 60s
+    networks:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:
+  api-data:
+  postgres-data:
+  media-worker-work:
+
+networks:
+  edge:
+    driver: bridge
+  backend:
+    # Internal-only network for API <-> Media Worker <-> PostgreSQL traffic.
+    # The API also joins `edge`, so its outbound internet access is unaffected.
+    driver: bridge
+    internal: true

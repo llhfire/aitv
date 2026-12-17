@@ -4,6 +4,28 @@ title: 本地 HTTP API
 
 # 本地 HTTP API
 
+## 创意工作台隔离预览
+
+隔离预览使用独立的会话、数据库与素材归属，不等同于下文描述的本地单用户 HTTP 合同，也不应直接作为公网部署。模型地址、凭证和阶段积分由运营配置；用户不能通过请求指定模型或密钥。
+
+一键制作先调用 `POST /api/oneclick/jobs/quotes` 生成分步报价，再调用 `POST /api/oneclick/jobs/quotes/{id}/confirm` 确认并预留预算。重复确认返回同一任务。`GET /api/oneclick/jobs/{id}` 和 `/history` 只返回当前账号的任务；`POST /api/oneclick/jobs/{id}/recover` 只恢复可以核对上游任务的步骤。提交结果未知时不自动重新创建任务。素材文件通过所属账号的 `/api/resources/{id}/file` 读取，版本与引用通过 `/api/materials/lineage/{id}` 查询。
+
+已完成或已失败的任务可用 `POST /api/oneclick/jobs/{id}/hide` 从当前账号的任务列表中隐藏，通过 `GET /api/oneclick/jobs/hidden` 查看并用 `POST /api/oneclick/jobs/{id}/restore` 恢复。隐藏只改变列表显示，不删除结果、历史或积分记录；运行中和待核对的任务不能隐藏。写请求需通过会话身份、工作区绑定与同源校验。
+
+创意工作区支持 `/studio/oneclick`、`/tasks`、`/library`、只读旧作品 `/archive` 与管理员专用的 `/operations`。`GET /api/resources?page=N` 每页返回最多 60 项当前账号素材和 `hasNext`；未传页码的已有调用保持原有行为。`GET /api/creative-legacy` 只返回当前账号的旧作品投影。`/api/creative-operations/` 下的模型、价格、账号及数据接口仅允许管理员访问，写入需通过工作区绑定和同源校验；模型密钥只用于服务端保存，不会在读取接口中返回。`POST /api/workspace/logout` 要求同源及当前工作区绑定。
+
+素材详情可用 `GET /api/materials/tags/{id}` 查询标签，向同一地址提交 `add` 或 `remove` 操作；`POST /api/materials/lineage/{id}` 以已有素材标识关联新版本。相关操作仅限资源所有者，并校验工作区绑定、同源及素材类型。
+
+`GET /api/creative-history/tasks?page=1&pageSize=50` 按当前账号分页返回已核验归属的画布历史任务安全摘要。历史条目仅供查看，不会重新执行；原始任务详情加密归档，原始数据也保留在只读迁移源中。可通过当前账号素材 ID 和画布 ID 将一键制作视频交接到已有画布，画布保存仍执行归属检查与并发保护。
+
+`GET /api/creative-history/tasks/{id}/detail` 读取当前账号的历史错误和日志；服务端返回经过安全过滤的内容，不返回日志载荷、密文或上游标识。无法确定归属的源日志不会关联到账号。
+
+参考广告的 `referenceMode` 可选 `edit`（编辑原片）或 `reference`（参考视频生成新片），未提供时沿用编辑原片行为。新片模式在 `referenceVideos` 中指定 1–5 个所属账号的视频素材 ID，可附最多 4 张图片素材，`duration` 是 4–30 的整数秒或 `-1`（由模型决定），`ratio` 指定新片画幅。`productNote` 描述要参考的内容和新片要求。服务端验证素材归属及视频文件，按一个视频生成步骤报价，并为模型请求生成短期素材地址；调用方不能直接指定模型或上游地址。
+
+两种参考广告模式均向已配置的视频模型发送临时 TOS 地址。素材引用查询覆盖当前画布、已记录的画布历史和项目素材关联；达到查询上限或遇到无法解析的文档时返回错误，不将部分结果当作完整结果。运营只读数据页限制管理员访问。
+
+独立配音使用 `voice-only` 任务类型，输入为 `{ "text": "..." }`，成功结果通过 `audioResourceId` 指向当前账号的 TOS 素材。运营必须配置并验证配音模型及阶段积分；模型目录验证不代表实际合成权限。独立配音不等同于视频口型对齐，后者未接入时保持不可用。
+
 图片任务的 `input.config` 支持 Seedream 参数：`seedreamMode`（`image` 或
 `layers`）、`seedreamMaxImages`（关联组图上限）、`seedreamOutputFormat`
 （`png` 或 `jpeg`）、`seedreamOptimize`（`standard` 或支持该选项的模型上的
@@ -89,6 +111,8 @@ MiniMax speech 的 OpenAI 音频兼容目录通过 `audioOptions` 提供官方�
 | `/ops`, `/ops/:op` | 统一操作层：CLI、MCP 与内置 pi 会话共用同一组操作与校验 |
 | `/ops/clients*`, `/assistant/*` | 外部客户端登记、内置创作助手（同源代理）与宿主生命周期 |
 | `/health/*`, `/system/version` | 启动、就绪与版本诊断 |
+
+`GET /tasks` 提供视频历史筛选：同时传入 `projectId` 与 `videoNodeId`，按当前用户、画布和视频节点筛选，使用 `page` / `pageSize` 分页。`GET /tasks/:id/logs` 对结构化视频生成快照与手动取回记录提供脱敏的 `videoHistory`，包括操作类型、状态、起止时间和错误；原始日志载荷不对外暴露。操作层可通过 `task.video_history` 按画布与节点分页读取同一批任务及日志。
 
 `POST /timeline/render-plan` 接收时间线快照、不透明源标识和输出选项，返回版本化语义计划。源标识是 nodeId 或 resource id，不是本地路径。请求不得携带 ffmpeg 参数。该接口不做生成、不写资源、不创建任务。
 

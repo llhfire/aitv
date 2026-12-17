@@ -1,0 +1,57 @@
+# BeefTV 创意工作台生产入口（Caddy 2）。
+#
+# 使用前在 deploy/creative-saas/.env 设置 SAAS_DOMAIN（仅域名，不含协议）。
+# Caddy 对域名站点自动启用 HTTPS/TLS，通过内置 ACME 客户端申请并续期证书；
+# 需要宿主机 80/443 公网可达，并持久化 caddy-data / caddy-config 卷。
+#
+# 本入口只反向代理同一 Docker 网络内的 api:8080。postgres、media-worker 以及
+# api 的 8080 端口都不发布到宿主机，严禁在此增加数据库或内部端口代理。
+
+{$SAAS_DOMAIN} {
+	tls {
+		protocols tls1.2 tls1.3
+	}
+
+	# 全局保持压缩开启；仅对下方明确的 SSE 路径关闭响应缓冲，不改变其他 API 超时策略。
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# 与现有 nginx.conf 的 client_max_body_size 1024m 保持一致，支持大素材上传。
+	request_body {
+		max_size 1024MB
+	}
+
+	# 文本任务 SSE：例如 /api/tasks/*/text-events，只在该路径关闭反向代理缓冲。
+	@sse_tasks path_regexp ^/api/tasks/[^/]+/text-events$
+	handle @sse_tasks {
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
+	}
+
+	# 系统渠道模型事件流：与 nginx.conf 保持相同的精确 SSE 路径集合。
+	@sse_system_model path_regexp sse_system_model ^/api/ai/system/[^/]+/(responses|chat/completions|models/[^/]+:streamGenerateContent)$
+	handle @sse_system_model {
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
+	}
+
+	# Vite 输出到 /static/ 的内容带哈希，可安全设置一年不可变强缓存。
+	# 其余页面与接口不设置长缓存，避免 index.html 引用过期资源。
+	handle /static/* {
+		header Cache-Control "public, max-age=31536000, immutable"
+		reverse_proxy api:8080
+	}
+
+	handle {
+		reverse_proxy api:8080
+	}
+}

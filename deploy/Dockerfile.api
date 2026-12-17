@@ -1,0 +1,81 @@
+# syntax=docker/dockerfile:1.7
+
+# Production API image: Go 1.26 server (with PostgreSQL driver compiled in
+# through cmd/server -> internal/database/pgdriver) plus the Node agent-host.
+#
+# Build from the repository root:
+#   docker build -f deploy/Dockerfile.api -t beeftv-api:latest .
+
+FROM alpine:3.22 AS protocol-package-build
+
+RUN apk add --no-cache nodejs zip
+
+WORKDIR /src
+COPY plugin-packages ./plugin-packages
+RUN ./plugin-packages/build-packages.sh
+
+FROM golang:1.26-alpine AS api-build
+
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
+# go-sqlite3 and other CGO dependencies require a C toolchain at build time.
+RUN apk add --no-cache build-base
+
+WORKDIR /src/backend
+COPY backend/go.mod backend/go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+COPY VERSION /src/VERSION
+COPY backend ./
+
+ARG BUILD_VERSION
+ARG BUILD_COMMIT=unknown
+ARG BUILD_TIME=unknown
+
+RUN --mount=type=cache,target=/root/.cache/go-build set -eu; \
+    version="${BUILD_VERSION:-$(tr -d '\r\n' </src/VERSION)}"; \
+    ldflags="-s -w -X infinite-canvas/backend/internal/buildinfo.Version=${version} -X infinite-canvas/backend/internal/buildinfo.Commit=${BUILD_COMMIT} -X infinite-canvas/backend/internal/buildinfo.BuildTime=${BUILD_TIME}"; \
+    CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/server ./cmd/server
+
+# Package the agent-host runtime without relying on host Node/Bun installations.
+FROM oven/bun:1.4.2-alpine AS agent-host-build
+
+WORKDIR /src/agent-host
+COPY agent-host/package.json agent-host/bun.lock ./
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
+COPY agent-host ./
+
+FROM node:24-alpine AS runtime
+
+RUN apk add --no-cache ca-certificates tzdata wget ffmpeg fontconfig \
+        font-noto font-noto-cjk font-noto-arabic font-noto-thai font-noto-devanagari \
+    && fc-cache -f \
+    && addgroup -S app \
+    && adduser -S app -G app
+
+WORKDIR /app
+ENV GIN_MODE=release \
+    CANVAS_BACKEND_ADDR=:8080 \
+    CANVAS_BACKEND_DATA_DIR=/data \
+    NODE_ENV=production
+
+RUN mkdir -p /data /app /app/plugin-packages \
+    && chown -R app:app /data /app
+
+COPY --from=api-build /out/server /usr/local/bin/infinite-canvas-backend
+COPY --from=protocol-package-build /src/plugin-packages /app/plugin-packages
+COPY --from=agent-host-build /src/agent-host /usr/local/bin/agent-host
+
+# agent-host resolves its runtime node binary relative to its install directory.
+RUN mkdir -p /usr/local/bin/agent-host/runtime/bin \
+    && ln -s "$(command -v node)" /usr/local/bin/agent-host/runtime/bin/node \
+    && chown -R app:app /usr/local/bin/agent-host
+
+USER app
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \
+    CMD wget -qO- http://127.0.0.1:8080/api/health/ready >/dev/null || exit 1
+
+CMD ["infinite-canvas-backend"]

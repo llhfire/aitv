@@ -1,0 +1,103 @@
+# syntax=docker/dockerfile:1.7
+
+# 媒体处理 Worker 镜像：
+# - 运行 FFmpeg / ffprobe（Debian 发行版自带 libass，可执行 subtitles/ass 滤镜）
+# - 内置 Noto CJK 中文字体并刷新 fontconfig 缓存，保证中文字幕烧录不出现方块
+# - 以非 root 用户运行，预留 /app/media-worker 作为二进制入口
+#
+# 构建上下文为仓库根目录（由 docker-compose.saas.yml 指定 context: ../..）：
+#   docker build -f deploy/creative-saas/Dockerfile.media-worker -t beeftv-media-worker .
+#
+# T4-B 的 backend/cmd/media-worker 合入后，下面的构建阶段会自动把它编译到
+# /app/media-worker；在此之前镜像仍可构建并包含完整的 FFmpeg/字体环境，默认入口
+# 会给出明确提示并以状态码 78 退出，避免占位进程静默运行。
+
+FROM golang:1.26-bookworm AS media-worker-build
+
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
+# 构建阶段与运行阶段同为 Debian bookworm（glibc），避免 CGO 二进制跨 libc 无法执行；
+# 保留 CGO 能力以兼容 T4-B Worker 可能依赖的 sqlite 等包。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY backend ./backend
+COPY VERSION ./VERSION
+
+ARG BUILD_VERSION
+ARG BUILD_COMMIT=unknown
+ARG BUILD_TIME=unknown
+
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    set -eu; \
+    mkdir -p /out; \
+    if [ -d ./backend/cmd/media-worker ]; then \
+        cd ./backend; \
+        version="${BUILD_VERSION:-$(tr -d '\r\n' </src/VERSION)}"; \
+        CGO_ENABLED=1 GOOS=linux go build -trimpath \
+            -ldflags="-s -w -X infinite-canvas/backend/internal/buildinfo.Version=${version} -X infinite-canvas/backend/internal/buildinfo.Commit=${BUILD_COMMIT} -X infinite-canvas/backend/internal/buildinfo.BuildTime=${BUILD_TIME}" \
+            -o /out/media-worker ./cmd/media-worker; \
+    else \
+        echo "backend/cmd/media-worker 尚未提供；生成占位入口，待 T4-B 合入后重新构建即可自动编译。" >&2; \
+        printf '%s\n' \
+            '#!/bin/sh' \
+            'echo "media-worker binary is not built: backend/cmd/media-worker is missing" >&2' \
+            'exit 78' > /out/media-worker; \
+        chmod 0755 /out/media-worker; \
+    fi
+
+
+FROM debian:bookworm-slim AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    HOME=/app \
+    TMPDIR=/work/tmp \
+    MEDIA_WORKER_WORK_DIR=/work \
+    CANVAS_FFMPEG_PATH=/usr/bin/ffmpeg \
+    CANVAS_FFPROBE_PATH=/usr/bin/ffprobe
+
+# Debian 的 ffmpeg 包同时提供 ffmpeg 与 ffprobe 二进制；libass9 提供 libass 字幕滤镜依赖。
+# 安装 fonts-noto-cjk 中文字体与 fontconfig，并在构建期刷新字体缓存。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        tzdata \
+        ffmpeg \
+        libass9 \
+        fontconfig \
+        fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/* \
+    && fc-cache -fv
+
+# 构建期自检硬门禁：缺少 ffmpeg / ffprobe / subtitles 滤镜或中文字体时直接中断构建。
+RUN set -eu; \
+    command -v ffmpeg >/dev/null; \
+    command -v ffprobe >/dev/null; \
+    ffmpeg -version | head -n 1; \
+    ffprobe -version | head -n 1
+RUN ffmpeg -filters | grep -q subtitles
+RUN set -eu; \
+    fc-list :lang=zh | grep -qi "Noto"
+
+RUN groupadd --gid 10001 mediaworker \
+    && useradd --uid 10001 --gid mediaworker --no-create-home --home-dir /app --shell /usr/sbin/nologin mediaworker \
+    && mkdir -p /app /work/tmp \
+    && chown -R 10001:10001 /app /work
+
+WORKDIR /app
+
+COPY --from=media-worker-build /out/media-worker /app/media-worker
+RUN chmod 0755 /app/media-worker && chown 10001:10001 /app/media-worker
+
+USER 10001:10001
+
+# 预留 /app/media-worker 二进制入口：
+# - 后续 T4-B 合入 backend/cmd/media-worker 后，重新构建会自动编译到此路径；
+# - 也可在部署时用只读卷把已编译二进制挂载到 /app/media-worker。
+CMD ["/app/media-worker"]

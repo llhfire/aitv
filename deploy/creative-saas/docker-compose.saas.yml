@@ -1,0 +1,161 @@
+name: beeftv-creative-saas
+
+# 生产级公网部署模板（大陆云服务器）。
+# 启动前必须在同目录 .env（或 --env-file 指定文件）中配置 README 列出的变量，
+# 不要在仓库中提交 .env、.settings-key、TOS 凭据或任何真实密钥。
+#
+# 生产云网络禁止沿用本机 Fake-IP DoH 兼容项：本编排不注入相关兼容环境变量。
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      SAAS_DOMAIN: ${SAAS_DOMAIN}
+    ports:
+      # 仅公网暴露 80/443；postgres、api、media-worker 均不发布宿主机端口。
+      - "80:80"
+      - "443:443"
+      # 如需 HTTP/3，可在确认 UDP 443 放行后启用：
+      # - "443:443/udp"
+    volumes:
+      - ./Caddyfile.example:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - saas
+    restart: unless-stopped
+
+  api:
+    image: beeftv-creative-saas-api:${BEEFTV_IMAGE_TAG:-latest}
+    build:
+      context: ../..
+      dockerfile: backend/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+        BUILD_VERSION: ${BUILD_VERSION:-}
+    environment:
+      # PostgreSQL 运行时与网页版模式配置（可按实际部署用 .env 覆盖）。
+      CANVAS_PROFILE: ${CANVAS_PROFILE:-web}
+      CANVAS_BACKEND_ADDR: ":8080"
+      CANVAS_BACKEND_DATA_DIR: /data
+      CANVAS_DATABASE_DRIVER: ${CANVAS_DATABASE_DRIVER:-postgres}
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-beeftv}?sslmode=disable
+      CANVAS_AUTO_MIGRATE: ${CANVAS_AUTO_MIGRATE:-true}
+      CANVAS_SHUTDOWN_TIMEOUT: ${CANVAS_SHUTDOWN_TIMEOUT:-10m}
+      CANVAS_WEB_PUBLIC_ORIGIN: https://${SAAS_DOMAIN}
+      CANVAS_WEB_ALLOWED_ORIGINS: https://${SAAS_DOMAIN}
+      CANVAS_CORS_ORIGINS: https://${SAAS_DOMAIN}
+      CANVAS_WEB_SESSION_KEY: ${CANVAS_WEB_SESSION_KEY}
+      BEEFTV_WEB_CLIENT_SECRET: ${BEEFTV_WEB_CLIENT_SECRET}
+      BEEFTV_AGENT_HOST_URL: ${BEEFTV_AGENT_HOST_URL}
+      BEEFTV_AGENT_HOST_TOKEN: ${BEEFTV_AGENT_HOST_TOKEN}
+      # 公网部署默认拒绝私网/回环上游，按需通过白名单精确放行。
+      CANVAS_ALLOW_PRIVATE_UPSTREAMS: ${CANVAS_ALLOW_PRIVATE_UPSTREAMS:-false}
+      CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: ${CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS:-}
+      # TOS 对象存储凭据：仅服务端使用，通过环境变量占位传入。
+      TOS_BUCKET: ${TOS_BUCKET}
+      TOS_REGION: ${TOS_REGION}
+      TOS_ENDPOINT: ${TOS_ENDPOINT}
+      TOS_ACCESS_KEY_ID: ${TOS_ACCESS_KEY_ID}
+      TOS_SECRET_ACCESS_KEY: ${TOS_SECRET_ACCESS_KEY}
+      CANVAS_FFMPEG_PATH: /usr/bin/ffmpeg
+      CANVAS_FFPROBE_PATH: /usr/bin/ffprobe
+      TZ: ${TZ:-Asia/Shanghai}
+      GIN_MODE: release
+    volumes:
+      - api-data:/data
+      # 只读挂载工作区加密密钥（32 字节原始文件，权限 0600），容器不能改写或生成替代密钥。
+      - type: bind
+        source: ${BEEFTV_SETTINGS_KEY_HOST_PATH:-./secrets/.settings-key}
+        target: /data/.settings-key
+        read_only: true
+        bind:
+          create_host_path: false
+    expose:
+      # 仅供同一 Docker 网络内的 caddy / media-worker 访问，不发布到宿主机。
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health/ready >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    stop_grace_period: ${CANVAS_SHUTDOWN_TIMEOUT:-10m}
+    networks:
+      - saas
+    restart: unless-stopped
+
+  media-worker:
+    image: beeftv-creative-saas-media-worker:${BEEFTV_IMAGE_TAG:-latest}
+    build:
+      context: ../..
+      dockerfile: deploy/creative-saas/Dockerfile.media-worker
+      args:
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+        BUILD_VERSION: ${BUILD_VERSION:-}
+    environment:
+      MEDIA_WORKER_API_URL: http://api:8080
+      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN}
+      MEDIA_WORKER_CONCURRENCY: ${MEDIA_WORKER_CONCURRENCY:-1}
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-beeftv}?sslmode=disable
+      # TOS 对象存储凭据：用于拉取源素材与回传转码产物。
+      TOS_BUCKET: ${TOS_BUCKET}
+      TOS_REGION: ${TOS_REGION}
+      TOS_ENDPOINT: ${TOS_ENDPOINT}
+      TOS_ACCESS_KEY_ID: ${TOS_ACCESS_KEY_ID}
+      TOS_SECRET_ACCESS_KEY: ${TOS_SECRET_ACCESS_KEY}
+      CANVAS_FFMPEG_PATH: /usr/bin/ffmpeg
+      CANVAS_FFPROBE_PATH: /usr/bin/ffprobe
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - media-worker-work:/work
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    # 独立资源上限，防止转码/字幕烧录拖垮主服务与数据库。
+    mem_limit: ${MEDIA_WORKER_MEM_LIMIT:-4g}
+    cpus: ${MEDIA_WORKER_CPUS:-2.0}
+    stop_grace_period: 30s
+    networks:
+      - saas
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-beeftv}
+      POSTGRES_USER: ${POSTGRES_USER:-beeftv}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    # 仅内网可达：不添加 ports 发布到宿主机，只有同一网络内的 api / media-worker 可连接。
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 60s
+    networks:
+      - saas
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:
+  api-data:
+  postgres-data:
+  media-worker-work:
+
+networks:
+  saas:
+    driver: bridge
