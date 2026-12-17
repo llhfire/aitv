@@ -9,6 +9,7 @@ import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { FullScreenLoader, WorkspaceRouteLoader } from "@/components/ui/aceternity/full-screen-loader";
 import { loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, loadCreatePage, loadPluginsPage, loadSkillsPage } from "@/lib/workspace-route-modules";
 import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
+import { creativeCommerceRoutes } from "@/pages/creative/creative-commerce-routes";
 import RouteErrorPage from "@/pages/route-error";
 
 const MarketingStudioPage = lazy(() => import("@/pages/creative/marketing-studio"));
@@ -111,6 +112,7 @@ export const router = createWorkspaceRouter([
                 element: deferred(<CreativeTaskCenterPage />),
             },
             { path: "/studio/oneclick", element: <Navigate to="/studio/marketing" replace /> },
+            ...creativeCommerceRoutes,
             { path: "/studio/marketing", element: deferred(<MarketingStudioPage />) },
             { path: "/studio/drama", element: deferred(<DramaStudioPage />) },
             { path: "/studio/skit", element: deferred(<AdSkitStudioPage />) },

@@ -15,11 +15,12 @@ export const loadSkillsPage = workspaceRouteLoaders.skills;
 
 const studioPathLoaders: Record<string, () => Promise<unknown>> = {
     "/studio/tools": () => import("@/pages/creative/creative-toolbox"),
+    "/studio/commerce": () => import("@/pages/creative/creative-commerce"),
 };
 
 export function preloadWorkspaceRoute(pathnameOrSlug: string) {
     const pathname = pathnameOrSlug.split(/[?#]/, 1)[0];
-    const studioLoader = studioPathLoaders[pathname];
+    const studioLoader = studioPathLoaders[pathname] ?? (pathname.startsWith("/studio/commerce/") ? studioPathLoaders["/studio/commerce"] : undefined);
     if (studioLoader) {
         void studioLoader().catch(() => undefined);
         return;

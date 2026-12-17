@@ -7,6 +7,7 @@ import {
     PanelsTopLeft,
     Plus,
     ShieldCheck,
+    ShoppingBag,
     Sparkles,
     Wrench,
     type LucideIcon,
@@ -50,6 +51,7 @@ export function buildWorkspaceNavGroups(
                 {
                     heading: "一键创作",
                     items: [
+                        { id: "studio-commerce", title: "带货项目", icon: ShoppingBag, to: "/studio/commerce" },
                         { id: "studio-marketing", title: "产品口播广告", icon: PanelsTopLeft, to: "/studio/marketing" },
                         { id: "studio-drama", title: "短剧创作", icon: Film, to: "/studio/drama" },
                         { id: "studio-skit", title: "搞笑带货小剧场", icon: Sparkles, to: "/studio/skit" },

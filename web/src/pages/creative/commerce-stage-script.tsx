@@ -1,0 +1,357 @@
+import { Check, ChevronDown, ChevronUp, Clapperboard, Copy, Loader2, MonitorPlay, RefreshCw } from "lucide-react";
+import { useMemo, useState } from "react";
+
+import { Callout } from "@/components/ui/product/callout";
+import { EmptyState } from "@/components/ui/product/empty-state";
+import { cn } from "@/lib/utils";
+import { CommerceTeleprompterModal } from "./commerce-teleprompter-modal";
+import { useStageRequest } from "./commerce-stage-hooks";
+import {
+    buildScriptMarkdown,
+    buildVersionTeleprompterScript,
+    COMMERCE_INPUT_CLASS,
+    COMMERCE_PRIMARY_BUTTON_CLASS,
+    COMMERCE_SECONDARY_BUTTON_CLASS,
+    COMMERCE_TEXTAREA_CLASS,
+    commerceErrorMessage,
+    formatSeconds,
+    resolveSelectedScriptVersion,
+    type CommerceStageProps,
+} from "./commerce-workbench-shared";
+import { generatePlanForProject, selectScriptVersionForProject } from "./commerce-workbench-actions";
+
+type Feedback = { tone: "info" | "success" | "warning" | "error"; text: string };
+
+async function writeClipboard(text: string) {
+    if (typeof navigator === "undefined" || typeof navigator.clipboard?.writeText !== "function") {
+        throw new Error("clipboard_unavailable");
+    }
+    await navigator.clipboard.writeText(text);
+}
+
+function ShootPrepList({ label, items }: { label: string; items: string[] }) {
+    const list = items.map((item) => item.trim()).filter(Boolean);
+    return (
+        <div className="rounded-lg border border-border bg-surface-secondary p-3">
+            <div className="text-[var(--fs-caption)] font-medium text-foreground">{label}</div>
+            {list.length > 0 ? (
+                <ul className="mt-1.5 space-y-1 text-[var(--fs-caption)] leading-relaxed text-muted-foreground">
+                    {list.map((item, index) => (
+                        <li key={`${label}-${index}-${item}`}>{item}</li>
+                    ))}
+                </ul>
+            ) : (
+                <p className="mt-1.5 text-[var(--fs-caption)] text-muted-foreground">—</p>
+            )}
+        </div>
+    );
+}
+
+export function CommerceStageScript({ project, onProjectChange, onNext }: CommerceStageProps) {
+    const { track } = useStageRequest();
+    const plan = project.scriptPlan;
+    const initialVersion = resolveSelectedScriptVersion(plan, project.selectedVersionId);
+    const [selectedVersionId, setSelectedVersionId] = useState(initialVersion?.id ?? "");
+    const [extraRequirements, setExtraRequirements] = useState("");
+    const [prepOpen, setPrepOpen] = useState(true);
+    const [teleprompterOpen, setTeleprompterOpen] = useState(false);
+    const [busy, setBusy] = useState("");
+    const [feedback, setFeedback] = useState<Feedback | null>(null);
+
+    const selectedVersion = useMemo(() => {
+        const versions = plan?.versions ?? [];
+        return versions.find((version) => version.id === selectedVersionId) ?? versions[0] ?? null;
+    }, [plan, selectedVersionId]);
+
+    const teleprompterScript = useMemo(() => buildVersionTeleprompterScript(selectedVersion), [selectedVersion]);
+
+    async function handleGeneratePlan() {
+        if (busy) return;
+        setBusy("generate-plan");
+        setFeedback(null);
+        try {
+            const result = await track((signal) => generatePlanForProject(project.id, extraRequirements, signal));
+            if (result.aborted) return;
+            onProjectChange(result.value);
+            const nextPlan = result.value.scriptPlan;
+            const nextVersion = resolveSelectedScriptVersion(nextPlan, result.value.selectedVersionId);
+            setSelectedVersionId(nextVersion?.id ?? "");
+            setFeedback({
+                tone: "success",
+                text: nextPlan
+                    ? `已生成 ${nextPlan.versions.length} 套脚本方案，查看并选定其中一套进入镜头编排。`
+                    : "脚本方案已更新。",
+            });
+        } catch (error) {
+            setFeedback({ tone: "error", text: commerceErrorMessage(error, "AI 脚本方案生成失败，请稍后重试。") });
+        } finally {
+            setBusy("");
+        }
+    }
+
+    async function handleCopyScript() {
+        if (!plan || !selectedVersion) return;
+        try {
+            await writeClipboard(buildScriptMarkdown(plan, selectedVersion));
+            setFeedback({ tone: "success", text: `已复制《${selectedVersion.name}》打印版脚本。` });
+        } catch {
+            setFeedback({ tone: "error", text: "复制失败，请手动选中脚本内容复制。" });
+        }
+    }
+
+    async function handleSelectVersion() {
+        if (busy || !selectedVersion) return;
+        setBusy("select-version");
+        setFeedback(null);
+        try {
+            const result = await track((signal) => selectScriptVersionForProject(project.id, selectedVersion.id, signal));
+            if (result.aborted) return;
+            onProjectChange(result.value);
+            onNext();
+        } catch (error) {
+            setFeedback({ tone: "error", text: commerceErrorMessage(error, "选定脚本版本失败，请稍后重试。") });
+        } finally {
+            setBusy("");
+        }
+    }
+
+    const prep = plan?.shootPrep;
+
+    return (
+        <div className="space-y-4">
+            {feedback ? (
+                <Callout tone={feedback.tone} onClose={() => setFeedback(null)}>
+                    <span role="status" aria-live="polite">
+                        {feedback.text}
+                    </span>
+                </Callout>
+            ) : null}
+
+            <section className="space-y-3 rounded-xl border border-border bg-surface p-4 sm:p-5">
+                <div>
+                    <h2 className="text-[var(--fs-heading)] font-semibold text-foreground">AI 脚本矩阵与拍摄指引</h2>
+                    <p className="mt-0.5 text-[var(--fs-caption)] text-muted-foreground">
+                        可追加创作要求重新生成多版本策略；每个版本都包含完整逐镜分镜表与打印文案。
+                    </p>
+                </div>
+                <div className="space-y-2">
+                    <label htmlFor="commerce-extra-requirements" className="block text-[var(--fs-caption)] font-medium text-foreground">
+                        额外创作要求（可选）
+                    </label>
+                    <textarea
+                        id="commerce-extra-requirements"
+                        rows={2}
+                        value={extraRequirements}
+                        onChange={(event) => setExtraRequirements(event.target.value)}
+                        placeholder="例如：重点突出夏季油皮持妆场景，开头 3 秒用反差语气吸引停留，避免医疗功效表述。"
+                        className={COMMERCE_TEXTAREA_CLASS}
+                        disabled={Boolean(busy)}
+                    />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => void handleGeneratePlan()}
+                        disabled={Boolean(busy)}
+                        className={COMMERCE_PRIMARY_BUTTON_CLASS}
+                    >
+                        {busy === "generate-plan" ? (
+                            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                        ) : plan ? (
+                            <RefreshCw className="size-3.5" aria-hidden />
+                        ) : (
+                            <Clapperboard className="size-3.5" aria-hidden />
+                        )}
+                        {busy === "generate-plan" ? "AI 生成中…" : plan ? "重新生成脚本方案" : "生成脚本方案"}
+                    </button>
+                    {plan ? (
+                        <span className="text-[var(--fs-caption)] text-muted-foreground">
+                            已生成 {plan.versions.length} 套版本，可直接查看后选定进入下一阶段。
+                        </span>
+                    ) : null}
+                </div>
+            </section>
+
+            {!plan || plan.versions.length === 0 ? (
+                <section className="rounded-xl border border-border bg-surface p-4 sm:p-5">
+                    <EmptyState
+                        icon={Clapperboard}
+                        title="还没有脚本方案"
+                        description="点击上方「生成脚本方案」，AI 将结合商品信息与 Brief 档案输出多套差异化策略和拍摄指引。"
+                    />
+                </section>
+            ) : (
+                <>
+                    {plan.strategySummary ? (
+                        <section className="rounded-xl border border-border bg-surface p-4 sm:p-5">
+                            <h3 className="text-[var(--fs-body)] font-medium text-foreground">策略总览</h3>
+                            <p className="mt-1.5 whitespace-pre-wrap text-[var(--fs-body)] leading-relaxed text-muted-foreground">
+                                {plan.strategySummary}
+                            </p>
+                        </section>
+                    ) : null}
+
+                    {plan.complianceTips.length > 0 ? (
+                        <Callout tone="warning" title="投流审核合规避坑提示">
+                            <ul className="list-disc space-y-1 pl-4">
+                                {plan.complianceTips.map((tip, index) => (
+                                    <li key={`${index}-${tip}`}>{tip}</li>
+                                ))}
+                            </ul>
+                        </Callout>
+                    ) : null}
+
+                    {prep ? (
+                        <section className="rounded-xl border border-border bg-surface p-4 sm:p-5">
+                            <button
+                                type="button"
+                                aria-expanded={prepOpen}
+                                onClick={() => setPrepOpen((open) => !open)}
+                                className="flex w-full items-center justify-between gap-2 text-left"
+                            >
+                                <span className="text-[var(--fs-body)] font-medium text-foreground">拍摄前期筹备清单</span>
+                                {prepOpen ? <ChevronUp className="size-4 text-muted-foreground" aria-hidden /> : <ChevronDown className="size-4 text-muted-foreground" aria-hidden />}
+                            </button>
+                            {prepOpen ? (
+                                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                                    <ShootPrepList label="场景" items={[prep.scene]} />
+                                    <ShootPrepList label="穿搭" items={[prep.outfit]} />
+                                    <ShootPrepList label="灯光参数" items={[prep.lighting]} />
+                                    <ShootPrepList label="手机参数" items={[prep.cameraParams]} />
+                                    <ShootPrepList label="收音" items={[prep.audioNote]} />
+                                    <ShootPrepList label="道具清单" items={prep.props} />
+                                </div>
+                            ) : null}
+                        </section>
+                    ) : null}
+
+                    <section className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="text-[var(--fs-body)] font-medium text-foreground">多版本文案矩阵</h3>
+                            <span className="text-[var(--fs-caption)] text-muted-foreground">共 {plan.versions.length} 套策略版本</span>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3" role="tablist" aria-label="脚本版本">
+                            {plan.versions.map((version) => {
+                                const selected = selectedVersion?.id === version.id;
+                                const current = project.selectedVersionId === version.id;
+                                return (
+                                    <button
+                                        key={version.id}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={selected}
+                                        aria-pressed={selected}
+                                        onClick={() => setSelectedVersionId(version.id)}
+                                        className={cn(
+                                            "flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                            selected ? "border-primary bg-primary/10" : "border-border bg-surface-secondary hover:bg-surface-hover",
+                                        )}
+                                    >
+                                        <span className="flex w-full items-center justify-between gap-2">
+                                            <span className="text-[var(--fs-body)] font-medium text-foreground">{version.name || version.id}</span>
+                                            {current ? (
+                                                <span className="inline-flex items-center gap-0.5 rounded-md bg-primary px-1.5 py-0.5 text-[var(--fs-caption)] font-medium text-primary-foreground">
+                                                    <Check className="size-3" aria-hidden />
+                                                    已选定
+                                                </span>
+                                            ) : null}
+                                        </span>
+                                        <span className="text-[var(--fs-caption)] text-muted-foreground">{version.angle || "综合角度"}</span>
+                                        <span className="text-[var(--fs-caption)] tabular-nums text-muted-foreground">
+                                            约 {formatSeconds(version.durationSec)} · {version.shots.length} 镜
+                                        </span>
+                                        {version.summary ? (
+                                            <span className="line-clamp-2 text-[var(--fs-caption)] leading-relaxed text-muted-foreground">{version.summary}</span>
+                                        ) : null}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {selectedVersion ? (
+                            <div className="space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                        <h4 className="text-[var(--fs-body)] font-medium text-foreground">
+                                            《{selectedVersion.name}》逐镜分镜表
+                                        </h4>
+                                        <p className="mt-0.5 text-[var(--fs-caption)] text-muted-foreground">
+                                            切角：{selectedVersion.angle || "—"} · 预计总时长 {formatSeconds(selectedVersion.durationSec)}
+                                        </p>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <button type="button" onClick={() => void handleCopyScript()} className={COMMERCE_SECONDARY_BUTTON_CLASS}>
+                                            <Copy className="size-3.5" aria-hidden />
+                                            复制打印版脚本
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setTeleprompterOpen(true)}
+                                            disabled={selectedVersion.shots.length === 0}
+                                            className={COMMERCE_SECONDARY_BUTTON_CLASS}
+                                        >
+                                            <MonitorPlay className="size-3.5" aria-hidden />
+                                            打开全屏提词器
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="overflow-x-auto rounded-lg border border-border">
+                                    <table className="w-full min-w-[760px] border-collapse text-left text-[var(--fs-caption)]">
+                                        <thead className="bg-surface-secondary text-muted-foreground">
+                                            <tr>
+                                                <th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">镜号</th>
+                                                <th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">时长</th>
+                                                <th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">景别运镜</th>
+                                                <th scope="col" className="px-3 py-2 font-medium">画面动作</th>
+                                                <th scope="col" className="px-3 py-2 font-medium">口播文案</th>
+                                                <th scope="col" className="px-3 py-2 font-medium">花字 / 音效提示</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-border bg-surface text-foreground">
+                                            {selectedVersion.shots.map((shot, index) => (
+                                                <tr key={`${selectedVersion.id}-${shot.shotNo}-${index}`} className="align-top">
+                                                    <td className="whitespace-nowrap px-3 py-2 font-medium tabular-nums">
+                                                        <div>{shot.shotNo || String(index + 1).padStart(2, "0")}</div>
+                                                        <div className="text-muted-foreground">{shot.timeRange || "—"}</div>
+                                                    </td>
+                                                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{shot.durationSec} 秒</td>
+                                                    <td className="px-3 py-2 text-muted-foreground">{shot.camera || "—"}</td>
+                                                    <td className="px-3 py-2 text-muted-foreground">{shot.action || "—"}</td>
+                                                    <td className="px-3 py-2 font-medium text-foreground">{shot.spokenText || "—"}</td>
+                                                    <td className="px-3 py-2 text-muted-foreground">{shot.overlayHint || "—"}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleSelectVersion()}
+                                        disabled={Boolean(busy) || selectedVersion.shots.length === 0}
+                                        className={COMMERCE_PRIMARY_BUTTON_CLASS}
+                                    >
+                                        {busy === "select-version" ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
+                                        选定该版本并进入镜头编排
+                                    </button>
+                                </div>
+                            </div>
+                        ) : null}
+                    </section>
+                </>
+            )}
+
+            <CommerceTeleprompterModal
+                open={teleprompterOpen}
+                title={selectedVersion ? `提词器 · ${selectedVersion.name}` : "提词器"}
+                script={teleprompterScript}
+                onClose={() => setTeleprompterOpen(false)}
+            />
+        </div>
+    );
+}
+
+export default CommerceStageScript;

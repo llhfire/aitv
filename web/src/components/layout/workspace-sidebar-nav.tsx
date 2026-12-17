@@ -237,7 +237,9 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
             ? "new"
             : rawSlug;
     const matchedPluginNav = pluginSidebarEntries.find((entry) => pathname === entry.payload.path || pathname.startsWith(`${entry.payload.path}/`));
-    const studioNavId = pathname.startsWith("/studio/marketing")
+    const studioNavId = pathname.startsWith("/studio/commerce")
+        ? "studio-commerce"
+        : pathname.startsWith("/studio/marketing")
         ? "studio-marketing"
         : pathname.startsWith("/studio/drama")
             ? "studio-drama"

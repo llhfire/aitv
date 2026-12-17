@@ -221,12 +221,18 @@ describe("创作预览模式侧栏导航", () => {
         const createGroup = groups.find((group) => group.heading === "一键创作");
         expect(createGroup).toBeDefined();
         expect(createGroup?.items.map((item) => item.to)).toEqual([
+            "/studio/commerce",
             "/studio/marketing",
             "/studio/drama",
             "/studio/skit",
             "/studio/reference",
             "/studio/tools",
         ]);
+        expect(createGroup?.items[0]).toMatchObject({
+            id: "studio-commerce",
+            title: "带货项目",
+            to: "/studio/commerce",
+        });
         expect(createGroup?.items.find((item) => item.id === "studio-tools")).toMatchObject({
             title: "创作工具箱",
             to: "/studio/tools",
