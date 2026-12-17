@@ -11,6 +11,21 @@ import (
 
 const taskSummarySelectColumns = "id, user_id, route_run, recovery_outcome, beef_usage_state, beef_billing_state, beef_reconcile_deadline, image_job_id, project_id, client_operation_id, type, status, stage, progress, prompt, operation, provider, model, input_json, result_json, error, error_code, failure_diagnostics, provider_request_id, provider_cancel_status, provider_cancel_error, provider_cancel_attempts, provider_cancel_requested_at, provider_cancelled_at, provider_cancel_next_check_at, attempts, started_at, completed_at, created_at, updated_at"
 
+func (r *Repository) VideoNodeTasks(userID, projectID, nodeID string, limit, page int) ([]model.Task, error) {
+	if limit < 1 || limit > 100 {
+		limit = 30
+	}
+	if page < 1 {
+		page = 1
+	}
+	var rows []model.Task
+	err := r.reader().Select(taskSummarySelectColumns).
+		Where("user_id = ? AND project_id = ? AND type = ?", userID, projectID, "canvas_video").
+		Where("CASE WHEN json_valid(input_json) THEN json_extract(input_json, '$.metadata.nodeId') END = ?", nodeID).
+		Order("created_at desc, id desc").Limit(limit).Offset((page - 1) * limit).Find(&rows).Error
+	return rows, err
+}
+
 func applyActiveCandidateTaskFilter(query *gorm.DB) *gorm.DB {
 	// Pre-filter rows that ComputeOutcome can never project to running/fetching/retrievable
 	// when outcome evidence is readable: cancelled rows, failed rows whose recovery already

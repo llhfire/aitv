@@ -80,9 +80,13 @@ func testCanvasHistory(t *testing.T, db *gorm.DB) {
 	if err := db.Create(&pendingRes).Error; err != nil {
 		t.Fatal(err)
 	}
+	foreignRes := model.Resource{ID: "foreign-video", UserID: "another-user", Status: model.ResourceStatusReady}
+	if err := db.Create(&foreignRes).Error; err != nil {
+		t.Fatal(err)
+	}
 	mixedOld := project
 	project.Title = "mixed-resources-forced"
-	if err := repo.SaveCanvasWithSnapshot(&project, snapshot(mixedOld, now.Add(7*time.Minute)), []string{resource.ID, pendingRes.ID, "missing-legacy"}, now, 20, true); err != nil {
+	if err := repo.SaveCanvasWithSnapshot(&project, snapshot(mixedOld, now.Add(7*time.Minute)), []string{resource.ID, pendingRes.ID, foreignRes.ID, "missing-legacy"}, now, 20, true); err != nil {
 		t.Fatalf("forced snapshot with missing/pending resource IDs failed: %v", err)
 	}
 	var mixedRefs []model.CanvasSnapshotResource

@@ -22,7 +22,7 @@ func registerWebCloudSpaceRoutes(r *gin.RouterGroup, space *cloudspace.Service, 
 	requirePrincipal := func(c *gin.Context) (*WebPrincipal, bool) {
 		p, okPrincipal := WebPrincipalFromContext(c)
 		if !okPrincipal || p == nil || p.User == nil {
-			fail(c, http.StatusUnauthorized, app.BadAuthRequest("请先登录 BeefTV 账号"))
+			fail(c, http.StatusUnauthorized, app.BadAuthRequest("请先登录工作台账号"))
 			return nil, false
 		}
 		return p, true

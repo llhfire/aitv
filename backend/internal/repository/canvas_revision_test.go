@@ -28,6 +28,37 @@ func TestCanvasRevision(t *testing.T) {
 	})
 }
 
+func TestDeleteForeignCanvasDoesNotRemoveItsProjectLinks(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "canvas.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.CanvasProject{}, &model.CanvasSnapshot{}, &model.CanvasSnapshotResource{}, &model.CanvasUnitLink{}, &model.SystemSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(db)
+	canvas := model.CanvasProject{ID: "canvas-1", UserID: "owner", Title: "private", PayloadJSON: `{"nodes":[]}`}
+	if err := repo.UpsertCanvasProject(&canvas); err != nil {
+		t.Fatal(err)
+	}
+	link := model.CanvasUnitLink{ID: "link-1", ProjectID: "project-1", CanvasID: canvas.ID, UnitID: "unit-1"}
+	if err := db.Create(&link).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteCanvasProject("other-user", canvas.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CanvasProjectForUser("owner", canvas.ID); err != nil {
+		t.Fatalf("owner canvas removed: %v", err)
+	}
+	var got model.CanvasUnitLink
+	if err := db.First(&got, "id = ?", link.ID).Error; err != nil || got.CanvasID != canvas.ID {
+		t.Fatalf("owner link removed: %+v %v", got, err)
+	}
+}
+
 func testCanvasRevision(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	if err := db.AutoMigrate(&model.CanvasProject{}, &model.CanvasUnitLink{}, &model.Project{}); err != nil {

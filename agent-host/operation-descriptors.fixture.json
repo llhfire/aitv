@@ -6489,6 +6489,43 @@
     "replay": "safe"
   },
   {
+    "id": "task.video_history",
+    "category": "generate",
+    "summary": "读取视频节点的生成与取回历史",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "canvasId",
+        "nodeId"
+      ]
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "task.wait",
     "category": "generate",
     "summary": "等待生成任务完成；超时返回 pending 和原 taskId，不返回错误",

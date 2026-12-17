@@ -44,6 +44,7 @@ type Task struct {
 	Error                     string                  `json:"error"`
 	ErrorCode                 string                  `json:"errorCode,omitempty" gorm:"size:80"`
 	RecoveryLastError         string                  `json:"recoveryLastError,omitempty" gorm:"-"`
+	CanRequeryOriginalVideo   bool                    `json:"canRequeryOriginalVideo,omitempty" gorm:"-"`
 	RecoveryOutcome           *string                 `json:"-" gorm:"type:text"`
 	Outcome                   *TaskOutcome            `json:"outcome,omitempty" gorm:"-"`
 	ResultState               string                  `json:"resultState,omitempty" gorm:"-"`
@@ -165,17 +166,32 @@ type TaskTextDelta struct {
 }
 
 type TaskLog struct {
-	Summary   string    `json:"summary,omitempty" gorm:"-"`
-	ID        string    `json:"id" gorm:"primaryKey;size:36"`
-	UserID    string    `json:"userId" gorm:"index;size:36"`
-	TaskID    string    `json:"taskId" gorm:"index;size:36"`
-	TraceID   string    `json:"-" gorm:"index;size:96"`
-	RequestID string    `json:"-" gorm:"index;size:96"`
-	Level     string    `json:"level" gorm:"size:24"`
-	Message   string    `json:"message"`
-	Payload   string    `json:"payload" gorm:"type:text"`
-	CreatedAt time.Time `json:"createdAt"`
+	Summary      string              `json:"summary,omitempty" gorm:"-"`
+	VideoHistory *VideoHistoryRecord `json:"videoHistory,omitempty" gorm:"-"`
+	ID           string              `json:"id" gorm:"primaryKey;size:36"`
+	UserID       string              `json:"userId" gorm:"index;size:36"`
+	TaskID       string              `json:"taskId" gorm:"index;size:36"`
+	TraceID      string              `json:"-" gorm:"index;size:96"`
+	RequestID    string              `json:"-" gorm:"index;size:96"`
+	Level        string              `json:"level" gorm:"size:24"`
+	Message      string              `json:"message"`
+	Payload      string              `json:"payload" gorm:"type:text"`
+	CreatedAt    time.Time           `json:"createdAt"`
 }
+
+// VideoHistoryRecord contains only bounded, user-visible attempt metadata.
+type VideoHistoryRecord struct {
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind"`
+	IsRetry     bool       `json:"isRetry,omitempty"`
+	Run         int        `json:"run,omitempty"`
+	Status      string     `json:"status"`
+	StartedAt   *time.Time `json:"startedAt,omitempty"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+	Error       string     `json:"error,omitempty"`
+}
+
+const VideoHistoryLogMessage = "video_history"
 
 type Result struct {
 	ID        string    `json:"id" gorm:"primaryKey;size:36"`

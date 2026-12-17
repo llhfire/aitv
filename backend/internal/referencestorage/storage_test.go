@@ -99,6 +99,33 @@ func TestUploadSignsPUTAndRequiresAnonymousReadableMedia(t *testing.T) {
 	}
 }
 
+func TestPrivateBucketUploadReturnsTimeLimitedReadableURL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "media")
+	content := []byte("private reference media")
+	if err := os.WriteFile(path, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := Config{Enabled: true, Endpoint: "https://fixture.tos-s3-cn-beijing.volces.com", Bucket: "fixture", Region: "cn-beijing", AccessKeyID: "access", SecretAccessKey: "secret", PublicBaseURL: "https://fixture.tos-cn-beijing.volces.com", SignedRead: true}
+	calls := 0
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 && (r.Method != http.MethodPut || !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ")) {
+			t.Fatal("upload was not signed")
+		}
+		if calls == 2 && (r.Method != http.MethodGet || r.URL.Query().Get("X-Amz-Expires") != "86400" || r.URL.Query().Get("X-Amz-Signature") == "" || r.Header.Get("Authorization") != "") {
+			t.Fatal("private read URL was not correctly presigned")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(content)), Header: make(http.Header), Request: r}, nil
+	})}
+	link, err := upload(context.Background(), config, path, client)
+	if err != nil || !strings.HasPrefix(link, config.Endpoint+"/beeftv/references/") || strings.Contains(link, config.SecretAccessKey) {
+		t.Fatalf("signed upload failed: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls=%d", calls)
+	}
+}
+
 func TestConfigRefusesPrivateURLs(t *testing.T) {
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "false")
 	for _, address := range []string{"http://cdn.example.com", "http://127.0.0.1:9000", "https://127.0.0.1", "https://10.0.0.1", "https://user:secret@example.com", "https://example.com?token=secret"} {
@@ -138,6 +165,12 @@ func TestObjectEndpointURLHandlesVirtualHostedAndPathStyleProviders(t *testing.T
 		bucket   string
 		want     string
 	}{
+		{
+			name:     "volcengine TOS S3 endpoint uses bucket virtual host",
+			endpoint: "https://tos-s3-cn-beijing.volces.com",
+			bucket:   "fixture",
+			want:     "https://fixture.tos-s3-cn-beijing.volces.com/beeftv/references/abc",
+		},
 		{
 			name:     "standard path style S3/R2",
 			endpoint: "https://s3.example.com",

@@ -21,7 +21,7 @@ func currentUser(c *gin.Context, svc workspaceOwners) (*model.User, error) {
 		return principal.User, nil
 	}
 	if IsWebModeRequest(c) {
-		return nil, kernel.Unauthorized("请先登录 BeefTV 账号")
+		return nil, kernel.Unauthorized("请先登录工作台账号")
 	}
 	if _, exists := c.Get(workspaceContextKey); exists {
 		scope, err := CurrentWorkspace(c)

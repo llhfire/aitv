@@ -644,10 +644,12 @@ func TestRetryStaleOneClickCredentialsSkipsCorruptState(t *testing.T) {
 }
 
 func TestEmbeddedCanvasSkillMatchesCanonicalPluginSource(t *testing.T) {
-	if len(managedSkills) != 23 {
-		t.Fatalf("managedSkills count = %d, want 23", len(managedSkills))
-	}
+	seen := make(map[string]bool, len(managedSkills))
 	for _, item := range managedSkills {
+		if seen[item.Name] {
+			t.Fatalf("duplicate managed skill %s", item.Name)
+		}
+		seen[item.Name] = true
 		canonical, err := os.ReadFile(filepath.Join("..", "..", "..", "plugins", "beeftv-skills", "skills", item.Name, "SKILL.md"))
 		if err != nil {
 			t.Fatalf("read canonical skill %s: %v", item.Name, err)
@@ -657,6 +659,20 @@ func TestEmbeddedCanvasSkillMatchesCanonicalPluginSource(t *testing.T) {
 		}
 		if !strings.HasPrefix(string(item.Content), "---\nname: "+item.Name+"\n") {
 			t.Fatalf("skill %s frontmatter is missing or has the wrong name", item.Name)
+		}
+	}
+	for _, name := range []string{"beeftv-canvas", "beeftv-canvas-guide", "talking-head-auto-edit"} {
+		if !seen[name] {
+			t.Fatalf("required managed skill missing: %s", name)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join("..", "agentguide", "skilldata"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && !seen[entry.Name()] {
+			t.Fatalf("embedded skill is not managed: %s", entry.Name())
 		}
 	}
 	if string(canvasSkill) != string(managedSkills[0].Content) {

@@ -210,12 +210,19 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc taskRouteService, hostedProfile 
 			}
 		}
 		projectID := c.Query("projectId")
+		page, err := parsePositiveQueryInt(c.Query("page"), 1)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
 		tasks, err := requestTaskPort(c, svc).TasksWithOptions(user.ID, localtask.ListOptions{
-			Limit:      pageSize,
-			ProjectID:  projectID,
-			AllActive:  projectID != "" && c.Query("allActive") == "true",
-			ActiveOnly: c.Query("activeOnly") == "true",
-			IDs:        taskIDs,
+			Limit:       pageSize,
+			ProjectID:   projectID,
+			AllActive:   projectID != "" && c.Query("allActive") == "true",
+			ActiveOnly:  c.Query("activeOnly") == "true",
+			IDs:         taskIDs,
+			VideoNodeID: c.Query("videoNodeId"),
+			Page:        page,
 		})
 		if err != nil {
 			failService(c, err)
@@ -270,7 +277,9 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc taskRouteService, hostedProfile 
 		if ctxRetry, ok := any(svc).(interface {
 			RetryTaskContext(context.Context, string, string) (*model.Task, error)
 		}); ok {
-			retryFn = func() (*model.Task, error) { return ctxRetry.RetryTaskContext(c.Request.Context(), user.ID, c.Param("id")) }
+			retryFn = func() (*model.Task, error) {
+				return ctxRetry.RetryTaskContext(c.Request.Context(), user.ID, c.Param("id"))
+			}
 		} else {
 			retryFn = func() (*model.Task, error) { return svc.RetryTask(user.ID, c.Param("id")) }
 		}

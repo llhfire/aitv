@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>旧作品与素材 · 创意工作台</title>
+  <link rel="stylesheet" href="/creative-preview.css">
+</head>
+<body>
+  <header class="topbar"><div class="brand"><img src="/creative-preview-logo.svg" alt=""><span>创意工作台</span><span class="badge">本机演练</span></div><nav aria-label="工作区"><a href="/">返回工作区</a></nav></header>
+  <main class="workspace">
+    <div class="heading"><div><p class="eyebrow">已校验导入</p><h1>旧作品与素材</h1><p class="muted">这里只显示当前账号的数据。旧作品与素材保持只读，旧画布按兼容情况逐步转换。</p></div></div>
+    <section class="panel" aria-labelledby="legacy-works-heading"><h2 id="legacy-works-heading">作品（{{len .Works}}）</h2>
+      <ul>{{range .Works}}<li><h3>{{.Title}}</h3><p>{{.Type}} · {{.Status}}</p>{{if .Files}}<ul>{{range .Files}}<li><a href="/legacy/media/{{.ID}}">查看素材：{{.Name}}</a></li>{{end}}</ul>{{end}}</li>{{else}}<li>暂无旧作品</li>{{end}}</ul>
+    </section>
+    <section class="panel" aria-labelledby="legacy-media-heading"><h2 id="legacy-media-heading">素材（{{len .Media}}）</h2>
+      <ul>{{range .Media}}<li><a href="/legacy/media/{{.ID}}">查看素材：{{.Name}}</a></li>{{else}}<li>暂无旧素材</li>{{end}}</ul>
+    </section>
+    <section class="panel"><h2>旧画布</h2><p>已保留 {{.Canvases}} 个旧画布的原始数据；已转换的画布可在画布工作区编辑。</p></section>
+  </main>
+</body>
+</html>

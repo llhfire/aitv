@@ -130,6 +130,9 @@ func (outboundPolicyTransport) RoundTrip(req *http.Request) (*http.Response, err
 }
 
 func resolveStrictPublicHost(ctx context.Context, host string) ([]net.IP, error) {
+	if strictFakeIPEnabled() {
+		return resolveStrictWithFakeIP(ctx, host)
+	}
 	return resolveOutboundHostWithPolicy(ctx, normalizeOutboundHost(host), false)
 }
 
@@ -152,8 +155,12 @@ var strictPublicHTTPSTransport = newOutboundTransport(resolveStrictPublicHost)
 
 // StrictPublicHTTPSClient 返回遵循本机显式代理配置、且直连时仅拨号已校验公网 IP 的只读 HTTPS 客户端。
 func StrictPublicHTTPSClient(timeout time.Duration) *http.Client {
+	transport := strictPublicHTTPSTransport
+	if strictFakeIPEnabled() {
+		transport = strictFakeIPTransport
+	}
 	return &http.Client{
-		Transport: strictPublicHTTPSTransport,
+		Transport: transport,
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxOutboundRedirects {

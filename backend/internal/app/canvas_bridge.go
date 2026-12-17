@@ -166,6 +166,7 @@ func (s *operationSession) AssetFolders(u string) ([]model.AssetFolder, error) {
 func (s *operationSession) CreateAssetFolder(u string, req asset.CreateAssetFolderRequest) (model.AssetFolder, error) { return s.canvas.Library().CreateAssetFolder(u, req) }
 func (s *operationSession) MoveUserAssetsToFolder(u string, req asset.MoveUserAssetsRequest) error { return s.canvas.Library().MoveUserAssetsToFolder(u, req) }
 func (s *operationSession) Task(u, id string) (*model.Task, error) { return s.service.Task(u, id) }
+func (s *operationSession) VideoNodeHistory(u, c, n string, p, sz int) ([]localtask.VideoHistoryTask, error) { return localtask.ReadVideoNodeHistory(s.service, u, c, n, p, sz) }
 func (s *operationSession) ctx() context.Context {
 	if s != nil && s.tx != nil && s.tx.Statement != nil && s.tx.Statement.Context != nil {
 		return s.tx.Statement.Context

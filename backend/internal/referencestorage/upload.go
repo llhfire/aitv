@@ -34,6 +34,10 @@ func Upload(ctx context.Context, config Config, path string, observers ...func(i
 }
 
 func upload(ctx context.Context, config Config, path string, client *http.Client, observers ...func(int64, int64, string)) (string, error) {
+	return uploadWithPrefix(ctx, config, path, client, "beeftv/references/", observers...)
+}
+
+func uploadWithPrefix(ctx context.Context, config Config, path string, client *http.Client, prefix string, observers ...func(int64, int64, string)) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -63,7 +67,7 @@ func upload(ctx context.Context, config Config, path string, client *http.Client
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	key := "beeftv/references/" + digest
+	key := prefix + digest
 	endpoint, err := objectEndpointURL(config, key)
 	if err != nil {
 		return "", err
@@ -93,6 +97,12 @@ func upload(ctx context.Context, config Config, path string, client *http.Client
 	if err != nil {
 		return "", err
 	}
+	if config.SignedRead {
+		publicURL, err = signedReadURL(ctx, config, key, time.Now())
+		if err != nil {
+			return "", err
+		}
+	}
 	// A successful PUT does not prove the URL is readable without credentials.
 	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, publicURL, nil)
 	if err != nil {
@@ -101,11 +111,11 @@ func upload(ctx context.Context, config Config, path string, client *http.Client
 	probe.Header.Set("Range", "bytes=0-511")
 	check, err := client.Do(probe)
 	if err != nil {
-		return "", errors.New("素材已上传，但公网地址无法访问，请检查公开读取设置")
+		return "", errors.New("素材已上传，但读取链接无法访问，请检查存储设置")
 	}
 	defer check.Body.Close()
 	if check.StatusCode != http.StatusOK && check.StatusCode != http.StatusPartialContent {
-		return "", fmt.Errorf("素材已上传，但公网地址不可读取（HTTP %d），请检查公开读取设置", check.StatusCode)
+		return "", fmt.Errorf("素材已上传，但读取链接不可用（HTTP %d），请检查存储权限和链接设置", check.StatusCode)
 	}
 	first := make([]byte, n)
 	if n == 0 {
@@ -115,6 +125,31 @@ func upload(ctx context.Context, config Config, path string, client *http.Client
 		return "", errors.New("公网地址未返回上传的素材，请检查地址与存储桶的对应关系")
 	}
 	return publicURL, nil
+}
+
+// A time-limited, read-only URL permits private buckets without changing ACLs.
+func signedReadURL(ctx context.Context, config Config, key string, now time.Time) (string, error) {
+	return signedReadURLWithTTL(ctx, config, key, now, 24*time.Hour)
+}
+
+func signedReadURLWithTTL(ctx context.Context, config Config, key string, now time.Time, ttl time.Duration) (string, error) {
+	endpoint, err := objectEndpointURL(config, key)
+	if err != nil {
+		return "", err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	query := request.URL.Query()
+	query.Set("X-Amz-Expires", strconv.FormatInt(int64(ttl/time.Second), 10))
+	request.URL.RawQuery = query.Encode()
+	credentials := aws.Credentials{AccessKeyID: config.AccessKeyID, SecretAccessKey: config.SecretAccessKey}
+	link, _, err := v4.NewSigner().PresignHTTP(ctx, credentials, request, "UNSIGNED-PAYLOAD", "s3", config.Region, now, func(options *v4.SignerOptions) { options.DisableURIPathEscaping = true })
+	if err != nil {
+		return "", errors.New("素材读取链接签名失败")
+	}
+	return link, nil
 }
 
 type uploadReader struct {
@@ -160,7 +195,7 @@ func objectEndpointURL(config Config, key string) (string, error) {
 }
 
 func isVirtualHostedOnlyS3Provider(host string) bool {
-	return strings.HasSuffix(host, ".myqcloud.com") || strings.HasSuffix(host, ".aliyuncs.com")
+	return strings.HasSuffix(host, ".myqcloud.com") || strings.HasSuffix(host, ".aliyuncs.com") || (strings.HasPrefix(host, "tos-s3-") && strings.HasSuffix(host, ".volces.com"))
 }
 
 // UploadRejectionError carries an allowlisted S3/COS rejection diagnostic so

@@ -64,7 +64,8 @@ func mediaPolicyForKind(ctx context.Context, input Input, kind string, policy Me
 	if managedConnection(input.Config) && input.Mode == "text" && (kind == "video" || kind == "audio") {
 		return MediaHydrationPolicy{KeepLocal: true}
 	}
-	if kind == "mask" {
+	isMask := kind == "mask"
+	if isMask {
 		if input.Mode == "image" && strings.TrimSpace(input.Config.InterfaceType) == string(model.ChannelInterfaceOpenAIImage) {
 			return MediaHydrationPolicy{} // OpenAI Images sends the mask as multipart bytes.
 		}
@@ -88,6 +89,19 @@ func mediaPolicyForKind(ctx context.Context, input Input, kind string, policy Me
 	}
 	if kind == "video" && isBytePlusVideoInput(input) {
 		policy.RequireURL, policy.PreferURL, policy.PreferHTTPS = true, true, false
+	}
+	// Some protocols require multipart bytes or their own upload flow. Only
+	// override protocols which explicitly support public media URLs.
+	if !isMask && PrefersMediaURLs(input.Config.InterfaceType, input) {
+		if runtime, ok := RuntimeFromContext(ctx); ok && runtime.ReferenceStorage != nil {
+			if preference, ok := runtime.ReferenceStorage.(interface{ ForceURLs() (bool, error) }); ok {
+				force, err := preference.ForceURLs()
+				if force || err != nil {
+					policy.RequireURL, policy.PreferURL, policy.PreferHTTPS = true, true, false
+					policy.ManualURL, policy.ForceStorage = false, true
+				}
+			}
+		}
 	}
 	return policy
 }

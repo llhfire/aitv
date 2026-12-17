@@ -247,7 +247,7 @@ func generatedMediaSemantics(nodeType string) generatedMediaCapabilitySemantics 
 			GoodFor:     []string{"单张图片生成", "有参考图的图片生成", "分镜首帧和关键帧", "需要复用的视觉素材"},
 			NotIdealFor: []string{"承载多镜头脚本结构", "表达镜头运动或时间变化", "代替分镜表维护镜头连续性"},
 			Tradeoffs:   []string{"一个节点对应一个静态媒体目标", "参考图数量和生成方式必须再由模型目录能力匹配"},
-			Actions:     []string{"generate_media", "update_prompt", "use_as_reference"},
+			Actions:     []string{"generate_media", "update_prompt", "use_as_reference", "read_generation_history"},
 		}
 	case "video":
 		return generatedMediaCapabilitySemantics{

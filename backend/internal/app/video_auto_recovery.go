@@ -44,7 +44,7 @@ func (s *Service) recoverFailedImageForUser(ctx context.Context, userID, taskID 
 }
 
 func (s *Service) recoverFailedVideoOrUpscaleForUser(ctx context.Context, userID, taskID string) (*model.Task, error) {
-	return localtask.RecoverFailedVideoOrUpscaleForUser(ctx, s.repo, s.DeliverSucceededTask, s.recoverFailedVideo, userID, taskID)
+	return localtask.RecoverFailedVideoOrUpscaleForUser(ctx, s.repo, s.DeliverSucceededTask, s.recoverFailedVideo, s.queryFailedVideoTask, userID, taskID)
 }
 
 func (s *Service) withFailedVideoRecoveryLease(task *model.Task, claimUserID string, fn func(*model.Task) error) error {

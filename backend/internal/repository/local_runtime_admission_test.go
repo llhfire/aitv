@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -382,9 +383,10 @@ func TestDeleteDetachedResourcesInspectsActiveVsSettledTerminalTasks(t *testing.
 
 func TestRetryTaskResetsAttemptsForNewRouteRun(t *testing.T) {
 	repo, db := newAdmissionRepo(t)
+	finished := time.Now()
 	task := &model.Task{
 		ID: "task-retry-attempts", UserID: "user-1", Type: "canvas_video",
-		Status: model.TaskStatusFailed, Attempts: 1, RouteRun: 1, InputJSON: `{"mode":"video"}`,
+		Status: model.TaskStatusFailed, Attempts: 1, RouteRun: 1, InputJSON: `{"mode":"video"}`, Error: "original failure", CompletedAt: &finished,
 	}
 	if err := db.Create(task).Error; err != nil {
 		t.Fatal(err)
@@ -395,6 +397,14 @@ func TestRetryTaskResetsAttemptsForNewRouteRun(t *testing.T) {
 	}
 	if retried.Status != model.TaskStatusQueued || retried.RouteRun != 2 || retried.Attempts != 0 {
 		t.Fatalf("retried task = status:%s routeRun:%d attempts:%d", retried.Status, retried.RouteRun, retried.Attempts)
+	}
+	logs, err := repo.TaskLogs("user-1", task.ID)
+	if err != nil || len(logs) != 1 || logs[0].Message != model.VideoHistoryLogMessage {
+		t.Fatalf("snapshot logs=%v err=%v", logs, err)
+	}
+	var snapshot model.VideoHistoryRecord
+	if err := json.Unmarshal([]byte(logs[0].Payload), &snapshot); err != nil || snapshot.Status != "failed" || snapshot.Error != "original failure" || snapshot.CompletedAt == nil {
+		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
 	}
 	claimed, err := repo.ClaimNextTask("worker-1", time.Minute)
 	if err != nil || claimed == nil {
@@ -414,6 +424,55 @@ func TestRetryTaskResetsAttemptsForNewRouteRun(t *testing.T) {
 	}
 	if reclaimed.Attempts != 2 || reclaimed.RouteRun != 2 {
 		t.Fatalf("reclaimed task = attempts:%d routeRun:%d", reclaimed.Attempts, reclaimed.RouteRun)
+	}
+}
+
+func TestVideoNodeTasksScopeAndPagination(t *testing.T) {
+	repo, db := newAdmissionRepo(t)
+	base := time.Now().Add(-time.Hour)
+	rows := []model.Task{
+		{ID: "a", UserID: "user-1", ProjectID: "canvas-1", Type: "canvas_video", InputJSON: `{"metadata":{"nodeId":"node-1"}}`, CreatedAt: base},
+		{ID: "b", UserID: "user-1", ProjectID: "canvas-1", Type: "canvas_video", InputJSON: `{"metadata":{"nodeId":"node-1"}}`, CreatedAt: base.Add(time.Minute)},
+		{ID: "other-user", UserID: "user-2", ProjectID: "canvas-1", Type: "canvas_video", InputJSON: `{"metadata":{"nodeId":"node-1"}}`},
+		{ID: "other-node", UserID: "user-1", ProjectID: "canvas-1", Type: "canvas_video", InputJSON: `{"metadata":{"nodeId":"node-2"}}`},
+		{ID: "bad-json", UserID: "user-1", ProjectID: "canvas-1", Type: "canvas_video", InputJSON: `{broken`},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	first, err := repo.VideoNodeTasks("user-1", "canvas-1", "node-1", 1, 1)
+	if err != nil || len(first) != 1 || first[0].ID != "b" {
+		t.Fatalf("first=%v err=%v", first, err)
+	}
+	second, err := repo.VideoNodeTasks("user-1", "canvas-1", "node-1", 1, 2)
+	if err != nil || len(second) != 1 || second[0].ID != "a" {
+		t.Fatalf("second=%v err=%v", second, err)
+	}
+}
+
+func TestVideoRetryHistoryTracksZeroBasedRuns(t *testing.T) {
+	repo, db := newAdmissionRepo(t)
+	task := &model.Task{ID: "zero-run", UserID: "user-1", Type: "canvas_video", Status: model.TaskStatusFailed, InputJSON: `{"mode":"video"}`, RouteRun: 0, Error: "first failure"}
+	if err := db.Create(task).Error; err != nil {
+		t.Fatal(err)
+	}
+	first, err := repo.RetryTask("user-1", task, 8)
+	if err != nil || first.RouteRun != 1 {
+		t.Fatalf("first=%v err=%v", first, err)
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Updates(map[string]any{"status": model.TaskStatusFailed, "error": "second failure"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.RetryTask("user-1", first, 8); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := repo.TaskLogs("user-1", task.ID)
+	if err != nil || len(logs) != 2 {
+		t.Fatalf("logs=%v err=%v", logs, err)
+	}
+	var second model.VideoHistoryRecord
+	if err := json.Unmarshal([]byte(logs[1].Payload), &second); err != nil || second.Run != 1 || !second.IsRetry || second.StartedAt == nil || !second.StartedAt.Equal(logs[0].CreatedAt) {
+		t.Fatalf("snapshot=%+v err=%v", second, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package operations
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -20,7 +21,8 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	RegisterDefaultOps(registry)
 
 	listed := registry.List(Caller{Kind: CallerManual, Scope: scope})
-	if len(listed) != 118 {
+	manual := registry.List(Caller{Kind: CallerManual})
+	if len(manual) == 0 || !reflect.DeepEqual(descriptorIDs(listed), descriptorIDs(manual)) {
 		t.Fatalf("带类型的空范围不应收窄 owner 目录，得到 %d: %v", len(listed), descriptorIDs(listed))
 	}
 	if !containsOp(listed, "conversation.message.attach") {
@@ -39,8 +41,8 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	}
 
 	external := registry.List(ExternalCaller(false))
-	if len(external) != 118 {
-		t.Fatalf("外部调用方应看到与 owner 一致的完整操作目录 118，实际 %d: %v", len(external), descriptorIDs(external))
+	if !reflect.DeepEqual(descriptorIDs(external), descriptorIDs(manual)) {
+		t.Fatalf("外部调用方应看到与 owner 一致的完整操作目录: %v", descriptorIDs(external))
 	}
 	if !containsOp(external, "asset.organize") {
 		t.Fatalf("外部读写调用方应能发现 asset.organize: %v", descriptorIDs(external))

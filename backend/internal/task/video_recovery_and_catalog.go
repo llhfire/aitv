@@ -94,6 +94,13 @@ func VideoRecoveryNeedsPolling(task model.Task) bool {
 	return task.RecoveryOutcome == nil || *task.RecoveryOutcome == "" || VideoSettlementNeedsPolling(task)
 }
 
+// A manual, query-only recheck can revisit an upstream failure without
+// reopening automatic recovery or creating another generation request.
+func CanRequeryOriginalVideo(task model.Task) bool {
+	return task.Type == "canvas_video" && task.Status == model.TaskStatusFailed &&
+		strings.TrimSpace(task.ProviderRequestID) != "" && task.RecoveryOutcome != nil && *task.RecoveryOutcome == RecoveryNoResult
+}
+
 func VideoRecoveryPollBackoff(task model.Task, anchor time.Time) time.Duration {
 	if anchor.IsZero() {
 		return VideoRecoveryDefaultBackoff
@@ -306,6 +313,7 @@ func RecoverFailedVideoOrUpscaleForUser(
 	repo *repository.Repository,
 	deliver func(model.Task) error,
 	recoverVid func(context.Context, model.Task) error,
+	queryOriginal func(context.Context, *model.Task, string) (*ProviderTaskQueryResult, error),
 	userID, taskID string,
 ) (*model.Task, error) {
 	task, err := repo.TaskForUser(userID, taskID)
@@ -315,6 +323,19 @@ func RecoverFailedVideoOrUpscaleForUser(
 	if task.Status == model.TaskStatusSucceeded {
 		_ = deliver(*task)
 		return repo.TaskForUser(userID, taskID)
+	}
+	if ManualRecovery(ctx) && CanRequeryOriginalVideo(*task) && queryOriginal != nil {
+		// A query-only context prevents managed-provider missing-receipt logic
+		// from submitting even the original request again.
+		_, queryErr := queryOriginal(context.WithValue(ctx, manualRecoveryKey{}, false), task, userID)
+		updated, loadErr := repo.TaskForUser(userID, taskID)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		if queryErr != nil {
+			updated.RecoveryLastError = RecoveryAttemptError(queryErr)
+		}
+		return updated, nil
 	}
 	if !VideoRecoveryNeedsPolling(*task) {
 		return task, nil
@@ -754,6 +775,13 @@ func ValidateTaskMediaTransportContext(
 
 func PresentTaskLogs(logs []model.TaskLog) []model.TaskLog {
 	for i := range logs {
+		if logs[i].Message == model.VideoHistoryLogMessage {
+			var entry model.VideoHistoryRecord
+			if json.Unmarshal([]byte(logs[i].Payload), &entry) == nil && (entry.Kind == "generation" || entry.Kind == "retrieve") {
+				entry.Error = generation.DiagnosticSummary(entry.Error)
+				logs[i].VideoHistory = &entry
+			}
+		}
 		logs[i].Summary = generation.DiagnosticSummary(logs[i].Message)
 		if logs[i].Level == "error" && logs[i].Payload != "" {
 			logs[i].Summary += "：" + generation.ClassifyText(logs[i].Payload).UserMessage()

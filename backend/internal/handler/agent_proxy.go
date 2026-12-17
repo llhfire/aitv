@@ -183,6 +183,15 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 				ok(c, gin.H{"available": false, "reason": reason, "multiTenant": true})
 				return
 			}
+			if deps, okDeps := runtimeDependencies(c); okDeps && deps.AssistantModelSummary != nil {
+				summary := deps.AssistantModelSummary(c.Request.Context())
+				if len(summary) == 0 {
+					ok(c, gin.H{"available": false, "reason": "creative_model_unverified", "multiTenant": true})
+					return
+				}
+				ok(c, gin.H{"available": true, "multiTenant": true, "model": summary, "hostModel": summary})
+				return
+			}
 			ok(c, gin.H{"available": true, "multiTenant": true})
 			return
 		}

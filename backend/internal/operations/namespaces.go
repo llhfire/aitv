@@ -29,7 +29,7 @@ func DefaultNamespaces() []Namespace {
 			Name:         "generate",
 			Aliases:      []string{"生成", "模型", "任务", "首尾帧"},
 			Description:  "模型目录、参数/首尾帧配置、提案提交与任务管理",
-			Instructions: "生成前先用 model.catalog 查可用能力，用 canvas.node.configure / canvas.nodes.configure 写参数（支持 videoStartFrameNodeId/videoEndFrameNodeId/videoMiddleFrameNodeId 显式绑定首尾帧或单尾帧 L2V），再经 canvas.generation.propose 冻结报价后提交。",
+			Instructions: "生成前先用 model.catalog 查可用能力，用 canvas.node.configure / canvas.nodes.configure 写参数（支持 videoStartFrameNodeId/videoEndFrameNodeId/videoMiddleFrameNodeId 显式绑定首尾帧或单尾帧 L2V），再经 canvas.generation.propose 冻结报价后提交；视频生成与取回记录用 task.video_history 分页读取。",
 		},
 		{
 			Name:         "media",

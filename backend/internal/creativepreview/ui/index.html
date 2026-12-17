@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{if .User}}账号管理{{else}}登录{{end}} · 创意工作台</title>
+  <link rel="stylesheet" href="/creative-preview.css">
+  <script src="/creative-preview.js" defer></script>
+</head>
+<body>
+  <header class="topbar"><div class="brand"><img src="/creative-preview-logo.svg" alt=""><span>创意工作台</span><span class="badge">本机演练</span></div>{{if .User}}<div class="account">{{.User.Username}}<form method="post" action="/form/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="quiet" type="submit">退出登录</button></form></div>{{end}}</header>
+  {{if .User}}
+  <main class="workspace">
+    <div class="heading"><div><p class="eyebrow">账号与运营</p><h1>{{if .IsAdmin}}运营管理{{else}}我的账号{{end}}</h1><p class="muted">当前为独立演练环境，账号操作和积分变化仅保存在本机副本中。</p></div></div>
+    {{if .CanvasAvailable}}<section class="panel"><h2>画布工作区</h2><p class="muted">可创建和编辑画布。素材与视频生成正在接入。</p><a class="canvas-link" href="/canvas">进入画布</a></section>{{end}}
+    {{if .OneClickAvailable}}<section class="panel"><h2>一键制作</h2><p class="muted">选择制作方式并查看后台任务状态。</p><a class="canvas-link" href="/oneclick">进入一键制作</a></section>{{end}}
+    {{if .LegacyAvailable}}<section class="panel"><h2>旧作品与素材</h2><p class="muted">查看已校验导入的作品和素材，以及旧画布的转换情况。</p><a class="canvas-link" href="/legacy">查看旧作品</a></section>{{end}}
+    {{if .LegacyAvailable}}<section class="panel"><h2>素材库</h2><p class="muted">预览当前账号保存的图片、视频和音频。</p><a class="canvas-link" href="/materials">查看素材库</a></section>{{end}}
+    {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+    <section class="overview" aria-label="当前账号"><div><span>当前账号</span><strong>{{.User.Username}}</strong></div><div><span>账号类型</span><strong>{{if .IsAdmin}}运营管理员{{else}}普通用户{{end}}</strong></div><div><span>积分余额</span><strong>{{.User.Credits}}</strong></div></section>
+    {{if .IsAdmin}}
+    <section class="panel"><h2>运营数据与模型</h2><p class="muted">查看跨账号任务、积分流水和素材，并管理生成阶段的服务端模型。</p><a class="canvas-link" href="/admin/data">查看运营数据</a> <a class="canvas-link" href="/admin/models">管理模型</a></section>
+    <section class="panel"><div class="panel-heading"><div><h2>账号列表</h2><p class="muted">共 {{.Total}} 个账号，第 {{.Page}} 页。调整积分时可先翻页选择账号。</p></div></div><div class="table-scroll" tabindex="0" role="region" aria-labelledby="accounts-caption"><table><caption id="accounts-caption">账号及积分余额</caption><thead><tr><th scope="col">用户名</th><th scope="col">账号 ID</th><th scope="col">角色</th><th scope="col">状态</th><th scope="col">积分</th></tr></thead><tbody>{{range .Accounts}}<tr><th scope="row">{{.Username}}</th><td>{{.ID}}</td><td>{{if eq .Role "admin"}}运营管理员{{else}}普通用户{{end}}</td><td>{{if .Disabled}}已停用{{else}}正常{{end}}</td><td>{{.Credits}}</td></tr>{{else}}<tr><td colspan="5">此页暂无账号</td></tr>{{end}}</tbody></table></div><nav class="pagination" aria-label="账号分页">{{if .HasPrevious}}<a href="/?page={{.PreviousPage}}">上一页</a>{{end}}{{if .HasNext}}<a href="/?page={{.NextPage}}">下一页</a>{{end}}</nav></section>
+    <div class="columns"><section class="panel"><h2 id="create-heading">创建账号</h2><p class="muted">为受邀用户创建账号。</p><form method="post" action="/form/accounts" aria-labelledby="create-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="new-name">用户名</label><input id="new-name" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="3" maxlength="64" required><label for="new-secret">初始密码</label><p id="secret-help" class="hint">至少 12 个字符。</p><input id="new-secret" name="secret" type="password" autocomplete="new-password" minlength="12" aria-describedby="secret-help" required><button class="reveal" type="button" data-secret-target="new-secret" aria-pressed="false" hidden>显示密码</button><button type="submit">创建账号</button></form></section>
+    <section class="panel"><h2 id="grant-heading">人工增加积分</h2><p class="muted">为所选账号记录一笔积分调整。</p><form method="post" action="/form/credits" aria-labelledby="grant-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="grant-account">账号</label><select id="grant-account" name="accountId" required>{{range .Accounts}}<option value="{{.ID}}">{{.Username}}</option>{{end}}</select><label for="grant-amount">增加积分</label><input id="grant-amount" name="amount" type="number" min="1" max="1000000000" step="1" required><label for="grant-reason">调整原因</label><input id="grant-reason" name="reason" maxlength="200" required><input type="hidden" name="operationId" value="{{.OperationID}}"><button type="submit">确认增加积分</button></form></section></div>
+    {{else if not .CanvasAvailable}}<section class="panel"><h2>工作区</h2><p class="muted">画布与制作功能正在接入当前账号。</p></section>{{end}}
+  </main>
+  {{else}}
+  <main class="login-layout"><div class="intro"><p class="eyebrow">创意工作台</p><h1>让灵感，成为<br>看得见的作品。</h1><p>从创意到成片，在一个工作台完成创作。</p><div class="intro-rule"></div><p class="small">当前为本机演练环境，已有作品与素材保持原样。</p></div><section class="login-card"><h2 id="login-heading">登录账号</h2><p class="muted">请输入运营人员提供的用户名和密码。</p>{{if .Notice}}<p class="notice" role="alert">{{.Notice}}</p>{{end}}<form method="post" action="/form/login" aria-labelledby="login-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="username">用户名</label><input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required><label for="secret">密码</label><input id="secret" name="secret" type="password" autocomplete="current-password" required><button class="reveal" type="button" data-secret-target="secret" aria-pressed="false" hidden>显示密码</button><button type="submit">登录</button></form><p class="hint">忘记密码？请联系运营人员。</p></section></main>
+  {{end}}
+</body>
+</html>

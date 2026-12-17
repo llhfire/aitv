@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"time"
 
 	"infinite-canvas/backend/internal/localmount"
@@ -21,13 +22,13 @@ const (
 const DefaultServerListenAddr = "127.0.0.1:8080"
 
 type Config struct {
-	Profile          Profile
-	DataDir          string
-	DatabaseDriver   string
-	DatabaseURL      string
-	ListenAddr       string
-	LaunchToken      string
-	AutoMigrate      bool
+	Profile                   Profile
+	DataDir                   string
+	DatabaseDriver            string
+	DatabaseURL               string
+	ListenAddr                string
+	LaunchToken               string
+	AutoMigrate               bool
 	ShutdownTimeout           time.Duration
 	RouterMiddleware          []gin.HandlerFunc
 	OnBootPhase               func(phase, detail string)
@@ -36,6 +37,13 @@ type Config struct {
 	OpenCheckoutWindow        func(targetURL, title, returnOrigin string, onFailure func(string)) error
 	CloseCheckoutWindow       func()
 	Web                       *WebConfig
+
+	// 多租户内置助手宿主与模型能力钩子（服务端 ProfileServer 可选）。
+	AssistantHostRemoteURL       string
+	AssistantHostRemoteToken     string
+	AssistantHostMultiTenant     bool
+	AssistantRuntimeAuthResolver func(ctx context.Context, requestedModel string) (map[string]any, error)
+	AssistantModelSummary        func(ctx context.Context) map[string]any
 }
 
 func (c Config) withDefaults() Config {

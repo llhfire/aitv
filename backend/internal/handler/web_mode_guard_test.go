@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,12 +46,12 @@ func buildTestWebGuardEngine(t *testing.T) *gin.Engine {
 
 	key, _ := webauth.ParseSessionKey("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	webAuthSvc, err := webauth.NewService(db, webauth.Config{
-		BeefTVOrigin:      beeftv.ProductionOrigin,
-		WebPublicOrigin:   "https://web.beeftv.cn",
-		AllowedOrigins:    []string{"https://web.beeftv.cn"},
-		ClientSecret:      "guard-test-client-secret-1234",
-		SessionKey:        key,
-		SessionTTL:        time.Hour,
+		BeefTVOrigin:       beeftv.ProductionOrigin,
+		WebPublicOrigin:    "https://web.beeftv.cn",
+		AllowedOrigins:     []string{"https://web.beeftv.cn"},
+		ClientSecret:       "guard-test-client-secret-1234",
+		SessionKey:         key,
+		SessionTTL:         time.Hour,
 		MembershipCacheTTL: time.Minute,
 	}, nil)
 	if err != nil {
@@ -296,6 +297,68 @@ func TestBuildWebAssistantTurnEnvelopeStripsSpoofedAuth(t *testing.T) {
 		if !errors.As(err, &appErr) || appErr.Status != http.StatusForbidden || appErr.Reason != "web_mode_disabled" {
 			t.Fatalf("unexpected custom channel assistant err = %#v", err)
 		}
+	}
+}
+
+func TestWebPrincipalAssistantTurnEnvelopeUsesRuntimeAuthResolver(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	newContext := func() *gin.Context {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/assistant/turns", nil)
+		WithWebPrincipal(c, &WebPrincipal{
+			User:            &model.User{ID: "acct-1"},
+			RawSessionToken: "creative-session-token",
+			TenantKey:       "creative:acct-1",
+		})
+		return c
+	}
+
+	var requestedModel string
+	c := newContext()
+	c.Set(runtimeDependenciesKey, RuntimeDependencies{
+		AssistantRuntimeAuthResolver: func(_ context.Context, model string) (map[string]any, error) {
+			requestedModel = model
+			return map[string]any{"modelId": model, "apiKey": "resolved-key", "baseUrl": "http://model.local/v1"}, nil
+		},
+	})
+	out, err := buildWebAssistantTurnEnvelope(c, []byte(`{"message":"hi","model":"custom::whatever","runtimeAuth":{"apiKey":"sk-spoofed"},"opsForwardHeaders":{"X-Beeftv-User-Id":"evil"}}`))
+	if err != nil {
+		t.Fatalf("buildWebAssistantTurnEnvelope resolver: %v", err)
+	}
+	if requestedModel != "custom::whatever" {
+		t.Fatalf("resolver requested model = %q", requestedModel)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	raw := string(out)
+	if strings.Contains(raw, "sk-spoofed") || strings.Contains(raw, "evil") {
+		t.Fatalf("spoofed auth/headers survived envelope: %s", raw)
+	}
+	rtAuth, _ := parsed["runtimeAuth"].(map[string]any)
+	if rtAuth["apiKey"] != "resolved-key" || rtAuth["modelId"] != "custom::whatever" {
+		t.Fatalf("runtimeAuth = %#v", rtAuth)
+	}
+	headers, _ := parsed["opsForwardHeaders"].(map[string]any)
+	if headers["X-Beeftv-User-Id"] != "acct-1" || headers["X-Beeftv-Web-Session-Token"] != "creative-session-token" {
+		t.Fatalf("opsForwardHeaders = %#v", headers)
+	}
+	if _, hasTeam := headers["X-Beeftv-Team-Id"]; hasTeam {
+		t.Fatalf("unexpected team header: %#v", headers)
+	}
+
+	failing := newContext()
+	failing.Set(runtimeDependenciesKey, RuntimeDependencies{
+		AssistantRuntimeAuthResolver: func(context.Context, string) (map[string]any, error) {
+			return nil, errors.New("upstream model catalog unavailable")
+		},
+	})
+	_, err = buildWebAssistantTurnEnvelope(failing, []byte(`{"message":"hi","model":"m1"}`))
+	var appErr *app.AppError
+	if !errors.As(err, &appErr) || appErr.Status != http.StatusServiceUnavailable || appErr.Reason != "creative_model_unverified" {
+		t.Fatalf("resolver failure err = %#v", err)
 	}
 }
 

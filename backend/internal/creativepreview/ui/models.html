@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>模型配置 · 创意工作台</title><link rel="stylesheet" href="/creative-preview.css"></head>
+<body>
+<header class="topbar"><div class="brand"><img src="/creative-preview-logo.svg" alt=""><span>创意工作台</span><span class="badge">本机演练</span></div><nav aria-label="运营管理"><a href="/">返回运营管理</a></nav></header>
+<main class="workspace">
+ <div class="heading"><div><p class="eyebrow">运营管理</p><h1>模型配置</h1><p class="muted">密钥仅保存在服务端；保存后需通过模型目录验证，才可供后台任务使用。支持公网 HTTPS 模型服务。</p></div></div>
+ {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+ <section class="panel" aria-labelledby="stages-heading"><h2 id="stages-heading">各阶段模型</h2>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="stages-caption"><table><caption id="stages-caption">运营模型配置及验证状态</caption><thead><tr><th scope="col">阶段</th><th scope="col">模型</th><th scope="col">服务地址</th><th scope="col">状态</th></tr></thead><tbody>
+  {{range .Stages}}<tr><th scope="row">{{.Label}}</th><td>{{if .Model}}{{.Model}}{{else}}未配置{{end}}</td><td>{{if .Endpoint}}{{.Endpoint}}{{else}}—{{end}}</td><td>{{if .Verified}}已验证{{else if .HasKey}}待验证{{else}}未配置{{end}}</td></tr>{{end}}
+  </tbody></table></div>
+ </section>
+ <div class="columns"><section class="panel"><h2 id="save-model-heading">保存阶段配置</h2><p class="muted">视频生成建议使用 doubao-seedance-2-5-flash。更换服务地址时需重新填写密钥。</p>
+ <form method="post" action="/admin/models/save" aria-labelledby="save-model-heading"><input type="hidden" name="csrf" value="{{.CSRF}}">
+ <label for="model-stage">生成阶段</label><select id="model-stage" name="stage" required>{{range .Stages}}<option value="{{.Stage}}">{{.Label}}</option>{{end}}</select>
+ <label for="model-name">模型 ID</label><input id="model-name" name="model" maxlength="160" required autocapitalize="none" spellcheck="false">
+ <label for="model-endpoint">服务地址</label><input id="model-endpoint" name="endpoint" type="url" maxlength="512" required autocapitalize="none" spellcheck="false" aria-describedby="model-endpoint-help"><p id="model-endpoint-help" class="hint">填写模型服务的 HTTPS 基础地址，例如以 /v1 结尾的地址。</p>
+ <label for="model-key">服务密钥</label><input id="model-key" name="key" type="password" autocomplete="off" maxlength="4096" aria-describedby="model-key-help"><p id="model-key-help" class="hint">首次配置或更换地址时填写；同一地址留空可保留已有密钥。</p>
+ <button type="submit">保存配置</button></form></section>
+ <section class="panel"><h2 id="verify-model-heading">验证阶段模型</h2><p class="muted">验证会读取服务的模型目录，不会提交生成任务。</p>
+ <form method="post" action="/admin/models/verify" aria-labelledby="verify-model-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="verify-stage">生成阶段</label><select id="verify-stage" name="stage" required>{{range .Stages}}<option value="{{.Stage}}">{{.Label}}</option>{{end}}</select><button type="submit">验证模型</button></form>
+ </section></div>
+ <section class="panel"><h2 id="price-heading">设置阶段积分</h2><p class="muted">每个步骤使用运营设置的积分，未设置的步骤不会启动。设为 0 表示免费。</p>
+ <form method="post" action="/admin/models/price" aria-labelledby="price-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="price-stage">生成阶段</label><select id="price-stage" name="stage" required>{{range .Prices}}<option value="{{.Stage}}">{{.Label}}{{if .Configured}}（当前 {{.Amount}} 积分）{{else}}（未设置）{{end}}</option>{{end}}</select><label for="stage-price">每次积分</label><input id="stage-price" name="amount" type="number" min="0" max="1000000000" step="1" required><button type="submit">保存积分</button></form></section>
+</main></body></html>

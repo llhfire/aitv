@@ -12,7 +12,11 @@ const workspaceContextKey = "canvas.workspace"
 
 func WorkspaceMiddleware(scope workspace.Context) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Set(workspaceContextKey, scope)
+		// An authenticated hosted principal has already selected its workspace.
+		// The desktop fallback must not replace that scope with the local owner.
+		if _, authenticated := WebPrincipalFromContext(c); !authenticated {
+			c.Set(workspaceContextKey, scope)
+		}
 		c.Next()
 	}
 }

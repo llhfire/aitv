@@ -40,7 +40,6 @@ import (
 	"infinite-canvas/backend/internal/plugins"
 	"infinite-canvas/backend/internal/repository"
 	"infinite-canvas/backend/internal/runtimeinfo"
-	"infinite-canvas/backend/internal/supporttrace"
 	"infinite-canvas/backend/internal/transcription"
 	httptransport "infinite-canvas/backend/internal/transport/http"
 	"infinite-canvas/backend/internal/workspace"
@@ -53,42 +52,44 @@ import (
 )
 
 type Runtime struct {
-	workspaceLock        *os.File
-	cfg                  Config
-	db                   *gorm.DB
-	readDB               *gorm.DB
-	repo                 *repository.Repository
-	service              *app.Service
-	localApp             *localapp.App
-	handler              http.Handler
-	status               *systemStatus
-	launchToken          string
-	uiBootstrapToken     string
-	beefTV               *beeftv.Service
-	cloudSpace           *cloudspace.Service
-	cloudMedia           *cloudmedia.Service
-	localMounts          *localmount.Service
-	workspaceSettings    *workspacesettings.Service
-	autoDownloadWorker   *autoDownloadWorker
-	assistantHost        *assistantruntime.Host
-	assistantStartMu     sync.Mutex
-	assistantStartCancel context.CancelFunc
-	assistantStartDone   chan struct{}
-	listener             net.Listener
-	pipeMu               sync.Mutex
-	pipeListener         net.Listener
-	pipePath             string
-	httpServer           *http.Server
-	serveErr             chan error
-	started              atomic.Bool
-	closed               atomic.Bool
-	migratingFlag        *atomic.Bool
-	safeModeRequested    atomic.Bool
+	workspaceLock          *os.File
+	cfg                    Config
+	db                     *gorm.DB
+	readDB                 *gorm.DB
+	repo                   *repository.Repository
+	service                *app.Service
+	localApp               *localapp.App
+	handler                http.Handler
+	status                 *systemStatus
+	launchToken            string
+	uiBootstrapToken       string
+	beefTV                 *beeftv.Service
+	cloudSpace             *cloudspace.Service
+	cloudMedia             *cloudmedia.Service
+	localMounts            *localmount.Service
+	workspaceSettings      *workspacesettings.Service
+	autoDownloadWorker     *autoDownloadWorker
+	assistantHost          *assistantruntime.Host
+	assistantStartMu       sync.Mutex
+	assistantStartCancel   context.CancelFunc
+	assistantStartDone     chan struct{}
+	listener               net.Listener
+	pipeMu                 sync.Mutex
+	pipeListener           net.Listener
+	pipePath               string
+	httpServer             *http.Server
+	serveErr               chan error
+	started                atomic.Bool
+	closed                 atomic.Bool
+	migratingFlag          *atomic.Bool
+	safeModeRequested      atomic.Bool
 	closeOnce              sync.Once
 	closedCh               chan struct{}
 	workspaceBootstrapOnce sync.Once
 	workspaceBootstrapDone chan struct{}
 	backgroundDone         chan struct{}
+	mediaBackupCancel      context.CancelFunc
+	mediaBackupDone        chan struct{}
 	closeErr               error
 }
 
@@ -308,16 +309,7 @@ func Open(ctx context.Context, raw Config) (result *Runtime, openErr error) {
 	transcription.SetLocalWhisperBaseURLProvider(workspaceSettingsSvc.LocalWhisperBaseURL)
 	svc.SetLocalWorkerConcurrencyProvider(workspaceSettingsSvc.TaskWorkerConcurrency)
 	cloudSyncSvc.SetConcurrencyProvider(workspaceSettingsSvc.CloudSyncConcurrency)
-	assistantHostOpts := assistantruntime.OptionsFromService(svc)
-	assistantHostOpts.OnLifecycle = func(ev assistantruntime.LifecycleEvent) {
-		if traces := svc.SupportTrace(); traces != nil && ev.Reason != "" {
-			traces.Event(context.Background(), "assistant.host", supporttrace.Fields{
-				UserID: owner.ID,
-				Reason: ev.Reason,
-			})
-		}
-	}
-	assistantHost := assistantruntime.New(assistantHostOpts)
+	assistantHost := newAssistantHost(cfg, svc, owner.ID)
 	var autoDownloadW atomic.Pointer[autoDownloadWorker]
 	repo.SetOnTaskChanged(func(taskID string) {
 		if err := operations.ReconcileTaskMandateReservations(db, taskID); err != nil {
@@ -338,26 +330,28 @@ func Open(ctx context.Context, raw Config) (result *Runtime, openErr error) {
 	registerSystemStatusRoutes(api, status)
 	var opsRegistry *agentops.Registry
 	canvasHandler.RegisterDesktopCanvasAPIWithDependencies(api, svc, canvasHandler.RuntimeDependencies{
-		RequestCoordinator: localKernel,
-		ProviderConfig:     localRoot.ProviderConfig,
-		ModelCapability:    localRoot.ModelCapability,
-		Assets:             localRoot.Assets,
-		Tasks:              localRoot.Tasks,
-		Generation:         localRoot.Generation,
-		BeefTV:             beefTVConnection,
-		CloudSync:          cloudSyncSvc,
-		StorageCleanup:     storageCleanupSvc,
-		WorkspaceSettings:  workspaceSettingsSvc,
-		AssistantHost:      assistantHost,
-		ReadDB:             readDB,
-		Conversations:      conversation.New(conversation.NewStore(repo)),
-		TextReplay:         svc.TextReplay(),
-		Appearance:         svc.AppearanceDomain(),
-		Diagnostics:        svc.DiagnosticsDomain(),
-		Eagle:              eagle.New(),
-		LocalMounts:        localMountsSvc,
-		DesktopTrust:       desktopTrust(launchToken, uiBootstrapToken),
-		OnAgentOpsRegistry: func(reg *agentops.Registry) { opsRegistry = reg },
+		RequestCoordinator:           localKernel,
+		ProviderConfig:               localRoot.ProviderConfig,
+		ModelCapability:              localRoot.ModelCapability,
+		Assets:                       localRoot.Assets,
+		Tasks:                        localRoot.Tasks,
+		Generation:                   localRoot.Generation,
+		BeefTV:                       beefTVConnection,
+		CloudSync:                    cloudSyncSvc,
+		StorageCleanup:               storageCleanupSvc,
+		WorkspaceSettings:            workspaceSettingsSvc,
+		AssistantHost:                assistantHost,
+		ReadDB:                       readDB,
+		Conversations:                conversation.New(conversation.NewStore(repo)),
+		TextReplay:                   svc.TextReplay(),
+		Appearance:                   svc.AppearanceDomain(),
+		Diagnostics:                  svc.DiagnosticsDomain(),
+		Eagle:                        eagle.New(),
+		LocalMounts:                  localMountsSvc,
+		DesktopTrust:                 desktopTrust(launchToken, uiBootstrapToken),
+		AssistantRuntimeAuthResolver: cfg.AssistantRuntimeAuthResolver,
+		AssistantModelSummary:        cfg.AssistantModelSummary,
+		OnAgentOpsRegistry:           func(reg *agentops.Registry) { opsRegistry = reg },
 	})
 	canvasHandler.RegisterMCPActivity(api, repo, owner.ID, svc, desktopTrust(launchToken, uiBootstrapToken))
 	businessCatalog := canvasHandler.NewBusinessCatalog(router.Routes())
@@ -545,6 +539,7 @@ func (r *Runtime) Start() error {
 	} else {
 		r.service.StartWorker()
 	}
+	r.startMediaBackup()
 	r.backgroundDone = make(chan struct{})
 	if r.cfg.Profile == ProfileWeb {
 		close(r.backgroundDone)
@@ -613,24 +608,7 @@ func (r *Runtime) Start() error {
 				}
 			}(r.cfg.DataDir, opsURL, version, pipeListener)
 		}
-		// 异步拉起内置助手宿主，避免冷启动 Node/杀软扫描耗时阻塞主应用就绪。
-		if r.assistantHost != nil {
-			r.assistantStartMu.Lock()
-			if !r.closed.Load() {
-				assistantCtx, cancelAssistant := context.WithCancel(context.Background())
-				assistantDone := make(chan struct{})
-				r.assistantStartCancel = cancelAssistant
-				r.assistantStartDone = assistantDone
-				go func() {
-					defer close(assistantDone)
-					defer cancelAssistant()
-					if err := r.assistantHost.StartContext(assistantCtx, opsURL, r.launchToken); err != nil && !errors.Is(err, context.Canceled) {
-						log.Printf("内置创作助手宿主未启动（不影响应用启动）：%v", err)
-					}
-				}()
-			}
-			r.assistantStartMu.Unlock()
-		}
+		r.startAssistantHost(opsURL)
 	}
 	if r.beefTV != nil && r.cfg.Profile != ProfileWeb {
 		_ = r.beefTV.Recover(context.Background())
@@ -746,36 +724,13 @@ func (r *Runtime) SetLocalMountDirTokenResolver(resolver localmount.DirTokenReso
 	}
 }
 
-func (r *Runtime) cancelAssistantStartup() chan struct{} {
-	r.assistantStartMu.Lock()
-	cancel := r.assistantStartCancel
-	done := r.assistantStartDone
-	r.assistantStartMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	return done
-}
-
-func (r *Runtime) stopAssistantStartup(ctx context.Context) error {
-	done := r.cancelAssistantStartup()
-	if done == nil {
-		return nil
-	}
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("等待内置创作助手宿主启动退出：%w", ctx.Err())
-	}
-}
-
 func (r *Runtime) Close(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
 	r.closeOnce.Do(func() {
 		r.closed.Store(true)
+		r.stopMediaBackup(ctx)
 		if r.closedCh != nil {
 			close(r.closedCh)
 		}

@@ -75,7 +75,7 @@ func (r *Repository) ShouldCaptureCanvasSnapshot(canvasID string, beforeRevision
 	return shouldCaptureSnapshot(last, err, beforeRevision, cutoff, force), nil
 }
 
-func readyResourceIDsTx(tx *gorm.DB, ids []string) ([]string, error) {
+func readyResourceIDsTx(tx *gorm.DB, userID string, ids []string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -97,7 +97,7 @@ func readyResourceIDsTx(tx *gorm.DB, ids []string) ([]string, error) {
 		end := min(start+chunkSize, len(unique))
 		var batch []string
 		if err := tx.Model(&model.Resource{}).Select("id").
-			Where("id IN ? AND status = ?", unique[start:end], model.ResourceStatusReady).
+			Where("user_id = ? AND id IN ? AND status = ?", userID, unique[start:end], model.ResourceStatusReady).
 			Order("id").
 			Pluck("id", &batch).Error; err != nil {
 			return nil, err
@@ -134,7 +134,7 @@ func (r *Repository) SaveCanvasWithSnapshot(project *model.CanvasProject, snapsh
 		if err := tx.Create(snapshot).Error; err != nil {
 			return err
 		}
-		readyIDs, err := readyResourceIDsTx(tx, resourceIDs)
+		readyIDs, err := readyResourceIDsTx(tx, project.UserID, resourceIDs)
 		if err != nil {
 			return err
 		}

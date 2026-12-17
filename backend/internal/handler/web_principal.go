@@ -171,7 +171,7 @@ func WebAuthMiddleware(svc *webauth.Service, agentHostToken, dataDir string) gin
 				c.Next()
 				return
 			}
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": http.StatusUnauthorized, "reason": "unauthenticated", "msg": "请先登录 BeefTV 账号"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": http.StatusUnauthorized, "reason": "unauthenticated", "msg": "请先登录工作台账号"})
 			return
 		}
 
@@ -473,22 +473,46 @@ func buildWebAssistantTurnEnvelope(c *gin.Context, body []byte) ([]byte, error) 
 	delete(payload, "opsForwardHeaders")
 
 	modelID, _ := payload["model"].(string)
-	if prefix, _, hasSep := strings.Cut(strings.TrimSpace(modelID), "::"); hasSep {
-		cleanPrefix := strings.TrimSpace(prefix)
-		if cleanPrefix != "" && cleanPrefix != beeftv.ChannelID && cleanPrefix != "beeftv-official" {
+	var deps RuntimeDependencies
+	hasDeps := false
+	if d, okDeps := runtimeDependencies(c); okDeps {
+		deps = d
+		hasDeps = true
+	}
+	if hasDeps && deps.AssistantRuntimeAuthResolver != nil {
+		rtAuth, err := deps.AssistantRuntimeAuthResolver(c.Request.Context(), modelID)
+		if err != nil {
+			var appErr *app.AppError
+			if errors.As(err, &appErr) {
+				return nil, err
+			}
 			return nil, &app.AppError{
-				Status:  http.StatusForbidden,
-				Code:    http.StatusForbidden,
-				Reason:  app.ErrorReason("web_mode_disabled"),
-				Message: "网页版助手仅支持使用 BeefTV 官方模型",
+				Status:  http.StatusServiceUnavailable,
+				Code:    http.StatusServiceUnavailable,
+				Reason:  app.ErrorReason("creative_model_unverified"),
+				Message: "创作助手模型尚未校验通过，请检查模型配置后重试",
+				Cause:   err,
 			}
 		}
+		payload["runtimeAuth"] = rtAuth
+	} else {
+		if prefix, _, hasSep := strings.Cut(strings.TrimSpace(modelID), "::"); hasSep {
+			cleanPrefix := strings.TrimSpace(prefix)
+			if cleanPrefix != "" && cleanPrefix != beeftv.ChannelID && cleanPrefix != "beeftv-official" {
+				return nil, &app.AppError{
+					Status:  http.StatusForbidden,
+					Code:    http.StatusForbidden,
+					Reason:  app.ErrorReason("web_mode_disabled"),
+					Message: "网页版助手仅支持使用平台官方模型",
+				}
+			}
+		}
+		var beef *beeftv.Service
+		if hasDeps {
+			beef = deps.BeefTV
+		}
+		payload["runtimeAuth"] = buildWebRuntimeAuthPayload(c.Request.Context(), beef, principal.Credential, modelID)
 	}
-	var beef *beeftv.Service
-	if deps, okDeps := runtimeDependencies(c); okDeps {
-		beef = deps.BeefTV
-	}
-	payload["runtimeAuth"] = buildWebRuntimeAuthPayload(c.Request.Context(), beef, principal.Credential, modelID)
 	opsHeaders := map[string]string{
 		"X-Beeftv-User-Id":           principal.User.ID,
 		"X-Beeftv-Web-Session-Token": principal.RawSessionToken,

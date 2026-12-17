@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -19,6 +20,60 @@ type spyRecoveryPort struct {
 	imageCalls        []string
 	videoCalls        []string
 	tasks             map[string]*model.Task
+}
+
+type captureHistoryLogs struct {
+	records []model.VideoHistoryRecord
+	failAt  int
+}
+
+func (c *captureHistoryLogs) Log(_, _, _, message, payload string) error {
+	if message == model.VideoHistoryLogMessage {
+		var record model.VideoHistoryRecord
+		if err := json.Unmarshal([]byte(payload), &record); err != nil {
+			return err
+		}
+		c.records = append(c.records, record)
+		if c.failAt > 0 && len(c.records) == c.failAt {
+			return errors.New("history storage unavailable")
+		}
+	}
+	return nil
+}
+
+func TestManualVideoRecoveryRecordsStartAndFinish(t *testing.T) {
+	tasks := map[string]*model.Task{"task-video": {ID: "task-video", UserID: "user-1", Type: "canvas_video", Status: model.TaskStatusFailed}}
+	logs := &captureHistoryLogs{}
+	svc := NewService(&forbidMutationStore{tasks: tasks}, Dependencies{Runtime: noopRuntime{}, Recovery: &spyRecoveryPort{tasks: tasks}, Present: identityPresenter{}, Logs: logs})
+	if _, err := svc.RecoverTask(WithManualRecovery(context.Background()), "user-1", "task-video"); err != nil {
+		t.Fatal(err)
+	}
+	if len(logs.records) != 3 || logs.records[0].Kind != "generation" || logs.records[0].Status != "failed" || logs.records[1].Status != "running" || logs.records[2].Status != "succeeded" || logs.records[1].ID != logs.records[2].ID || logs.records[2].CompletedAt == nil {
+		t.Fatalf("records=%+v", logs.records)
+	}
+}
+
+func TestManualVideoRecoveryReportsHistoryWriteFailure(t *testing.T) {
+	tasks := map[string]*model.Task{"task-video": {ID: "task-video", UserID: "user-1", Type: "canvas_video", Status: model.TaskStatusFailed}}
+	logs := &captureHistoryLogs{failAt: 3}
+	svc := NewService(&forbidMutationStore{tasks: tasks}, Dependencies{Runtime: noopRuntime{}, Recovery: &spyRecoveryPort{tasks: tasks}, Present: identityPresenter{}, Logs: logs})
+	result, err := svc.RecoverTask(WithManualRecovery(context.Background()), "user-1", "task-video")
+	if result != nil || err == nil || !strings.Contains(err.Error(), "历史记录保存失败") {
+		t.Fatalf("result=%v error=%v", result, err)
+	}
+}
+
+func TestVideoHistoryLogProjectionRetainsSafeTiming(t *testing.T) {
+	started := time.Now().Add(-time.Minute)
+	ended := time.Now()
+	data, err := json.Marshal(model.VideoHistoryRecord{ID: "attempt", Kind: "retrieve", Status: "failed", StartedAt: &started, CompletedAt: &ended, Error: "upstream unavailable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := PresentTaskLogs([]model.TaskLog{{Message: model.VideoHistoryLogMessage, Payload: string(data)}})
+	if len(logs) != 1 || logs[0].VideoHistory == nil || logs[0].VideoHistory.ID != "attempt" || logs[0].VideoHistory.CompletedAt == nil || logs[0].Payload != "" {
+		t.Fatalf("projected=%+v", logs)
+	}
 }
 
 func (s *spyRecoveryPort) ResetBackoff(_, taskID string) error {
@@ -262,6 +317,7 @@ func TestManualRecoveryPopulatesTransientLastErrorWithoutSchemaMigration(t *test
 		repo,
 		func(model.Task) error { return nil },
 		func(context.Context, model.Task) error { return errors.New("remote error: tls: handshake failure") },
+		nil,
 		"user-1",
 		videoTask.ID,
 	)
@@ -277,6 +333,7 @@ func TestManualRecoveryPopulatesTransientLastErrorWithoutSchemaMigration(t *test
 		repo,
 		func(model.Task) error { return nil },
 		func(context.Context, model.Task) error { return repository.ErrTaskProviderRecoveryConflict },
+		nil,
 		"user-1",
 		videoTask.ID,
 	)
@@ -302,6 +359,43 @@ func TestManualRecoveryPopulatesTransientLastErrorWithoutSchemaMigration(t *test
 	}
 	if gotImage.RecoveryLastError != "下载连接失败，TLS 握手未完成" {
 		t.Fatalf("expected translated image TLS handshake error, got %q", gotImage.RecoveryLastError)
+	}
+}
+
+func TestManualVideoRequeryUsesOriginalReceiptWithoutSubmitting(t *testing.T) {
+	_, db, _ := specializedSQLite(t, nil)
+	repo := repository.New(db)
+	noResult := RecoveryNoResult
+	task := model.Task{ID: "video-requery", UserID: "user-1", Type: "canvas_video", Status: model.TaskStatusFailed, ProviderRequestID: "provider-existing", RecoveryOutcome: &noResult}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !TaskForOutput(task).CanRequeryOriginalVideo {
+		t.Fatal("eligible video must expose requery action")
+	}
+	queries := 0
+	query := func(ctx context.Context, original *model.Task, owner string) (*ProviderTaskQueryResult, error) {
+		queries++
+		if ManualRecovery(ctx) || original.ProviderRequestID != "provider-existing" || owner != task.UserID {
+			t.Fatal("query must use original receipt and a query-only context")
+		}
+		return nil, errors.New("temporary upstream problem")
+	}
+	noResubmit := func(context.Context, model.Task) error {
+		t.Fatal("must not use automatic recovery or submit again")
+		return nil
+	}
+	got, err := RecoverFailedVideoOrUpscaleForUser(WithManualRecovery(context.Background()), repo, func(model.Task) error { return nil }, noResubmit, query, task.UserID, task.ID)
+	if err != nil || got == nil || got.RecoveryLastError == "" || queries != 1 {
+		t.Fatalf("got task=%v err=%v queries=%d", got, err, queries)
+	}
+	_, err = RecoverFailedVideoOrUpscaleForUser(context.Background(), repo, func(model.Task) error { return nil }, noResubmit, query, task.UserID, task.ID)
+	if err != nil || queries != 1 {
+		t.Fatalf("automatic recovery must not requery terminal tasks: err=%v queries=%d", err, queries)
+	}
+	task.ProviderRequestID = ""
+	if TaskForOutput(task).CanRequeryOriginalVideo {
+		t.Fatal("missing receipt must not expose requery")
 	}
 }
 

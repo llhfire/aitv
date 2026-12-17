@@ -175,6 +175,22 @@ func (s *Service) list(userID string, options ListOptions) ([]Summary, error) {
 	if s.deps.Present == nil {
 		return nil, unavailable()
 	}
+	if options.VideoNodeID != "" {
+		if strings.TrimSpace(options.ProjectID) == "" {
+			return nil, kernel.BadAuthRequest("查询视频历史需要画布")
+		}
+		pager, ok := s.store.(interface {
+			ListVideoNodeHistory(string, string, string, int, int) ([]model.Task, error)
+		})
+		if !ok {
+			return nil, unavailable()
+		}
+		rows, err := pager.ListVideoNodeHistory(userID, options.ProjectID, options.VideoNodeID, options.Limit, options.Page)
+		if err != nil {
+			return nil, err
+		}
+		return presentSummaries(s.deps.Present, rows)
+	}
 	if len(options.IDs) > 0 {
 		cleaned := normalizeTaskIDBatch(options.IDs)
 		if len(cleaned) == 0 {

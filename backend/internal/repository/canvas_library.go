@@ -520,8 +520,14 @@ func (r *Repository) ClearDeletedCanvasProjectTombstone(userID, id string) error
 func (r *Repository) DeleteCanvasProject(userID string, id string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		// Serialize deletion with saves before reading the history IDs to remove.
-		if err := tx.Model(&model.CanvasProject{}).Where("user_id = ? AND id = ?", userID, id).UpdateColumn("revision", gorm.Expr("revision")).Error; err != nil {
-			return err
+		locked := tx.Model(&model.CanvasProject{}).Where("user_id = ? AND id = ?", userID, id).UpdateColumn("revision", gorm.Expr("revision"))
+		if locked.Error != nil {
+			return locked.Error
+		}
+		if locked.RowsAffected == 0 {
+			// Retain the deletion marker that blocks a late save for this user,
+			// but never touch child rows belonging to another user's canvas ID.
+			return recordCanvasProjectTombstone(tx, userID, id, time.Now().UTC())
 		}
 		var snapshotIDs []string
 		if err := tx.Model(&model.CanvasSnapshot{}).Where("user_id = ? AND canvas_id = ?", userID, id).Pluck("id", &snapshotIDs).Error; err != nil {

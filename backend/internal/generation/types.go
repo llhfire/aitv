@@ -151,11 +151,12 @@ type Media struct {
 }
 
 type MediaHydrationPolicy struct {
-	ManualURL   bool
-	RequireURL  bool
-	PreferURL   bool
-	PreferHTTPS bool
-	KeepLocal   bool
+	ManualURL    bool
+	RequireURL   bool
+	PreferURL    bool
+	PreferHTTPS  bool
+	KeepLocal    bool
+	ForceStorage bool
 }
 
 type ImageResponse struct {

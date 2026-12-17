@@ -23,7 +23,7 @@ func rejectAgentTokenForApproval(c *gin.Context, svc ownerCredentialDirs) bool {
 		c.JSON(http.StatusForbidden, gin.H{
 			"code":   http.StatusForbidden,
 			"reason": "agent_token_cannot_approve",
-			"msg":    "Agent 或宿主凭据不能自批预算包或工具审批，请在 BeefTV 界面或使用工作区 owner 凭据确认",
+			"msg":    "Agent 或宿主凭据不能自批预算包或工具审批，请在工作台界面或使用工作区 owner 凭据确认",
 		})
 		return true
 	}

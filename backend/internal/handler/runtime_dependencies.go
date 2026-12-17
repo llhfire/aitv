@@ -21,8 +21,8 @@ import (
 	"infinite-canvas/backend/internal/localmount"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
-	localtask "infinite-canvas/backend/internal/task"
 	"infinite-canvas/backend/internal/storagecleanup"
+	localtask "infinite-canvas/backend/internal/task"
 	"infinite-canvas/backend/internal/textreplay"
 	"infinite-canvas/backend/internal/webauth"
 	"infinite-canvas/backend/internal/websearch"
@@ -64,7 +64,7 @@ type RuntimeDependencies struct {
 	Generation         localapp.GenerationPort
 	Conversations      *conversation.Service
 	// TextReplay is the archive owned by the runtime; legacy callers use its app facade.
-	TextReplay  textreplay.API
+	TextReplay        textreplay.API
 	BeefTV            *beeftv.Service
 	CloudSync         *cloudsync.Service
 	CloudSpace        *cloudspace.Service
@@ -73,12 +73,18 @@ type RuntimeDependencies struct {
 	WebSearch         *websearch.Service
 	WorkspaceSettings *workspacesettings.Service
 	Eagle             *eagle.Client
-	LocalMounts *localmount.Service
-	Diagnostics *diagnostics.Service
-	Appearance  *appearance.Service
+	LocalMounts       *localmount.Service
+	Diagnostics       *diagnostics.Service
+	Appearance        *appearance.Service
 	// AssistantHost is the per-runtime supervisor for the built-in agent-host child.
 	// Separate runtimes must not share this value.
 	AssistantHost *assistantruntime.Host
+	// AssistantRuntimeAuthResolver computes per-tenant runtime auth for a requested
+	// assistant model in multi-tenant deployments. Nil keeps the legacy ProfileWeb path.
+	AssistantRuntimeAuthResolver func(ctx context.Context, requestedModel string) (map[string]any, error)
+	// AssistantModelSummary returns the sanitized assistant model summary (no secrets
+	// or endpoints) reported by the multi-tenant status endpoint.
+	AssistantModelSummary func(ctx context.Context) map[string]any
 	// ReadDB is an optional SQLite WAL read-only pool used for high-frequency
 	// read-only endpoints (such as multi-window active summaries).
 	ReadDB *gorm.DB

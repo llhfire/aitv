@@ -58,6 +58,7 @@ func SummaryForOutput(task model.Task) Summary {
 		PreviewKind:               previewKind,
 		PreviewPosterURL:          previewPosterURL,
 		Attempts:                  task.Attempts,
+		RouteRun:                  task.RouteRun,
 		StartedAt:                 task.StartedAt,
 		CompletedAt:               task.CompletedAt,
 		CreatedAt:                 task.CreatedAt,
@@ -69,26 +70,27 @@ func SummaryForOutput(task model.Task) Summary {
 func ClientContextFromInput(raw string) *ClientContext {
 	var input struct {
 		Metadata struct {
-			Source          string `json:"source"`
-			SceneID         string `json:"sceneId"`
-			NodeID          string `json:"nodeId"`
-			ConversationID  string `json:"conversationId"`
-			MessageID       string `json:"messageId"`
-			BatchIndex      int    `json:"batchIndex"`
-			BatchCount      int    `json:"batchCount"`
-			DomainProjectID string `json:"domainProjectId"`
-			ChapterID       string `json:"chapterId"`
-			Operation       string `json:"operation"`
-			ShotID          string `json:"shotId"`
-			WorkflowStepID  string `json:"workflowStepId"`
-			ArtifactType    string `json:"artifactType"`
+			Retry           json.RawMessage `json:"retry"`
+			Source          string          `json:"source"`
+			SceneID         string          `json:"sceneId"`
+			NodeID          string          `json:"nodeId"`
+			ConversationID  string          `json:"conversationId"`
+			MessageID       string          `json:"messageId"`
+			BatchIndex      int             `json:"batchIndex"`
+			BatchCount      int             `json:"batchCount"`
+			DomainProjectID string          `json:"domainProjectId"`
+			ChapterID       string          `json:"chapterId"`
+			Operation       string          `json:"operation"`
+			ShotID          string          `json:"shotId"`
+			WorkflowStepID  string          `json:"workflowStepId"`
+			ArtifactType    string          `json:"artifactType"`
 		} `json:"metadata"`
 	}
 	if json.Unmarshal([]byte(raw), &input) != nil {
 		return nil
 	}
 	metadata := input.Metadata
-	ctx := &ClientContext{NodeID: metadata.NodeID}
+	ctx := &ClientContext{NodeID: metadata.NodeID, Retry: string(metadata.Retry) == "true"}
 	if metadata.Source == "director-panorama" && metadata.SceneID != "" {
 		ctx.Source = metadata.Source
 		ctx.SceneID = metadata.SceneID
@@ -222,6 +224,7 @@ func findTaskMediaPreview(value any, hint string) (string, string) {
 }
 
 func TaskForOutput(task model.Task) *model.Task {
+	task.CanRequeryOriginalVideo = CanRequeryOriginalVideo(task)
 	task = CorrectPersistedVODParameterFailure(task)
 	task = CorrectPersistedGatewayTimeoutFailure(task)
 	task.FailureDiagnostics = generation.SanitizeTaskDiagnostics(task.FailureDiagnostics)

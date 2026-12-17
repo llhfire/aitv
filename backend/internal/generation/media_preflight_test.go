@@ -188,6 +188,77 @@ func (p *referenceStorageFixture) Upload(ctx context.Context, userID, resourceID
 	return "https://cdn.example/uploaded.png", nil
 }
 
+type forcedReferenceStorage struct {
+	*referenceStorageFixture
+	remoteUploads int
+}
+
+func (p *forcedReferenceStorage) ForceURLs() (bool, error) { return true, nil }
+func (p *forcedReferenceStorage) Upload(ctx context.Context, userID, resourceID string) (string, error) {
+	if _, err := p.referenceStorageFixture.Upload(ctx, userID, resourceID); err != nil {
+		return "", err
+	}
+	return "https://bucket.tos-s3-cn-beijing.volces.com/reference", nil
+}
+func (p *forcedReferenceStorage) UploadRemote(_ context.Context, _ string, _ int64) (string, error) {
+	p.remoteUploads++
+	if p.failure != nil {
+		return "", p.failure
+	}
+	return "https://bucket.tos-s3-cn-beijing.volces.com/reference", nil
+}
+
+func TestForcedStorageSuppliesSeedanceReferencesAndStopsOnUploadFailure(t *testing.T) {
+	var events []string
+	storage := &forcedReferenceStorage{referenceStorageFixture: &referenceStorageFixture{}}
+	ctx := WithRuntime(context.Background(), Runtime{Resources: stageResources{events: &events}, ReferenceStorage: storage})
+	input := Input{Mode: "video", Config: Config{InterfaceType: "volcengine-ark-video", Model: "doubao-seedance-2-5-flash", BaseURL: "https://relay.example/v1"},
+		ReferenceImages: []Media{{StorageKey: "resource:one"}}, ReferenceVideos: []Media{{StorageKey: "resource:one"}}, ReferenceAudios: []Media{{URL: "https://cdn.example/audio.wav"}}}
+	if err := ValidateMediaTransport(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	if storage.uploads != 0 || storage.remoteUploads != 0 {
+		t.Fatal("preflight uploaded media")
+	}
+	if err := HydrateMedia(ctx, "owner", &input, MediaHydrationPolicyFor(ctx, input)); err != nil {
+		t.Fatal(err)
+	}
+	if storage.uploads != 2 || storage.remoteUploads != 1 {
+		t.Fatalf("incorrect uploads: %d %d", storage.uploads, storage.remoteUploads)
+	}
+	content, err := SeedanceContent(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range content {
+		kind, _ := item["type"].(string)
+		if kind == "text" {
+			continue
+		}
+		value := item[kind].(map[string]interface{})["url"].(string)
+		if !strings.HasPrefix(value, "https://bucket.tos-s3-cn-beijing.volces.com/") {
+			t.Fatalf("media did not use TOS: %s", kind)
+		}
+	}
+	storage.failure = errors.New("upload rejected")
+	input.ReferenceImages[0] = Media{StorageKey: "resource:one"}
+	if err := HydrateMedia(ctx, "owner", &input, MediaHydrationPolicyFor(ctx, input)); err == nil || !strings.Contains(err.Error(), "参考图片 1") {
+		t.Fatalf("failed upload did not stop preparation: %v", err)
+	}
+}
+
+func TestForcedStorageKeepsMultipartAndProviderUploads(t *testing.T) {
+	storage := &forcedReferenceStorage{referenceStorageFixture: &referenceStorageFixture{}}
+	ctx := WithRuntime(context.Background(), Runtime{ReferenceStorage: storage})
+	for _, protocol := range []string{"openai-image", "full-video"} {
+		input := Input{Mode: "image", Config: Config{InterfaceType: protocol}, Mask: &Media{StorageKey: "resource:mask"}}
+		policy := mediaPolicyForKind(ctx, input, "mask", MediaHydrationPolicyFor(ctx, input))
+		if policy.ForceStorage {
+			t.Fatalf("%s mask should preserve byte transport", protocol)
+		}
+	}
+}
+
 func TestReferenceStorageRunsOnlyDuringExecutionAndHonorsManualLinks(t *testing.T) {
 	for _, protocol := range []string{"newapi-channel-2", "volcengine-ark-video"} {
 		var events []string

@@ -1,0 +1,346 @@
+package oneclick
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"gorm.io/gorm"
+	"infinite-canvas/backend/internal/creativestudio"
+	"infinite-canvas/backend/internal/loopbackhost"
+)
+
+// quoteLinesQuery orders by the explicit composite primary key instead of the
+// SQLite-only rowid pseudo column.
+func quoteLinesQuery(tx *gorm.DB, quoteID string) *gorm.DB {
+	return tx.Model(&BudgetLine{}).Where("quote_id = ?", quoteID).Order("quote_id ASC, name ASC")
+}
+
+type Authenticate func(*http.Request) (string, error)
+type Availability func(context.Context, string) error
+type QuoteAvailability func(context.Context, string, string) error
+
+// HTTPHandler is an optional adapter; callers provide the authenticated
+// session owner and only report available after worker + providers are ready.
+func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, available Availability, quoteChecks ...QuoteAvailability) (http.Handler, error) {
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || !(parsed.Scheme == "https" || parsed.Scheme == "http") {
+		return nil, ErrInvalid
+	}
+	if parsed.Scheme == "http" {
+		if !loopbackhost.IsLoopbackHost(parsed.Hostname()) {
+			return nil, ErrInvalid
+		}
+	}
+	if q == nil || auth == nil || assets == nil {
+		return nil, ErrInvalid
+	}
+	var budget *BudgetService
+	if available != nil {
+		if len(quoteChecks) != 1 || quoteChecks[0] == nil {
+			return nil, ErrInvalid
+		}
+		budget, err = NewBudgetService(q, assets)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		w.Header().Set("Vary", "Sec-Fetch-Site")
+		if r.Host != parsed.Host || strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+			http.Error(w, "请求来源无效", http.StatusForbidden)
+			return
+		}
+		owner, err := auth(r)
+		if err != nil || !identity.MatchString(owner) {
+			http.Error(w, "请先登录", http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("X-Creative-Workspace-Id") != owner {
+			http.Error(w, "账号会话已变化", http.StatusConflict)
+			return
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/api/oneclick/jobs")
+		if path == "/capabilities" && r.Method == http.MethodGet {
+			result := map[string]bool{}
+			for kind := range validKinds {
+				result[kind] = available != nil && available(r.Context(), kind) == nil
+			}
+			writeJSON(w, map[string]any{"available": result})
+			return
+		}
+		if path == "" && r.Method == http.MethodGet {
+			jobs, err := q.List(r.Context(), owner, 100)
+			if err != nil {
+				http.Error(w, "任务不可用", 500)
+				return
+			}
+			writeJSON(w, map[string]any{"jobs": jobs})
+			return
+		}
+		if path == "/hidden" && r.Method == http.MethodGet {
+			jobs, err := q.Hidden(r.Context(), owner, 100)
+			if err != nil {
+				http.Error(w, "已隐藏任务暂不可用", http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, map[string]any{"jobs": jobs})
+			return
+		}
+		if r.Method == http.MethodPost && (strings.HasSuffix(path, "/hide") || strings.HasSuffix(path, "/restore")) {
+			if r.Header.Get("Origin") != origin {
+				http.Error(w, "请求来源无效", http.StatusForbidden)
+				return
+			}
+			hide := strings.HasSuffix(path, "/hide")
+			suffix := "/restore"
+			if hide {
+				suffix = "/hide"
+			}
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "/"), suffix)
+			if err := q.SetHidden(r.Context(), owner, id, hide); err != nil {
+				switch {
+				case errors.Is(err, ErrNotFound), errors.Is(err, ErrInvalid):
+					http.NotFound(w, r)
+				case errors.Is(err, ErrConflict):
+					http.Error(w, "只有已完成或已失败的任务可以隐藏", http.StatusConflict)
+				default:
+					http.Error(w, "任务状态暂不可用", http.StatusInternalServerError)
+				}
+				return
+			}
+			writeJSON(w, map[string]bool{"hidden": hide})
+			return
+		}
+		if strings.HasPrefix(path, "/quotes/") && r.Method == http.MethodGet {
+			id := strings.TrimPrefix(path, "/quotes/")
+			if !identity.MatchString(id) {
+				http.NotFound(w, r)
+				return
+			}
+			var offer BudgetQuote
+			if err := q.db.WithContext(r.Context()).Where("id = ? AND owner = ?", id, owner).Take(&offer).Error; err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			var lines []BudgetLine
+			if err := quoteLinesQuery(q.db.WithContext(r.Context()), offer.ID).Find(&lines).Error; err != nil {
+				http.Error(w, "报价暂不可用", http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, map[string]any{"quote": offer, "lines": lines})
+			return
+		}
+		if strings.HasSuffix(path, "/recover") && r.Method == http.MethodPost {
+			if r.Header.Get("Origin") != origin {
+				http.Error(w, "请求来源无效", http.StatusForbidden)
+				return
+			}
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/recover")
+			job, err := q.Get(r.Context(), owner, id)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			if available == nil || available(r.Context(), job.Kind) != nil {
+				http.Error(w, "制作服务暂不可用", http.StatusServiceUnavailable)
+				return
+			}
+			if err = q.RetryKnownResults(r.Context(), owner, job.ID); err != nil {
+				if errors.Is(err, ErrNotFound) {
+					http.NotFound(w, r)
+				} else {
+					http.Error(w, "任务不能安全恢复，请联系运营人员核对上游状态", http.StatusConflict)
+				}
+				return
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusAccepted)
+			writeJSON(w, map[string]any{"status": "queued"})
+			return
+		}
+		if (path == "" || path == "/quotes" || strings.HasPrefix(path, "/quotes/")) && r.Method == http.MethodPost {
+			if r.Header.Get("Origin") != origin {
+				http.Error(w, "请求来源无效", http.StatusForbidden)
+				return
+			}
+			// Direct task submission must never bypass the quote and reservation.
+			if path == "" {
+				if available == nil {
+					http.Error(w, "制作服务暂不可用", http.StatusServiceUnavailable)
+					return
+				}
+				http.Error(w, "请先确认制作报价", http.StatusConflict)
+				return
+			}
+			if strings.HasPrefix(path, "/quotes/") {
+				parts := strings.Split(strings.TrimPrefix(path, "/quotes/"), "/")
+				if len(parts) != 2 || parts[1] != "confirm" || !identity.MatchString(parts[0]) {
+					http.NotFound(w, r)
+					return
+				}
+				var offer BudgetQuote
+				if err := q.db.WithContext(r.Context()).Where("id = ? AND owner = ?", parts[0], owner).Take(&offer).Error; err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				if offer.Status == "reserved" || offer.Status == "settled" {
+					job, err := q.Get(r.Context(), owner, offer.JobID)
+					if err != nil {
+						http.Error(w, "任务暂不可用", http.StatusServiceUnavailable)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json; charset=utf-8")
+					w.WriteHeader(http.StatusAccepted)
+					writeJSON(w, map[string]any{"job": job})
+					return
+				}
+				if available == nil || available(r.Context(), offer.Kind) != nil {
+					http.Error(w, "制作服务暂不可用", http.StatusServiceUnavailable)
+					return
+				}
+				if quoteChecks[0](r.Context(), owner, offer.ID) != nil {
+					http.Error(w, "报价对应的制作服务暂不可用", http.StatusServiceUnavailable)
+					return
+				}
+				job, err := budget.Confirm(r.Context(), owner, offer.ID)
+				if err != nil {
+					switch {
+					case errors.Is(err, creativestudio.ErrInsufficientCredits):
+						http.Error(w, "积分不足，请联系运营人员", http.StatusPaymentRequired)
+					case errors.Is(err, ErrNotFound):
+						http.NotFound(w, r)
+					case errors.Is(err, ErrConflict):
+						http.Error(w, "报价已过期或模型配置已变化，请重新报价", http.StatusConflict)
+					default:
+						http.Error(w, "确认失败，请稍后重试", http.StatusInternalServerError)
+					}
+					return
+				}
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusAccepted)
+				writeJSON(w, map[string]any{"job": job})
+				return
+			}
+			if available == nil {
+				http.Error(w, "制作服务暂不可用", http.StatusServiceUnavailable)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, (1<<20)+4096)
+			defer r.Body.Close()
+			var input struct {
+				Kind  string          `json:"kind"`
+				Input json.RawMessage `json:"input"`
+			}
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF {
+				http.Error(w, "任务参数无效", 400)
+				return
+			}
+			if !validKinds[input.Kind] || available(r.Context(), input.Kind) != nil {
+				http.Error(w, "制作服务暂不可用", 503)
+				return
+			}
+			quote, lines, err := budget.Quote(r.Context(), owner, input.Kind, input.Input)
+			if err != nil {
+				http.Error(w, "无法生成报价，请检查素材、参数与模型配置", http.StatusBadRequest)
+				return
+			}
+			if quoteChecks[0](r.Context(), owner, quote.ID) != nil {
+				http.Error(w, "报价对应的制作服务暂不可用", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			writeJSON(w, map[string]any{"quote": quote, "lines": lines})
+			return
+		}
+		if strings.HasPrefix(path, "/") && r.Method == http.MethodGet {
+			parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+			if len(parts) > 2 || len(parts) == 2 && parts[1] != "history" {
+				http.NotFound(w, r)
+				return
+			}
+			job, err := q.Get(r.Context(), owner, parts[0])
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			if len(parts) == 2 {
+				events, err := q.History(r.Context(), owner, job.ID)
+				if err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				// Upstream identifiers are used only by server-side recovery.
+				for i := range events {
+					events[i].ExternalID = ""
+				}
+				steps, err := q.StepHistory(r.Context(), owner, job.ID)
+				if err != nil {
+					http.Error(w, "阶段记录暂不可用", http.StatusInternalServerError)
+					return
+				}
+				writeJSON(w, map[string]any{"events": events, "steps": steps})
+				return
+			}
+			var result any
+			if job.Status == "completed" && json.Valid([]byte(job.Output)) {
+				_ = json.Unmarshal([]byte(job.Output), &result)
+			}
+			writeJSON(w, map[string]any{"job": job, "result": result})
+			return
+		}
+		http.NotFound(w, r)
+	}), nil
+}
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// Only known resource fields are interpreted; executors must revalidate the
+// complete typed request and every generated resource before each stage.
+func inputReferences(raw json.RawMessage) ([]string, error) {
+	var v struct {
+		ProductRefs     []string      `json:"productRefs"`
+		AvatarRef       string        `json:"avatarRef"`
+		ExistingImage   string        `json:"existingImage"`
+		ReferenceVideo  string        `json:"referenceVideo"`
+		ReferenceVideos []string      `json:"referenceVideos"`
+		Existing        DramaExisting `json:"existing"`
+	}
+	if json.Unmarshal(raw, &v) != nil || len(v.ProductRefs) > 4 || len(v.ReferenceVideos) > 5 || len(v.Existing.Characters) > 12 || len(v.Existing.Shots) > 24 {
+		return nil, ErrInvalid
+	}
+	refs := append([]string{}, v.ProductRefs...)
+	refs = append(refs, v.ReferenceVideos...)
+	for _, x := range []string{v.AvatarRef, v.ExistingImage, v.ReferenceVideo, v.Existing.Scene} {
+		if x != "" {
+			refs = append(refs, x)
+		}
+	}
+	for _, x := range v.Existing.Characters {
+		if x != "" {
+			refs = append(refs, x)
+		}
+	}
+	for _, x := range v.Existing.Shots {
+		if x != "" {
+			refs = append(refs, x)
+		}
+	}
+	for _, x := range refs {
+		if !identity.MatchString(x) {
+			return nil, ErrInvalid
+		}
+	}
+	return refs, nil
+}

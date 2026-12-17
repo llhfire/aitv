@@ -21,6 +21,8 @@ type Config struct {
 	AccessKeyID     string `json:"accessKeyId"`
 	SecretAccessKey string `json:"secretAccessKey"`
 	PublicBaseURL   string `json:"publicBaseURL"`
+	SignedRead      bool   `json:"signedRead,omitempty"`
+	ForceURL        bool   `json:"forceURL,omitempty"`
 }
 
 type PublicConfig struct {
@@ -31,10 +33,12 @@ type PublicConfig struct {
 	AccessKeyID   string `json:"accessKeyId"`
 	HasSecret     bool   `json:"hasSecret"`
 	PublicBaseURL string `json:"publicBaseURL"`
+	SignedRead    bool   `json:"signedRead,omitempty"`
+	ForceURL      bool   `json:"forceURL,omitempty"`
 }
 
 func (c Config) Public() PublicConfig {
-	return PublicConfig{c.Enabled, c.Endpoint, c.Bucket, c.Region, c.AccessKeyID, c.SecretAccessKey != "", c.PublicBaseURL}
+	return PublicConfig{c.Enabled, c.Endpoint, c.Bucket, c.Region, c.AccessKeyID, c.SecretAccessKey != "", c.PublicBaseURL, c.SignedRead, c.ForceURL}
 }
 
 func Load(dir string) (Config, error) {

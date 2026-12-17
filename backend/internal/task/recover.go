@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -40,7 +41,7 @@ func ManualRecovery(ctx context.Context) bool {
 // original key, reference and body; BeefTV deduplicates it, so the original
 // generation is charged at most once. Structurally, it never references Store.Retry, Store.CreateWithLimit,
 // Persistence.CreateAdmitted, or Service.Retry.
-func (s *Service) RecoverTask(ctx context.Context, userID, id string) (*model.Task, error) {
+func (s *Service) RecoverTask(ctx context.Context, userID, id string) (result *model.Task, resultErr error) {
 	if s.store == nil {
 		return nil, kernel.WrapAppError(kernel.CodeInternal, "任务服务不可用", errStoreRequired)
 	}
@@ -64,6 +65,84 @@ func (s *Service) RecoverTask(ctx context.Context, userID, id string) (*model.Ta
 		return nil, kernel.BadAuthRequest(RetiredAgentBoundaryMessage)
 	}
 	s.hydrateProviderRequestID(task)
+	if ManualRecovery(ctx) && task.Type == "canvas_video" && (task.Status == model.TaskStatusFailed || task.Status == model.TaskStatusSucceeded) {
+		started := s.now()
+		entry := model.VideoHistoryRecord{ID: s.newID(), Kind: "retrieve", Run: task.RouteRun, Status: "running", StartedAt: &started}
+		write := func(record model.VideoHistoryRecord) error {
+			if s.deps.Logs == nil {
+				return nil
+			}
+			payload, e := json.Marshal(record)
+			if e != nil {
+				return e
+			}
+			return s.deps.Logs.Log(userID, id, "info", model.VideoHistoryLogMessage, string(payload))
+		}
+		if task.Status == model.TaskStatusFailed && s.deps.Logs != nil {
+			logs, logErr := s.store.Logs(userID, id)
+			if logErr != nil {
+				return nil, logErr
+			}
+			var previousSnapshot *model.TaskLog
+			alreadySaved := false
+			for i := range logs {
+				var previous model.VideoHistoryRecord
+				if logs[i].Message != model.VideoHistoryLogMessage || json.Unmarshal([]byte(logs[i].Payload), &previous) != nil || previous.Kind != "generation" {
+					continue
+				}
+				if previous.Run == task.RouteRun-1 {
+					previousSnapshot = &logs[i]
+				}
+				if previous.Run == task.RouteRun {
+					alreadySaved = true
+				}
+			}
+			if !alreadySaved {
+				begin := &task.CreatedAt
+				if previousSnapshot != nil {
+					begin = &previousSnapshot.CreatedAt
+				} else if task.RouteRun > 1 {
+					begin = task.StartedAt
+				}
+				failure, _ := PersistedFailureView(task.Error, task.Stage, task.ErrorCode)
+				if diagnostics := generation.SanitizeTaskDiagnostics(task.FailureDiagnostics); diagnostics != nil && diagnostics.Summary != "" {
+					failure = diagnostics.Summary
+				}
+				clientContext := ClientContextFromInput(task.InputJSON)
+				snapshot := model.VideoHistoryRecord{ID: s.newID(), Kind: "generation", Run: task.RouteRun, IsRetry: previousSnapshot != nil || task.RouteRun > 1 || (clientContext != nil && clientContext.Retry), Status: string(task.Status), StartedAt: begin, CompletedAt: task.CompletedAt, Error: failure}
+				if err := write(snapshot); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if err := write(entry); err != nil {
+			return nil, err
+		}
+		defer func() {
+			ended := s.now()
+			entry.CompletedAt = &ended
+			if resultErr != nil {
+				entry.Status = "failed"
+				entry.Error = RecoveryAttemptError(resultErr)
+			} else if result != nil && result.Status == model.TaskStatusSucceeded && result.RecoveryLastError == "" && (result.Outcome == nil || result.Outcome.Phase == "ready") {
+				entry.Status = "succeeded"
+			} else if result != nil && (result.Status == model.TaskStatusQueued || result.Status == model.TaskStatusRunning || result.Status == model.TaskStatusSucceeded) && result.RecoveryLastError == "" {
+				entry.Status = "pending"
+			} else {
+				entry.Status = "failed"
+				if result != nil {
+					entry.Error = result.RecoveryLastError
+					if entry.Error == "" {
+						entry.Error = result.Error
+					}
+				}
+			}
+			if logErr := write(entry); logErr != nil && resultErr == nil {
+				result = nil
+				resultErr = errors.Join(errors.New("取回已执行，但历史记录保存失败"), logErr)
+			}
+		}()
+	}
 
 	switch task.Status {
 	case model.TaskStatusQueued, model.TaskStatusRunning:

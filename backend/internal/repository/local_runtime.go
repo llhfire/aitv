@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -219,6 +220,47 @@ func (r *Repository) retryTask(ctx context.Context, userID string, prepared *mod
 		}
 		if err := enforceActiveTaskLimit(tx, userID, limit); err != nil {
 			return err
+		}
+		if prepared.Type == "canvas_video" {
+			var previous model.Task
+			if err := tx.Where("id = ? AND user_id = ? AND status IN ?", prepared.ID, userID, []model.TaskStatus{model.TaskStatusFailed, model.TaskStatusCancelled}).First(&previous).Error; err != nil {
+				return err
+			}
+			started := &previous.CreatedAt
+			hasEarlierRun := false
+			if previous.RouteRun > 0 {
+				var lastSnapshot model.TaskLog
+				if err := tx.Where("task_id = ? AND user_id = ? AND message = ? AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.kind') END = ? AND COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.run') END, 0) = ?", previous.ID, userID, model.VideoHistoryLogMessage, "generation", previous.RouteRun-1).Order("created_at desc, id desc").First(&lastSnapshot).Error; err == nil {
+					hasEarlierRun = true
+					started = &lastSnapshot.CreatedAt
+				} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				} else if previous.RouteRun > 1 {
+					started = previous.StartedAt
+				}
+			}
+			failureText := previous.Error
+			if previous.FailureDiagnostics != nil && previous.FailureDiagnostics.Summary != "" {
+				failureText = previous.FailureDiagnostics.Summary
+			}
+			errText := []rune(failureText)
+			if len(errText) > 400 {
+				errText = errText[:400]
+			}
+			var input struct {
+				Metadata struct {
+					Retry json.RawMessage `json:"retry"`
+				} `json:"metadata"`
+			}
+			_ = json.Unmarshal([]byte(previous.InputJSON), &input)
+			record := model.VideoHistoryRecord{ID: newRepositoryID(), Kind: "generation", Run: previous.RouteRun, IsRetry: hasEarlierRun || previous.RouteRun > 1 || string(input.Metadata.Retry) == "true", Status: string(previous.Status), StartedAt: started, CompletedAt: previous.CompletedAt, Error: string(errText)}
+			payload, err := json.Marshal(record)
+			if err != nil {
+				return err
+			}
+			if err := tx.Create(&model.TaskLog{ID: newRepositoryID(), UserID: userID, TaskID: previous.ID, Level: "info", Message: model.VideoHistoryLogMessage, Payload: string(payload), CreatedAt: time.Now()}).Error; err != nil {
+				return err
+			}
 		}
 		updates := map[string]any{
 			"status": model.TaskStatusQueued, "stage": "等待队列调度", "progress": 5, "error": "", "error_code": "", "failure_diagnostics": nil, "recovery_outcome": nil, "beef_usage_state": nil, "beef_billing_state": nil, "beef_reconcile_deadline": nil, "image_job_id": "", "result_json": "", "text_draft": "", "started_at": nil, "completed_at": nil,

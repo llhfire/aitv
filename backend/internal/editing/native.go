@@ -122,7 +122,9 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 		}
 		xfadeNorm := ""
 		if hasCrossfade {
-			xfadeNorm = fmt.Sprintf(",format=yuv420p,settb=1/%d,setpts=PTS-STARTPTS", fps)
+			// FFmpeg 7 can discard the frame-rate metadata after setpts;
+			// xfade requires a declared constant frame rate on both inputs.
+			xfadeNorm = fmt.Sprintf(",format=yuv420p,settb=1/%d,setpts=PTS-STARTPTS,fps=%d", fps, fps)
 		}
 		filters = append(filters, fmt.Sprintf("[%d:v]setpts=%s,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f:end_frame=%d%s%s[v%d]",
 			2*i, ptsExpr, fps, width, height, width, height, duration, duration, segmentEndFrame(renderDurMs, fps), videoFades(videoFadeInMs[i], videoFadeOutMs[i], renderDurMs), xfadeNorm, i))
@@ -157,13 +159,13 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 				d := seg.TransitionIn.DurationMs
 				offsetSec := float64(curDurMs-d) / 1000
 				durSec := float64(d) / 1000
-				filters = append(filters, fmt.Sprintf("%s[v%d]xfade=transition=fade:duration=%.3f:offset=%.3f,settb=1/%d,setpts=PTS-STARTPTS%s", curV, i, durSec, offsetSec, fps, outV))
+				filters = append(filters, fmt.Sprintf("%s[v%d]xfade=transition=fade:duration=%.3f:offset=%.3f,settb=1/%d,setpts=PTS-STARTPTS,fps=%d%s", curV, i, durSec, offsetSec, fps, fps, outV))
 				filters = append(filters, fmt.Sprintf("%s[a%d]acrossfade=d=%.3f:c1=tri:c2=tri%s", curA, i, durSec, outA))
 				curDurMs = curDurMs + renderDursMs[i] - d
 			} else {
 				rawV := fmt.Sprintf("[vcat%d]", i)
 				filters = append(filters, fmt.Sprintf("%s%s[v%d][a%d]concat=n=2:v=1:a=1%s%s", curV, curA, i, i, rawV, outA))
-				filters = append(filters, fmt.Sprintf("%ssettb=1/%d,setpts=PTS-STARTPTS%s", rawV, fps, outV))
+				filters = append(filters, fmt.Sprintf("%ssettb=1/%d,setpts=PTS-STARTPTS,fps=%d%s", rawV, fps, fps, outV))
 				curDurMs += renderDursMs[i]
 			}
 			curV = outV

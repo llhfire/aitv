@@ -21,6 +21,7 @@ import (
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
+	"infinite-canvas/backend/internal/outbound"
 	"infinite-canvas/backend/internal/platform"
 	"infinite-canvas/backend/internal/referencestorage"
 	"infinite-canvas/backend/internal/repository"
@@ -482,6 +483,14 @@ func (p localReferenceStoragePort) Enabled() (bool, error) {
 	return config.Enabled, err
 }
 
+func (p localReferenceStoragePort) ForceURLs() (bool, error) {
+	if p.localMode == nil || !p.localMode() {
+		return false, nil
+	}
+	config, err := referencestorage.Load(p.dataDir)
+	return config.Enabled && config.ForceURL, err
+}
+
 func (p localReferenceStoragePort) Upload(ctx context.Context, userID, resourceID string) (string, error) {
 	if p.localMode == nil || !p.localMode() {
 		return "", errors.New("当前工作区未启用本地素材上传")
@@ -494,14 +503,30 @@ func (p localReferenceStoragePort) Upload(ctx context.Context, userID, resourceI
 		return "", errors.New("参考素材无法读取，请检查素材是否仍在当前工作区")
 	}
 	defer body.Close()
-	return p.uploadReader(ctx, body)
+	return p.uploadReader(ctx, body, 0)
 }
 
 func (p localReferenceStoragePort) UploadBytes(ctx context.Context, data []byte) (string, error) {
-	return p.uploadReader(ctx, bytes.NewReader(data))
+	return p.uploadReader(ctx, bytes.NewReader(data), 0)
 }
 
-func (p localReferenceStoragePort) uploadReader(ctx context.Context, body io.Reader) (string, error) {
+func (p localReferenceStoragePort) UploadRemote(ctx context.Context, address string, limit int64) (string, error) {
+	req, err := http.NewRequestWithContext(outbound.WithPublicHTTPS(ctx), http.MethodGet, address, nil)
+	if err != nil {
+		return "", errors.New("参考素材链接无效")
+	}
+	response, err := outbound.OutboundHTTPClient(10 * time.Minute).Do(req)
+	if err != nil {
+		return "", errors.New("无法读取参考素材链接，请检查公网访问权限")
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return "", fmt.Errorf("无法读取参考素材链接（HTTP %d）", response.StatusCode)
+	}
+	return p.uploadReader(ctx, response.Body, limit)
+}
+
+func (p localReferenceStoragePort) uploadReader(ctx context.Context, body io.Reader, limit int64) (string, error) {
 	if p.localMode == nil || !p.localMode() {
 		return "", errors.New("当前工作区未启用本地素材上传")
 	}
@@ -521,10 +546,16 @@ func (p localReferenceStoragePort) uploadReader(ctx context.Context, body io.Rea
 		return "", errors.New("无法准备参考素材，请检查本地磁盘")
 	}
 	defer os.Remove(file.Name())
-	_, copyErr := io.Copy(file, body)
+	if limit > 0 {
+		body = io.LimitReader(body, limit+1)
+	}
+	written, copyErr := io.Copy(file, body)
 	closeErr := file.Close()
 	if copyErr != nil || closeErr != nil {
 		return "", errors.New("无法保存临时参考素材，请检查本地磁盘")
+	}
+	if limit > 0 && written > limit {
+		return "", errors.New("参考素材超过允许的大小，请压缩后重试")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err

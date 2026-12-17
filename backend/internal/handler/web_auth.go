@@ -127,7 +127,7 @@ func RegisterWebAuthRoutes(r *gin.RouterGroup, svc *webauth.Service) {
 		}
 		res, err := svc.StartLogin(c.Request.Context(), returnTo)
 		if err != nil {
-			failService(c, kernel.WrapAppError(http.StatusInternalServerError, "发起 BeefTV 登录失败", err))
+			failService(c, kernel.WrapAppError(http.StatusInternalServerError, "发起登录失败", err))
 			return
 		}
 		setTxCookie(c, res.TxToken, 600)

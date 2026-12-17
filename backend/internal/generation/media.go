@@ -49,6 +49,32 @@ func HydrateOne(ctx context.Context, userID string, media *Media, policy MediaHy
 		return nil
 	}
 	if !strings.HasPrefix(media.StorageKey, "resource:") {
+		if policy.ForceStorage && strings.HasPrefix(strings.TrimSpace(media.URL), "https://") {
+			runtime, ok := RuntimeFromContext(ctx)
+			if !ok || runtime.ReferenceStorage == nil {
+				return RequestPreparationError{Cause: ReferenceStoragePreparationError{Cause: errors.New("参考素材对象存储未配置")}}
+			}
+			uploader, ok := runtime.ReferenceStorage.(interface {
+				UploadRemote(context.Context, string, int64) (string, error)
+			})
+			if !ok {
+				return RequestPreparationError{Cause: ReferenceStoragePreparationError{Cause: errors.New("参考素材对象存储不支持链接转存")}}
+			}
+			limit := MaxResponseBytes
+			if runtime.Limits != nil {
+				var err error
+				limit, err = runtime.Limits.ResourceUploadBytes(ctx)
+				if err != nil {
+					return err
+				}
+			}
+			link, err := uploader.UploadRemote(ctx, media.URL, limit)
+			if err != nil {
+				return RequestPreparationError{Cause: ReferenceStoragePreparationError{Cause: err}}
+			}
+			media.URL, media.DataURL = link, ""
+			return nil
+		}
 		if policy.RequireURL && (strings.HasPrefix(strings.TrimSpace(media.DataURL), "data:") || strings.HasPrefix(strings.TrimSpace(media.URL), "data:")) {
 			return RequestPreparationError{Cause: PreparationUserError{
 				Category: CategoryInvalidParams,

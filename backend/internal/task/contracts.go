@@ -34,10 +34,10 @@ type CreateRequest struct {
 // TimelineTranscriptionCreateRequest is the HTTP/local-port command for a
 // whisper.cpp transcription task. ClientOperationID is optional.
 type TimelineTranscriptionCreateRequest struct {
-	Model             string `json:"model,omitempty"`
-	ResourceID        string `json:"resourceId"`
-	Language          string `json:"language"`
-	ProjectID         string `json:"projectId"`
+	Model             string          `json:"model,omitempty"`
+	ResourceID        string          `json:"resourceId"`
+	Language          string          `json:"language"`
+	ProjectID         string          `json:"projectId"`
 	ClientOperationID string          `json:"clientOperationId"`
 	TraceID           string          `json:"-"`
 	RequestID         string          `json:"-"`
@@ -63,9 +63,9 @@ type TimelineRenderCreateRequest struct {
 // DepthCaptureCreateRequest is the HTTP/local-port command for local depth
 // capture. ClientOperationID is optional.
 type DepthCaptureCreateRequest struct {
-	ProjectID         string `json:"projectId"`
-	NodeID            string `json:"nodeId,omitempty"`
-	ResourceID        string `json:"resourceId"`
+	ProjectID         string          `json:"projectId"`
+	NodeID            string          `json:"nodeId,omitempty"`
+	ResourceID        string          `json:"resourceId"`
 	ClientOperationID string          `json:"clientOperationId"`
 	TraceID           string          `json:"-"`
 	RequestID         string          `json:"-"`
@@ -108,11 +108,13 @@ const (
 const MaxBatchTaskIDs = 100
 
 type ListOptions struct {
-	Limit      int
-	ProjectID  string
-	ActiveOnly bool
-	AllActive  bool
-	IDs        []string
+	Limit       int
+	ProjectID   string
+	ActiveOnly  bool
+	AllActive   bool
+	IDs         []string
+	VideoNodeID string
+	Page        int
 }
 
 // Summary is the stable local read model. It deliberately excludes protected
@@ -142,6 +144,7 @@ type Summary struct {
 	PreviewKind               string                        `json:"previewKind,omitempty"`
 	PreviewPosterURL          string                        `json:"previewPosterUrl,omitempty"`
 	Attempts                  int                           `json:"attempts"`
+	RouteRun                  int                           `json:"routeRun,omitempty"`
 	StartedAt                 *time.Time                    `json:"startedAt"`
 	CompletedAt               *time.Time                    `json:"completedAt"`
 	CreatedAt                 time.Time                     `json:"createdAt"`
@@ -156,6 +159,7 @@ type Summary struct {
 
 type ClientContext struct {
 	NodeID           string `json:"nodeId,omitempty"`
+	Retry            bool   `json:"retry,omitempty"`
 	Source           string `json:"source,omitempty"`
 	SceneID          string `json:"sceneId,omitempty"`
 	ConversationID   string `json:"conversationId,omitempty"`
