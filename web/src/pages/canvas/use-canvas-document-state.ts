@@ -60,9 +60,9 @@ export function useCanvasNodeState() {
     return { nodes, nodesRef, setNodes, setNodesState, adoptNodes };
 }
 
-export function useCanvasDocumentState(projectId: string) {
+export function useCanvasDocumentState(projectId: string, handoffGeometryGuard?: { current: import("./canvas-handoff-geometry").HandoffGeometryGuard }) {
     const { nodes, nodesRef, setNodes, setNodesState, adoptNodes } = useCanvasNodeState();
-    const content = useCanvasNodeContent({ canvasId: projectId, nodesRef, setNodesState });
+    const content = useCanvasNodeContent({ canvasId: projectId, nodesRef, setNodesState, handoffGeometryGuard });
     const [connections, setConnections] = useState<CanvasConnection[]>([]);
     const connectionsRef = useRef(connections);
     const [chatSessions, setChatSessions] = useState<CanvasAssistantSession[]>([]);

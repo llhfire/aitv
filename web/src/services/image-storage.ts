@@ -9,7 +9,7 @@ import { importResourceFromUrl, isResourceUrl, ownedResourceStorageKey, renderab
 import { resolveEmbeddedAssetUrl } from "@/lib/embedded-runtime";
 import { cacheResourceObjectUrl, getCachedResourceBlob, getCachedResourceObjectUrl, primeResourceBlobCache } from "@/services/resource-blob-cache";
 import { usesBrowserLocalResourceStore } from "@/services/workspace-resource-storage";
-import { isWebWorkspaceMode } from "@/services/workspace-mode";
+import { isCreativePreviewMode, isWebWorkspaceMode } from "@/services/workspace-mode";
 import { startOperation } from "@/stores/use-operation-progress";
 
 export type UploadedImage = {
@@ -133,6 +133,9 @@ export async function resolveImageUrl(storageKey?: string, fallback = "", option
         }
         return options?.renderable ? safeFallbackUrl : resourceFileUrl(resourceId);
     }
+    // The hosted preview has no isolated media store yet. Do not read legacy
+    // browser-wide blobs, which can belong to another account on this origin.
+    if (isCreativePreviewMode()) throw new LocalImageUnavailableError(fallbackUrl);
     const cached = objectUrls.get(effectiveStorageKey);
     if (cached) return cached;
     const blob = await store.getItem<Blob>(effectiveStorageKey);
@@ -161,10 +164,12 @@ export async function resolvePreviewImageUrl(storageKey?: string, fallback = "",
 
 export async function getImageBlob(storageKey: string) {
     if (resourceIdFromStorageKey(storageKey)) return getCachedResourceBlob(storageKey);
+    if (isCreativePreviewMode()) return null;
     return store.getItem<Blob>(storageKey);
 }
 
 export async function setImageBlob(storageKey: string, blob: Blob) {
+    if (isCreativePreviewMode()) throw new Error("当前预览尚未接入素材存储");
     if (resourceIdFromStorageKey(storageKey)) return primeResourceBlobCache(storageKey, blob);
     bumpMediaReferenceEpoch();
     await withMediaKeyLock(storageKey, async () => { await store.setItem(storageKey, blob); });

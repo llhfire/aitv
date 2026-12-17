@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 
 import { linkedFolderPresentation, planCanvasHandoffEffect, resolveCanvasAssetHandoffPlan } from "@/pages/canvas/canvas-resource-handoff-plan";
 import type { Asset } from "@/stores/use-asset-store";
+import type { RemoteResource } from "@/services/api/resources";
+import { consumeCanvasAssetHandoff } from "@/lib/canvas/canvas-asset-handoff";
 
 function imageAsset(id: string): Asset {
     return {
@@ -19,6 +21,18 @@ function imageAsset(id: string): Asset {
 }
 
 describe("resolveCanvasAssetHandoffPlan", () => {
+    test("requires an owned ready video lookup and inserts the stable resource reference once", () => {
+        const searchParams = new URLSearchParams({ mode: "handoff", resource: "video-1" });
+        const base = { projectLoaded: true, assetsHydrated: true, mode: "handoff", projectId: "canvas-1", assets: [], searchParams, currentKey: "", nodes: [] };
+        expect(resolveCanvasAssetHandoffPlan(base)).toEqual({ kind: "wait", key: "canvas-1:resource:video-1:pending" });
+        const resource = { id: "video-1", kind: "video", status: "ready", width: 720, height: 1280, size: 100, mimeType: "video/mp4" } as RemoteResource;
+        const plan = resolveCanvasAssetHandoffPlan({ ...base, currentKey: "canvas-1:resource:video-1:pending", resource });
+        expect(plan).toMatchObject({ kind: "commit", payloads: [{ kind: "video", url: "/api/resources/video-1/file", storageKey: "resource:video-1" }] });
+        expect(resolveCanvasAssetHandoffPlan({ ...base, resource, nodes: [{ metadata: { storageKey: "resource:video-1" } }] })).toMatchObject({ kind: "commit", payloads: [] });
+        expect(resolveCanvasAssetHandoffPlan({ ...base, resource: { ...resource, id: "other-user-video" } }).kind).toBe("wait");
+        expect(resolveCanvasAssetHandoffPlan({ ...base, resource: { ...resource, kind: "image" } }).kind).toBe("wait");
+        expect(consumeCanvasAssetHandoff(searchParams).has("resource")).toBe(false);
+    });
     test("stays idle until the handoff query is ready", () => {
         const searchParams = new URLSearchParams({ mode: "handoff" });
         searchParams.append("asset", "asset-1");

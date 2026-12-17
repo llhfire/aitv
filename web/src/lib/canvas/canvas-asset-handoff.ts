@@ -4,6 +4,15 @@ import type { Asset } from "@/stores/use-asset-store";
 const ASSET_PARAM = "asset";
 const unique = (values: Iterable<string>) => Array.from(new Set(Array.from(values, (value) => value.trim()).filter(Boolean)));
 
+// Only identifiers are handed off; the target page resolves both the canvas
+// and the resource under the current account before saving any node.
+export function videoResourceCanvasHandoffPath(resourceId: string, canvasId?: string) {
+    const validId = /^[A-Za-z0-9_-]{1,128}$/;
+    if (!validId.test(resourceId) || (canvasId !== undefined && !validId.test(canvasId))) return undefined;
+    const params = new URLSearchParams({ mode: "handoff", resource: resourceId });
+    return `${canvasId ? `/canvas/${encodeURIComponent(canvasId)}` : "/canvas"}?${params.toString()}`;
+}
+
 export function creationCanvasHandoffPath(assetIds: Iterable<string>, expectedCount?: number) {
     const ids = unique(assetIds);
     if (!ids.length || (expectedCount !== undefined && ids.length !== expectedCount)) return undefined;
@@ -20,6 +29,7 @@ export function consumeCanvasAssetHandoff(searchParams: URLSearchParams) {
     const next = new URLSearchParams(searchParams);
     next.delete("mode");
     next.delete(ASSET_PARAM);
+    next.delete("resource");
     return next;
 }
 

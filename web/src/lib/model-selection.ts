@@ -454,11 +454,21 @@ export function defaultImageParamsForModel(config: AiConfig, model: string): Pic
 }
 
 export function resolveMaskEditModel(config: AiConfig, requestedModel?: string) {
-    const rawCandidates = [
+    const selectable = selectableModelsByCapability(config, "image");
+    const preferredCandidates = [
         requestedModel,
         config.imageModel,
         ...(config.imageModels || []),
-        ...selectableModelsByCapability(config, "image"),
+    ].filter((item): item is string => Boolean(item?.trim()));
+    // 旧节点可能保存了已下架渠道的模型，只有仍在当前可选目录里的模型才保留。
+    for (const candidate of preferredCandidates) {
+        const normalized = normalizeModelOptionValue(candidate, config.channels || []);
+        if (normalized && selectable.includes(normalized)) return normalized;
+    }
+    if (selectable.length) return selectable[0];
+    const rawCandidates = [
+        ...preferredCandidates,
+        ...selectable,
         config.model,
         ...(config.models || []),
     ].filter((item): item is string => Boolean(item?.trim()));

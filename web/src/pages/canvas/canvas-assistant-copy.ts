@@ -1,6 +1,8 @@
 // 助手面板里所有用户可见文案的唯一来源：机器可读原因、操作名和改动摘要都在这里
 // 翻译成用户语。组件只负责排版，不自己拼文案，避免同一种状态在两处写出两句话。
 import type { AgentLifecycleEvent, AgentToolCall, AssistantGenerationProposal, AssistantScriptProposal, AssistantSkillSelection, AssistantTurnChange, AssistantUndoFailure, GenerationExternalAssetTargetView } from "@/services/api/agent-assistant";
+import { agentAssistantFailureText } from "@/services/api/agent-assistant-types";
+import { isCreativePreviewMode } from "@/services/workspace-mode";
 import { hasCanvasMentionBoundary } from "@/lib/canvas/canvas-mention-boundary";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasNodeData } from "@/types/canvas";
@@ -24,11 +26,23 @@ export const ASSISTANT_UNAVAILABLE_FALLBACK = "助手暂时用不了，请稍后
 
 export function assistantStatusNotice(reason: string | undefined): AssistantStatusNotice {
     switch (reason) {
+        case "creative_model_unverified":
+            return { text: agentAssistantFailureText("creative_model_unverified"), actionLabel: "重试", action: "retry" };
+        case "creative_preview_generation_disabled":
+            return { text: agentAssistantFailureText("creative_preview_generation_disabled") };
+        case "workspace_session_changed":
+            return { text: agentAssistantFailureText("workspace_session_changed") };
         case "model_not_configured":
         case "model_protocol_unsupported":
+            if (isCreativePreviewMode()) {
+                return { text: agentAssistantFailureText("creative_model_unverified"), actionLabel: "重试", action: "retry" };
+            }
             return { text: "还没有可用的助手模型", actionLabel: "去模型配置", action: "model-settings" };
         case "credential_missing":
-            return { text: "BeefTV 还没连接好", actionLabel: "去连接", action: "model-settings" };
+            if (isCreativePreviewMode()) {
+                return { text: agentAssistantFailureText("creative_model_unverified"), actionLabel: "重试", action: "retry" };
+            }
+            return { text: "平台服务尚未连接就绪", actionLabel: "去连接", action: "model-settings" };
         case "host_starting":
             return { text: "助手正在启动…", starting: true };
         case "host_busy":
@@ -39,7 +53,7 @@ export function assistantStatusNotice(reason: string | undefined): AssistantStat
         case "forbidden":
             return { text: "当前页面无法使用创作助手，请刷新或重新打开画布", actionLabel: "重试", action: "retry" };
         case "desktop_token_required":
-            return { text: "当前页面与桌面端连接已失效，请重启 BeefTV 或重新打开窗口", actionLabel: "重试", action: "retry" };
+            return { text: "当前页面连接已失效，请刷新页面或重新打开窗口", actionLabel: "重试", action: "retry" };
         default:
             return { text: ASSISTANT_UNAVAILABLE_FALLBACK, actionLabel: "重试", action: "retry" };
     }
@@ -122,6 +136,8 @@ export function assistantActionLabel(tool: string | undefined): string {
             return "新建画布";
         case "task.cancel":
             return "取消任务";
+        case "task.video_history":
+            return "读取视频历史";
         case "file.read":
         case "file_read":
             return "读取文件";

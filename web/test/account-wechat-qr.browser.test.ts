@@ -260,7 +260,7 @@ async function openWeChatQRModal() {
     const page = await context.newPage();
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(server.url.toString());
-    await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+    await page.getByRole("button", { name: "工作台账户：测试账号", exact: true }).click();
     const modal = page.locator(".account-settings-modal");
     await modal.waitFor();
     await modal.getByRole("button", { name: "微信支付" }).click();
@@ -468,7 +468,7 @@ test("inline Alipay QR iframe renders inside desktop modal with sandbox, submits
     await page.emulateMedia({ reducedMotion: "reduce" });
     try {
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        await page.getByRole("button", { name: "工作台账户：测试账号", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
         await modal.getByRole("button", { name: "支付宝" }).click();
@@ -526,7 +526,7 @@ test("card checkout uses in-app checkout window copy, supports browser escape ha
     await page.emulateMedia({ reducedMotion: "reduce" });
     try {
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        await page.getByRole("button", { name: "工作台账户：测试账号", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
         await modal.getByRole("button", { name: "国际银行卡" }).click();
@@ -590,7 +590,7 @@ test("confirm copy adapts when inAppWindowSupported is false and Alipay validato
     await page.emulateMedia({ reducedMotion: "reduce" });
     try {
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        await page.getByRole("button", { name: "工作台账户：测试账号", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
         await modal.getByRole("button", { name: "国际银行卡" }).click();

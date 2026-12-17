@@ -12,6 +12,7 @@ type Props = {
     promptChanged?: boolean;
     rows: Array<{ label: string; value: string; changed?: boolean }>;
     headerAction?: ReactNode;
+    extra?: ReactNode;
     onRestore?: () => void;
     onOpenNodeInfo?: () => void;
     nodeInfoLabel?: string;
@@ -27,7 +28,7 @@ export function formatDateTimeExact(iso?: string): string {
 }
 
 export function CanvasMediaInfoSidebar({
-    kind, testIdPrefix, theme, prompt, promptChanged, rows, headerAction, onRestore, onOpenNodeInfo, nodeInfoLabel = "节点信息",
+    kind, testIdPrefix, theme, prompt, promptChanged, rows, headerAction, extra, onRestore, onOpenNodeInfo, nodeInfoLabel = "节点信息",
 }: Props) {
     const copyText = useCopyText();
     const railBg = theme.node.panel;
@@ -139,6 +140,7 @@ export function CanvasMediaInfoSidebar({
                     </dl>
                 </section>
 
+                {extra}
                 {onOpenNodeInfo ? (
                     <button
                         type="button"

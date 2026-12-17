@@ -150,7 +150,7 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodes, nodesRef, conn
                         if (isWebWorkspaceMode()) {
                             throw new Error("暂无可用官方超分模型，请稍后再试");
                         }
-                        throw new Error(channelId === "beeftv" ? "暂无可用官方超分模型，请连接 BeefTV 内置的官方算力或切换到自定义渠道" : `所选自定义超分渠道（${channelId}）未启用或不可用`);
+                        throw new Error(channelId === "beeftv" ? "暂无可用官方超分模型，请连接平台官方算力或切换到自定义渠道" : `所选自定义超分渠道（${channelId}）未启用或不可用`);
                     }
                 }
                 if (!settings.channelId) throw new Error("请选择超分渠道");
@@ -253,7 +253,7 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodes, nodesRef, conn
                     continue;
                 }
                 if (!hasReadyUpscaleChannel(item.params.channelId)) {
-                    update(item, { status: "rejected", error: isCustomChannel ? `自定义超分渠道（${item.params.channelId}）已停用或不可用` : "暂无可用超分模型，请连接 BeefTV 内置的官方算力" });
+                    update(item, { status: "rejected", error: isCustomChannel ? `自定义超分渠道（${item.params.channelId}）已停用或不可用` : "暂无可用超分模型，请连接平台官方算力" });
                     await save();
                     continue;
                 }

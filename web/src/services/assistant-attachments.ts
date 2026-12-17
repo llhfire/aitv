@@ -181,7 +181,7 @@ export function resolveAssistantAssetSelection(payload: InsertAssetPayload) {
     };
     if (!assetId.startsWith("external:")) return { token: canvasResourceMentionToken(reference), reference };
     const providerAsset = "providerAsset" in payload ? payload.providerAsset : undefined;
-    if (!providerAsset) throw new Error(`请先将「${title}」保存到 BeefTV 资产库，再添加到对话。`);
+    if (!providerAsset) throw new Error(`请先将「${title}」保存到工作台资产库，再添加到对话。`);
     const externalPreviewUrl = kind === "image"
         ? payload.dataUrl
         : kind === "character"

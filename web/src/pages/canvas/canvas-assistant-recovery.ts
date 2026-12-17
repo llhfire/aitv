@@ -185,7 +185,7 @@ export function readStoredProposals(): Set<string> {
 }
 
 export function isAssistantProviderUnreadyReason(reason: string | undefined): boolean {
-    return reason === "model_not_configured" || reason === "model_protocol_unsupported" || reason === "credential_missing";
+    return reason === "model_not_configured" || reason === "model_protocol_unsupported" || reason === "credential_missing" || reason === "creative_model_unverified";
 }
 
 export function isAssistantTransientReason(reason: string | undefined): boolean {
@@ -294,7 +294,8 @@ export function upsertPendingApproval(
 
 export function assistantStatusResumeKey(status: AgentHostStatus | null | undefined): string {
     if (!status) return "unknown";
-    return `${status.available ? "1" : "0"}:${status.reason || ""}:${status.model?.channelId || ""}:${status.model?.id || ""}:${status.url || ""}`;
+    const model = status.hostModel ?? status.model;
+    return `${status.available ? "1" : "0"}:${status.reason || ""}:${model?.channelId || ""}:${model?.id || ""}:${status.url || ""}`;
 }
 
 export function shouldReloadPausedAssistantTurn(

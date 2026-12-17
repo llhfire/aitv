@@ -149,7 +149,7 @@ describe("provider external asset compatibility", () => {
             "林晚晚（女主播）",
         );
         expect(managed.ok).toBe(false);
-        if (!managed.ok) expect(managed.message).toContain("BeefTV 官方算力");
+        if (!managed.ok) expect(managed.message).toContain("平台官方算力");
 
         const wrongProtocol = evaluateProviderExternalAssetCompatibility(
             YSDUI_EXTERNAL_REF,
@@ -312,7 +312,7 @@ describe("canvas mixed local + external provider references", () => {
                 config: otherChannelConfig,
                 referenceImages: compiled.referenceImages,
             }),
-        ).rejects.toThrow("BeefTV 官方算力");
+        ).rejects.toThrow("平台官方算力");
     });
 
     test("classifies direct @[external:...] image mention on video node as reference_to_video rather than first frame", () => {
@@ -392,7 +392,7 @@ describe("canvas mixed local + external provider references", () => {
                 config: managedConfig,
                 referenceImages: [{ id: "actor-01", name: payload.title, type: "image/png", dataUrl: payload.dataUrl, url: payload.url, providerAsset: payload.providerAsset }],
             }),
-        ).rejects.toThrow("BeefTV 官方算力");
+        ).rejects.toThrow("平台官方算力");
     });
 
     test("never downgrades thumbnail-only non-provider external assets, scopes multi-plugin IDs, and enforces model-scoped assets", async () => {

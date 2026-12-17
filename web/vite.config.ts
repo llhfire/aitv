@@ -19,7 +19,8 @@ const buildCommit = (() => {
 })();
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET?.trim() || "http://127.0.0.1:8080";
 const desktopLaunchToken = process.env.VITE_DESKTOP_LAUNCH_TOKEN?.trim();
-const ownerToken = process.env.VITE_OWNER_TOKEN?.trim();
+// Research dev server: keep the owner credential out of Vite's client-exposed VITE_* environment.
+const ownerToken = process.env.BEEFTV_DEV_OWNER_TOKEN?.trim() || process.env.VITE_OWNER_TOKEN?.trim();
 const apiProxyHeaders = desktopLaunchToken ? { "X-Desktop-Token": desktopLaunchToken } : {};
 const opsProxyHeaders = {
     ...apiProxyHeaders,

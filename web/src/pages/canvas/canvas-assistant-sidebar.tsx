@@ -14,6 +14,7 @@ import { getActiveUserScope, onStorageNamespaceChange } from "@/lib/user-scope";
 import { hasAssistantStreamingOutput, type AssistantAttachment, type AssistantGenerationProposal, type AssistantSkillSelection, type CreateAssistantMandateInput } from "@/services/api/agent-assistant";
 import { getAssistantPersonalization, type AssistantPromptTemplate } from "@/services/api/assistant-personalization";
 import { isWebWorkspaceMode } from "@/services/workspace-mode";
+import { resolveAgentHostModel } from "@/lib/assistant-model";
 import type { CanvasNodeData } from "@/types/canvas";
 import { invalidateAddedSkillsCache, listAddedSkills, type Skill } from "@/services/api/skills";
 import {
@@ -666,7 +667,7 @@ export function CanvasAssistantSidebar(props: Props) {
             onPermissionChange={assistant.setPermissionMode}
             thinkingLevel={assistant.thinkingLevel}
             onThinkingLevelChange={(level) => void assistant.setThinkingLevel(level)}
-            hostModel={assistant.status?.model}
+            hostModel={resolveAgentHostModel(assistant.status)}
             activeMandate={assistant.activeMandate}
             pendingMandateDraft={pendingMandateDraft ?? fallbackPendingMandate}
             mandateBusy={assistant.mandateBusy}
@@ -923,7 +924,7 @@ export function CanvasAssistantSidebar(props: Props) {
 
     if (isPage) {
         return (
-            <section className="canvas-assistant-page-shell" aria-label="BeefTV Agent" aria-busy={props.switchingProject || undefined}>
+            <section className="canvas-assistant-page-shell" aria-label="创作助手" aria-busy={props.switchingProject || undefined}>
                 {content}
                 {props.switchingProject ? <span className="canvas-assistant-project-switch-status" role="status">正在打开项目…</span> : null}
             </section>
@@ -940,7 +941,7 @@ export function CanvasAssistantSidebar(props: Props) {
                 closable={false}
                 onClose={() => assistant.setOpen(false)}
                 size="min(380px, 92vw)"
-                aria-label="BeefTV Agent"
+                aria-label="创作助手"
             >
                 {content}
             </AppDrawer>
@@ -948,7 +949,7 @@ export function CanvasAssistantSidebar(props: Props) {
     }
 
     return (
-        <aside ref={sidebarRef} className="canvas-assistant-sidebar" data-handoff-enter={shouldMorph || (props.handoffFromLaunchpad && !props.handoffSourceRect) ? "true" : undefined} data-handoff-morph={suppressCssEntry ? "true" : undefined} aria-label="BeefTV Agent" style={{ width: assistant.width, flexBasis: assistant.width }}>
+        <aside ref={sidebarRef} className="canvas-assistant-sidebar" data-handoff-enter={shouldMorph || (props.handoffFromLaunchpad && !props.handoffSourceRect) ? "true" : undefined} data-handoff-morph={suppressCssEntry ? "true" : undefined} aria-label="创作助手" style={{ width: assistant.width, flexBasis: assistant.width }}>
             <button
                 type="button"
                 className="canvas-assistant-resize"

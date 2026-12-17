@@ -442,7 +442,7 @@ test("account settings opens problem diagnostics as its own section without leav
             json: { code: 0, data: { taskCount: 3, apiCallCount: 5 } },
         }));
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "登录 BeefTV", exact: true }).click();
+        await page.getByRole("button", { name: "登录工作台", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await enableDeveloperSettings(modal);
         const diagnostics = modal.getByRole("button", { name: "问题诊断", exact: true });
@@ -467,7 +467,7 @@ test("general settings switches network proxy mode, recovers from load errors, a
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "登录 BeefTV", exact: true }).click();
+        await page.getByRole("button", { name: "登录工作台", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
         await enableDeveloperSettings(modal);
@@ -477,7 +477,7 @@ test("general settings switches network proxy mode, recovers from load errors, a
         // Retry button recovers cleanly from an initial load failure and lands on default direct mode.
         failNetworkProxyGet = false;
         await modal.getByRole("button", { name: /^重\s*试$/ }).click();
-        await modal.getByText("默认不使用代理，BeefTV 与内置助手均直连；", { exact: false }).waitFor();
+        await modal.getByText("默认不使用代理，工作台与内置助手均直连；", { exact: false }).waitFor();
 
         const proxyControl = modal.getByRole("radiogroup", { name: "网络代理" });
         networkProxyRestartPending = true;
@@ -512,7 +512,7 @@ test("general settings switches network proxy mode, recovers from load errors, a
         await modal.getByRole("button", { name: "账号与余额", exact: true }).click();
         await modal.getByRole("button", { name: "通用设置", exact: true }).click();
         networkProxySaveGate.release();
-        await modal.getByText("默认不使用代理，BeefTV 与内置助手均直连；", { exact: false }).waitFor();
+        await modal.getByText("默认不使用代理，工作台与内置助手均直连；", { exact: false }).waitFor();
         await page.waitForFunction(() => {
             const el = document.querySelector('.account-settings-modal [role="radiogroup"][aria-label="网络代理"]');
             return Boolean(el && !el.classList.contains("ant-segmented-disabled"));
@@ -532,7 +532,7 @@ test("opening sidebar account modal never auto-starts OAuth; explicit login, cha
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(server.url.toString());
-        const trigger = page.getByRole("button", { name: "登录 BeefTV", exact: true });
+        const trigger = page.getByRole("button", { name: "登录工作台", exact: true });
         await trigger.waitFor();
         expect(connectionReads).toBe(1);
 
@@ -574,7 +574,7 @@ test("catalog_failed keeps authenticated account identity/wallet and retries bac
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(server.url.toString());
-        const trigger = page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true });
+        const trigger = page.getByRole("button", { name: "工作台账户：测试账号", exact: true });
         await trigger.waitFor();
         await trigger.click();
 
@@ -601,7 +601,7 @@ test("connection_error with catalogFailed=true retries backend finalize from mod
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "登录 BeefTV", exact: true }).click();
+        await page.getByRole("button", { name: "登录工作台", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
         await enableDeveloperSettings(modal);
@@ -930,7 +930,7 @@ test("mac titlebar aligns its fixed toggle and sidebar content fades during reve
         }, null, { timeout: 3000 });
         expect(await toggle.getAttribute("aria-expanded")).toBe("false");
         expect(await toggle.boundingBox()).toEqual(initial);
-        const compactBrand = sidebar.getByRole("link", { name: "BeefTV首页" });
+        const compactBrand = sidebar.getByRole("link", { name: "创意工作台首页" });
         await compactBrand.waitFor({ timeout: 3000 });
         const mark = await compactBrand.locator(".brand-logo-frame").boundingBox();
         const compactSidebar = await sidebar.boundingBox();
@@ -1097,7 +1097,7 @@ test("sidebar exposes explicit Settings entry opening General/Proxy directly and
         for (const [name, href] of [
             ["新手教程", "https://beeftv.cn/help/videos/"],
             ["使用文档", "https://docs.beeftv.cn/"],
-            ["BeefTV 官网", "https://beeftv.cn/"],
+            ["产品官网", "https://beeftv.cn/"],
             ["GitHub 仓库", "https://github.com/glanderness/BeefTV"],
             ["官方 X 账号", "https://x.com/beefnoode"],
         ] as const) {
@@ -1250,7 +1250,7 @@ test("account balance pane shows live balance, switches CNY/USD methods cleanly,
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        await page.getByRole("button", { name: "工作台账户：测试账号", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
         await modal.getByText("¥ 28.50").waitFor();
@@ -1440,7 +1440,7 @@ test("topup info failure blocks unverified payment submission until retried; car
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        await page.getByRole("button", { name: "工作台账户：测试账号", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
 
@@ -1534,7 +1534,7 @@ test("slow topup/info response cannot overwrite a newer reconciled balance from 
             }));
         });
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        await page.getByRole("button", { name: "工作台账户：测试账号", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
 
@@ -1563,7 +1563,7 @@ test("connected account balance pane supports direct switch-account, logout, and
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        await page.getByRole("button", { name: "工作台账户：测试账号", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
         await modal.getByText("¥ 28.50").waitFor();

@@ -1,7 +1,8 @@
 import { Popover, Select } from "antd";
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { assistantModelOptions, resolveAssistantModel, resolveAssistantSupportedThinkingLevels } from "@/lib/assistant-model";
+import { assistantModelOptions, creativePreviewHostModelLabel, resolveAssistantModel, resolveAssistantSupportedThinkingLevels } from "@/lib/assistant-model";
+import { isCreativePreviewMode } from "@/services/workspace-mode";
 import { clampAssistantThinkingLevel, type AssistantModelInfo, type AssistantThinkingLevel } from "@/services/api/agent-assistant";
 import { modelDisplayName, resolveModelChannel, useConfigStore } from "@/stores/use-config-store";
 import { anchorLaunchpadMenu, dismissLaunchpadMenuOnEscape, getLaunchpadMenuContainer, launchpadMenuAlign, launchpadMenuAnchorProps, launchpadMenuEnd, launchpadMenuFade, useAssistantMenuPanel } from "./canvas-assistant-launchpad-menu";
@@ -24,6 +25,33 @@ export function CanvasAssistantModelPicker({ busy, hideWhenEmpty = false, studio
         const label = modelDisplayName(config, value);
         return { value, label, channel: channel.name, title: `${label} · ${channel.name}` };
     });
+    if (isCreativePreviewMode()) {
+        const hostModelLabel = creativePreviewHostModelLabel(hostModel);
+        const channelName = hostModel?.channelName?.trim();
+        const hostModelTitle = channelName && channelName !== hostModelLabel ? `${hostModelLabel} · ${channelName}` : hostModelLabel;
+        if (studio) {
+            return anchorLaunchpadMenu(launchpad, (
+                <span
+                    className="canvas-assistant-model-effort-trigger canvas-assistant-host-model"
+                    role="status"
+                    aria-label={`助手模型：${hostModelLabel}`}
+                    title={hostModelTitle}
+                >
+                    <span className="canvas-assistant-model-effort-name">{hostModelLabel}</span>
+                </span>
+            ));
+        }
+        return (
+            <span
+                className="canvas-assistant-model canvas-assistant-host-model"
+                role="status"
+                aria-label={`助手模型：${hostModelLabel}`}
+                title={hostModelTitle}
+            >
+                <span className="canvas-assistant-model-effort-name">{hostModelLabel}</span>
+            </span>
+        );
+    }
     if (hideWhenEmpty && options.length === 0) {
         return null;
     }

@@ -1,0 +1,315 @@
+import { Button } from "antd";
+import { Download, Eye, EyeOff, RefreshCw, RotateCcw } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { StatusBadge } from "@/components/ui/base/badges";
+import { AppModal } from "@/components/ui/product/app-modal";
+import { Callout } from "@/components/ui/product/callout";
+import { EmptyState } from "@/components/ui/product/empty-state";
+import { cn } from "@/lib/utils";
+import { CanvasTargetPicker } from "@/pages/creative/canvas-target-picker";
+import {
+    isActiveOneClickStatus,
+    type OneClickJob,
+    type OneClickJobDetail,
+    type OneClickJobHistory,
+} from "@/services/api/creative-oneclick";
+import { resourceFileUrl } from "@/services/api/resources";
+import {
+    formatStepName,
+    formatStudioTime,
+    ONECLICK_KIND_NAMES,
+    ONECLICK_STATUS_LABELS,
+} from "./creative-studio-constants";
+
+function statusTone(status: string): "neutral" | "success" | "warning" | "error" | "loading" {
+    if (status === "completed" || status === "ready") return "success";
+    if (status === "queued" || status === "running" || status === "submitting" || status === "recovery_requested") return "loading";
+    if (status === "needs_attention" || status === "upstream_failed") return "warning";
+    if (status === "failed") return "error";
+    return "neutral";
+}
+
+export function CreativeJobStatusPanel({
+    title = "当前产物与任务记录",
+    jobs,
+    selectedJobId,
+    detail,
+    history,
+    showHidden,
+    busy,
+    showKindLabel = false,
+    onSelectJob,
+    onRefresh,
+    onToggleHidden,
+    onRecover,
+    onHide,
+    onRestore,
+    renderExtraResult,
+}: {
+    title?: string;
+    jobs: OneClickJob[];
+    selectedJobId: string;
+    detail: OneClickJobDetail | null;
+    history: OneClickJobHistory | null;
+    showHidden: boolean;
+    busy: boolean;
+    showKindLabel?: boolean;
+    onSelectJob: (jobId: string) => void;
+    onRefresh: () => void;
+    onToggleHidden: () => void;
+    onRecover: (jobId: string) => void;
+    onHide: (jobId: string) => void;
+    onRestore: (jobId: string) => void;
+    renderExtraResult?: (detail: OneClickJobDetail) => ReactNode;
+}) {
+    const [recoverJobId, setRecoverJobId] = useState("");
+    const videoId = detail?.result?.videoResourceId || "";
+    const audioId = detail?.result?.audioResourceId || "";
+
+    return (
+        <section className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[var(--fs-body-lg)] font-semibold text-foreground">{title}</h2>
+                <div className="flex items-center gap-2">
+                    <Button size="small" icon={<RefreshCw className="size-3.5" />} onClick={onRefresh}>
+                        刷新
+                    </Button>
+                    <Button
+                        size="small"
+                        aria-pressed={showHidden}
+                        icon={showHidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                        onClick={onToggleHidden}
+                    >
+                        {showHidden ? "返回正常任务" : "已隐藏"}
+                    </Button>
+                </div>
+            </div>
+
+            {detail ? (
+                <div className="space-y-4 rounded-xl border border-border bg-surface-secondary/50 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[var(--fs-body)] font-semibold text-foreground">
+                                    {ONECLICK_KIND_NAMES[detail.job.kind] || "制作任务"}
+                                </span>
+                                <StatusBadge tone={statusTone(detail.job.status)} variant="filled">
+                                    {ONECLICK_STATUS_LABELS[detail.job.status] || detail.job.status}
+                                </StatusBadge>
+                            </div>
+                            <p className="mt-1 text-[var(--fs-caption)] tabular-nums text-muted-foreground">
+                                创建于 {formatStudioTime(detail.job.createdAt)}
+                                {detail.job.stage ? ` · 当前阶段：${formatStepName(detail.job.stage)}` : ""}
+                            </p>
+                        </div>
+                        {detail.job.status === "needs_attention" ? (
+                            <Button
+                                size="small"
+                                type="primary"
+                                disabled={busy}
+                                icon={<RotateCcw className="size-3.5" />}
+                                onClick={() => setRecoverJobId(detail.job.id)}
+                            >
+                                尝试取回并继续
+                            </Button>
+                        ) : null}
+                    </div>
+
+                    {isActiveOneClickStatus(detail.job.status) ? (
+                        <Callout tone="info" title="任务正在后台执行">
+                            系统每 3 秒自动刷新进度；完成后会自动更新产物预览，你也可以随时在任务中心查看。
+                        </Callout>
+                    ) : null}
+
+                    {detail.job.error ? (
+                        <Callout tone={detail.job.status === "needs_attention" ? "warning" : "error"} title="执行提示">
+                            {detail.job.error}
+                        </Callout>
+                    ) : null}
+
+                    {videoId ? (
+                        <div className="space-y-3">
+                            <div className="overflow-hidden rounded-lg border border-border bg-background">
+                                <video
+                                    key={videoId}
+                                    src={resourceFileUrl(videoId)}
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    className="max-h-96 w-full object-contain"
+                                />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <a
+                                    href={resourceFileUrl(videoId)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover"
+                                >
+                                    <Download className="size-3.5" />
+                                    打开 / 下载成片
+                                </a>
+                            </div>
+                            <CanvasTargetPicker key={videoId} resourceId={videoId} />
+                        </div>
+                    ) : null}
+
+                    {audioId ? (
+                        <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
+                            <audio key={audioId} src={resourceFileUrl(audioId)} controls preload="metadata" className="w-full" />
+                            <a
+                                href={resourceFileUrl(audioId)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 text-[var(--fs-caption)] font-medium text-primary hover:underline"
+                            >
+                                <Download className="size-3.5" />
+                                下载配音原文件
+                            </a>
+                        </div>
+                    ) : null}
+
+                    {renderExtraResult ? renderExtraResult(detail) : null}
+
+                    {history?.steps && history.steps.length > 0 ? (
+                        <div>
+                            <h3 className="mb-2 text-[var(--fs-caption)] font-medium text-muted-foreground">阶段执行记录</h3>
+                            <ul className="space-y-1.5">
+                                {history.steps.map((step) => (
+                                    <li
+                                        key={step.name}
+                                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-[var(--fs-caption)]"
+                                    >
+                                        <span className="font-medium text-foreground">{formatStepName(step.name)}</span>
+                                        <div className="flex flex-wrap items-center gap-2 text-muted-foreground tabular-nums">
+                                            <StatusBadge tone={statusTone(step.status)}>
+                                                {ONECLICK_STATUS_LABELS[step.status] || step.status}
+                                            </StatusBadge>
+                                            {step.elapsedMillis != null ? (
+                                                <span>{(step.elapsedMillis / 1000).toFixed(1)}s</span>
+                                            ) : null}
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    ) : null}
+
+                    {history?.events && history.events.length > 0 ? (
+                        <details className="rounded-lg border border-border bg-surface px-3 py-2">
+                            <summary className="cursor-pointer text-[var(--fs-caption)] font-medium text-muted-foreground">
+                                生成日志（{history.events.length} 条）
+                            </summary>
+                            <ul className="mt-2 space-y-1.5 border-t border-border pt-2 text-[var(--fs-caption)] text-muted-foreground">
+                                {history.events.map((event) => (
+                                    <li key={event.id} className="leading-relaxed">
+                                        <span className="tabular-nums">{formatStudioTime(event.createdAt)}</span>
+                                        {" · "}
+                                        <span className="text-foreground">{formatStepName(event.stage)}</span>
+                                        {" · "}
+                                        <span>{ONECLICK_STATUS_LABELS[event.status] || event.status}</span>
+                                        {event.message ? ` · ${event.message}` : ""}
+                                    </li>
+                                ))}
+                            </ul>
+                        </details>
+                    ) : null}
+                </div>
+            ) : null}
+
+            <div>
+                <h3 className="mb-2 text-[var(--fs-caption)] font-medium text-muted-foreground">
+                    {showHidden ? "已隐藏任务" : "最近记录"}（{jobs.length}）
+                </h3>
+                {jobs.length > 0 ? (
+                    <ul className="space-y-2">
+                        {jobs.map((job) => {
+                            const active = job.id === selectedJobId;
+                            const canToggleVisibility = showHidden || job.status === "completed" || job.status === "failed";
+                            return (
+                                <li
+                                    key={job.id}
+                                    data-state={active ? "selected" : "idle"}
+                                    className={cn(
+                                        "rounded-lg border p-3 transition-colors",
+                                        active ? "border-primary bg-primary/5" : "border-border bg-surface hover:bg-surface-hover",
+                                    )}
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => onSelectJob(job.id)}
+                                            className="min-w-0 flex-1 text-left"
+                                        >
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                {showKindLabel ? (
+                                                    <span className="text-[var(--fs-body)] font-medium text-foreground">
+                                                        {ONECLICK_KIND_NAMES[job.kind] || "制作任务"}
+                                                    </span>
+                                                ) : null}
+                                                <StatusBadge tone={statusTone(job.status)}>
+                                                    {ONECLICK_STATUS_LABELS[job.status] || job.status}
+                                                </StatusBadge>
+                                                {job.stage ? (
+                                                    <span className="text-[var(--fs-caption)] text-muted-foreground">
+                                                        {formatStepName(job.stage)}
+                                                    </span>
+                                                ) : null}
+                                            </div>
+                                            <p className="mt-1 text-[var(--fs-caption)] tabular-nums text-muted-foreground">
+                                                {formatStudioTime(job.createdAt)}
+                                            </p>
+                                        </button>
+                                        {canToggleVisibility ? (
+                                            <Button
+                                                size="small"
+                                                disabled={busy}
+                                                onClick={() => (showHidden ? onRestore(job.id) : onHide(job.id))}
+                                            >
+                                                {showHidden ? "恢复" : "隐藏"}
+                                            </Button>
+                                        ) : null}
+                                    </div>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                ) : (
+                    <EmptyState
+                        title={showHidden ? "没有已隐藏的任务" : "暂无制作记录"}
+                        description={showHidden ? "隐藏后的任务可在这里随时恢复。" : "在左侧填写创作需求并确认报价后，任务会显示在这里。"}
+                    />
+                )}
+            </div>
+
+            <AppModal
+                open={Boolean(recoverJobId)}
+                title="尝试取回并继续制作"
+                onCancel={() => !busy && setRecoverJobId("")}
+                footer={
+                    <div className="flex justify-end gap-2">
+                        <Button disabled={busy} onClick={() => setRecoverJobId("")}>
+                            取消
+                        </Button>
+                        <Button
+                            type="primary"
+                            loading={busy}
+                            onClick={() => {
+                                const targetId = recoverJobId;
+                                setRecoverJobId("");
+                                if (targetId) onRecover(targetId);
+                            }}
+                        >
+                            确认取回并继续
+                        </Button>
+                    </div>
+                }
+            >
+                <p className="text-[var(--fs-body)] leading-relaxed text-muted-foreground">
+                    系统将优先查询已记录的上游任务结果，并继续执行尚未提交的步骤。如果某步骤上游提交结果不明，系统会拒绝自动重提，避免重复扣费。
+                </p>
+            </AppModal>
+        </section>
+    );
+}

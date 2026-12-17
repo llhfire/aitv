@@ -16,7 +16,6 @@ import { ModelServiceEditor } from "./model-service-editor";
 import { ChannelRequestAddressLines } from "./channel-request-addresses";
 import { currentModelConnectionReceipt, useModelConnectionTests } from "@/stores/use-model-connection-tests";
 import { ModelLogo } from "@/components/model-logo";
-import beefTVAppIcon from "../../../../assets/app-icon.png";
 import { getBuiltinPresetsVersion, getPartnerIndicatorVersion, livePartnerSyncIssues, subscribeBuiltinPresets, subscribePartnerIndicator, unnoticedLivePartners } from "@/lib/builtin-service-presets";
 import { MODEL_SERVICE_PRESETS, isTopazUpscaleChannel, channelAllowsEmptyAPIKey, mergeSavedServiceChannel, pluginServices, servicePresetFor } from "@/lib/model-service-presets";
 import { workspaceCapabilities } from "@/services/workspace-mode";
@@ -379,14 +378,14 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                                 <div className="mb-2.5 flex flex-wrap items-start justify-between gap-2.5">
                                     <div className="min-w-0 flex-1 basis-52">
                                         <h3 id={`channel-${channel.id}-title`} className="flex items-center gap-2 text-sm font-semibold">
-                                            {builtinBeefTV ? <img src={beefTVAppIcon} alt="" className="size-5 shrink-0 object-contain" draggable={false} /> : <ModelLogo icon={MODEL_SERVICE_PRESETS.find((preset) => preset.id === servicePresetFor(channel))?.icon} size={20} />}
-                                            {builtinBeefTV ? "BeefTV" : channel.name || "未命名渠道"}
+                                            {builtinBeefTV ? <img src="/creative-preview-logo.svg" alt="" className="size-5 shrink-0 object-contain" draggable={false} /> : <ModelLogo icon={MODEL_SERVICE_PRESETS.find((preset) => preset.id === servicePresetFor(channel))?.icon} size={20} />}
+                                            {builtinBeefTV ? "平台官方算力" : channel.name || "未命名渠道"}
                                         </h3>
                                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-foreground/55">
                                             {builtinBeefTV ? (
                                                 <>
                                                     <span>已保存 {channel.models.length} 个模型</span>
-                                                    <span>BeefTV 官方算力渠道，一键连接、开箱即用</span>
+                                                    <span>平台官方算力渠道，一键连接、开箱即用</span>
                                                 </>
                                             ) : (
                                                 <span>{pluginChannel ? "插件提供" : channelProtocolLabel(channel)} · 已保存 {channel.models.length} 个模型</span>
@@ -453,7 +452,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                                         open
                                         rootClassName="channel-settings-editor"
                                         title={builtinBeefTV ? "编辑官方渠道" : channel.id === newChannelId ? "新增自定义渠道" : "编辑自定义渠道"}
-                                        subtitle={channel.name}
+                                        subtitle={builtinBeefTV ? "平台官方算力" : channel.name}
                                         onClose={closeChannelEditor}
                                         footer={
                                             <div className="model-editor-footer">
@@ -680,7 +679,7 @@ function channelConnectionError(channel: ModelChannel, connection?: BeefTVConnec
     }
     if (isBuiltinBeefTVChannel(channel)) {
         if (connection?.state === "connected" || channelHasManagedBeefTVCredential(channel)) return "";
-        return "请先连接 BeefTV";
+        return "请先连接平台官方算力";
     }
     if (!channelHasGenerationCredential(channel) && !channelAllowsEmptyAPIKey(channel)) return "请填写 API Key / Access Key";
     if (requiresSecretKey(channel) && !channel.secretKey?.trim()) return "当前协议需要填写 Secret Key";

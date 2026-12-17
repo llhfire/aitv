@@ -2,7 +2,7 @@ import { generationErrorMessage } from "@/lib/generation-error";
 import { GENERATION_RESULT_FETCH_STAGE } from "@/lib/generation-delivery-progress";
 import { triggerSoundForCompletedTask } from "@/lib/task-completion-sound";
 import { normalizeTaskOutcome, taskOutcomeCopy, type TaskOutcome } from "@/lib/task-outcome";
-import { ApiError, http, apiBaseURL, type BackendEnvelope, type HttpRequestConfig } from "@/services/api/request";
+import { ApiError, http, apiBaseURL, creativeWorkspaceHeaders, type BackendEnvelope, type HttpRequestConfig } from "@/services/api/request";
 import { createGenerationTaskSubscriptionService } from "@/services/api/task-subscription";
 import { consumeTaskTextStream, createTaskTextStreamParser, type TaskTextStreamEvent } from "@/services/api/task-text-stream";
 import { getDiagnosticTraceId, recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
@@ -61,6 +61,7 @@ export type GenerationTask = {
     providerCancelledAt?: string;
     errorCode?: string;
     recoveryLastError?: string;
+    canRequeryOriginalVideo?: boolean;
     officialStatus?: "pending" | "processing" | "completed" | "failed" | "cancelled";
     receiptRecorded?: boolean;
     previewUrl?: string;
@@ -76,6 +77,7 @@ export type GenerationTask = {
     textDraft?: string;
     error?: string;
     attempts: number;
+    routeRun?: number;
     startedAt?: string;
     completedAt?: string;
     createdAt: string;
@@ -86,6 +88,7 @@ export type GenerationTask = {
         conversationId?: string;
         messageId?: string;
         nodeId?: string;
+        retry?: boolean;
         batchIndex?: number;
         batchCount?: number;
         domainProjectId?: string;
@@ -131,6 +134,25 @@ export type TaskLog = {
     observedAt?: string;
     createdAt: string;
 };
+
+export type VideoHistoryRecord = {
+    id: string;
+    kind: "generation" | "retrieve";
+    isRetry?: boolean;
+    run?: number;
+    status: string;
+    startedAt?: string;
+    completedAt?: string;
+    error?: string;
+};
+
+export function listVideoNodeTasks(projectId: string, nodeId: string, page: number, signal?: AbortSignal) {
+    return http.get<GenerationTask[]>("/tasks", { params: { projectId, videoNodeId: nodeId, page, pageSize: 20 }, signal });
+}
+
+export function listVideoTaskHistory(taskId: string, signal?: AbortSignal) {
+    return http.get<Array<{ id: string; createdAt: string; summary?: string; videoHistory?: VideoHistoryRecord }>>(`/tasks/${encodeURIComponent(taskId)}/logs`, { signal });
+}
 
 export type CreateTaskInput = {
     projectId?: string;
@@ -591,7 +613,7 @@ async function waitForGenerationTaskTextEvents(id: string, options: WaitForGener
             const cursor = lastEventId > 0 ? `?after=${encodeURIComponent(String(lastEventId))}` : "";
             const path = `/tasks/${encodeURIComponent(id)}/text-events`;
             const response = await fetch(`${base}${path}${cursor}`, {
-                headers: { Accept: "text/event-stream" },
+                headers: { Accept: "text/event-stream", ...creativeWorkspaceHeaders() },
                 credentials: "include",
                 signal: attempt.signal,
             });

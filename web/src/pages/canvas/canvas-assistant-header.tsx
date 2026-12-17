@@ -91,7 +91,7 @@ export function CanvasAssistantHeader({
         return (
             <header className="canvas-assistant-header">
                 <div className="canvas-assistant-heading">
-                    <h2><span className="canvas-assistant-brand">BeefTV Agent</span></h2>
+                    <h2><span className="canvas-assistant-brand">创作助手</span></h2>
                 </div>
                 <div className="canvas-assistant-header-group">
                     <Dropdown
@@ -124,7 +124,7 @@ export function CanvasAssistantHeader({
             <div className="canvas-assistant-heading">
                 {canvasId && onRenameProject ? (
                     <AssistantProjectTitle key={canvasId} title={canvasTitle} onRename={onRenameProject} />
-                ) : <h2>{canvasId ? canvasTitle : "BeefTV Agent"}</h2>}
+                ) : <h2>{canvasId ? canvasTitle : "创作助手"}</h2>}
                 {pageHeaderActions}
             </div>
             {canvasId ? (

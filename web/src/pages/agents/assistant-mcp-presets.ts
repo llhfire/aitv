@@ -180,7 +180,7 @@ export const ASSISTANT_MCP_PRESETS: AssistantMcpPreset[] = [
         ],
         prerequisites: [
             "在飞书开放平台创建自建应用，并开通云文档、评论与多维表格权限。",
-            "填入 App ID 与 App Secret（直接复用 BeefTV 内置 Node / npx，免装环境）。",
+            "填入 App ID 与 App Secret（直接复用工作台内置 Node / npx，免装环境）。",
             "保存后点击「管理 → 测试连接」验证工具列表是否可用。",
         ],
     },
@@ -257,7 +257,7 @@ export const ASSISTANT_MCP_PRESETS: AssistantMcpPreset[] = [
         name: "davinci-resolve",
         title: "DaVinci Resolve 剪辑与调色交接",
         category: "3D / 后期",
-        summary: "将 BeefTV 已确认分镜与成片交接给达芬奇精剪、调色并回收成片。",
+        summary: "将工作台已确认分镜与成片交接给达芬奇精剪、调色并回收成片。",
         description: "DaVinci Resolve 剪辑与调色交接",
         transport: "stdio",
         command: "npx",
@@ -323,8 +323,8 @@ export const ASSISTANT_MCP_PRESETS: AssistantMcpPreset[] = [
         ],
         guidedFields: [],
         prerequisites: [
-            "按需在终端运行下方对应系统的安装命令安装开源 cua-driver（独立按需组件，不增加 BeefTV 安装包体积）。",
-            "macOS 首次使用需运行 cua-driver permissions grant 授权辅助功能与屏幕录制权限；系统权限仅归属 CuaDriver，不涉及 BeefTV 主程序。",
+            "按需在终端运行下方对应系统的安装命令安装开源 cua-driver（独立按需组件，不增加工作台安装包体积）。",
+            "macOS 首次使用需运行 cua-driver permissions grant 授权辅助功能与屏幕录制权限；系统权限仅归属 CuaDriver，不涉及工作台主程序。",
             "默认采用「写操作需确认」策略：读取软件/窗口列表、定向窗口画面、无打扰健康诊断与状态复核自动放行；全屏截图、权限弹窗、点击/输入/启动软件/剪贴板等操作均会弹出确认卡。",
             "保存后点击「管理 → 测试连接」验证本机守护进程与工具清单。",
         ],

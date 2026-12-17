@@ -318,7 +318,7 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
                                 value={subtitleText}
                                 onChange={(e) => setSubtitleText(e.target.value)}
                                 onKeyDown={(e) => e.stopPropagation()}
-                                placeholder={"1\n00:00:00,000 --> 00:00:03,000\nHello, welcome to BeefTV."}
+                                placeholder={"1\n00:00:00,000 --> 00:00:03,000\nHello, welcome to Creative Studio."}
                                 className="thin-scrollbar w-full resize-none rounded-[var(--r-md)] border bg-transparent px-3 py-2 font-mono text-xs leading-5 outline-none"
                                 style={{ borderColor: theme.node.stroke, color: theme.node.text }}
                             />

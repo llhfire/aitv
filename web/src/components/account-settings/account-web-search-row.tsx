@@ -101,7 +101,7 @@ export function AccountWebSearchRow({ enabled }: { enabled: boolean }) {
         if (result?.ok) {
             const providerLabel =
                 WEB_SEARCH_PROVIDER_OPTIONS.find((item) => item.value === result.provider)?.label ?? result.provider;
-            const sourceLabel = result.source === "managed" ? "BeefTV 官方算力" : providerLabel;
+            const sourceLabel = result.source === "managed" ? "平台官方算力" : providerLabel;
             const summary = `连通正常（${sourceLabel}，返回 ${result.resultCount} 条结果，耗时 ${result.latencyMs}ms）`;
             setTestNote(summary);
             message.success(summary);

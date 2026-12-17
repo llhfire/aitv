@@ -235,7 +235,7 @@ export function SettingsWorkspaceContent({
                         {webMode ? (
                             <div className="account-setting-row account-model-connection">
                                 <div>
-                                    <h3>BeefTV 官方模型目录</h3>
+                                    <h3>平台模型目录</h3>
                                     <p role="status">已接入云端模型目录，跟随版本自动同步可用生图、视频与创作助手模型</p>
                                 </div>
                             </div>
@@ -244,7 +244,7 @@ export function SettingsWorkspaceContent({
                                 {syncing || catalogSyncFailed || connection?.state === "connected" ? (
                                     <div className="account-setting-row account-model-connection">
                                         <div>
-                                            <h3>BeefTV 官方渠道</h3>
+                                            <h3>平台官方渠道</h3>
                                             <p role="status">
                                                 {syncing
                                                     ? "正在同步模型…"

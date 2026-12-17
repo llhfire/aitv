@@ -17,10 +17,10 @@ import "./web-locked-workspace.css";
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
     web_beta_invite_only: "当前为网页版内测环境，仅限受邀账号使用。",
     web_membership_required: "当前账号所在套餐暂未开通网页版权限，请升级已包含网页版权益的套餐或下载桌面端免费使用。",
-    invalid_grant: "登录授权已过期或失效，请重新发起 BeefTV 登录。",
+    invalid_grant: "登录授权已过期或失效，请重新发起工作台登录。",
     invalid_state: "登录会话校验已失效，请重新登录。",
-    user_disabled: "当前 BeefTV 账号已被停用，请联系客服或切换其他账号。",
-    oauth_callback_failed: "BeefTV 登录未能完成，请重试。",
+    user_disabled: "当前工作台账号已被停用，请联系客服或切换其他账号。",
+    oauth_callback_failed: "工作台登录未能完成，请重试。",
 };
 
 function readInitialAuthPreview(): { mode: "a" | "b"; showSwitcher: boolean; modalOpen: boolean } {
@@ -154,7 +154,7 @@ export function WebAuthGate({
             data-testid="web-auth-gate-login"
             className="web-auth-split"
         >
-            <aside className="web-auth-stage" aria-label="BeefTV 网页版功能展示">
+            <aside className="web-auth-stage" aria-label="创意工作台网页版功能展示">
                 <div className="web-auth-stage-media">
                     {activeReel.videoUrl ? (
                         <video
@@ -194,7 +194,7 @@ export function WebAuthGate({
                 </div>
 
                 <div className="web-auth-stage-footer">
-                    <div className="web-auth-stage-kicker">BeefTV Cinema Studio</div>
+                    <div className="web-auth-stage-kicker">Creative Studio</div>
                     <h2>{activeReel.headline}</h2>
                     <p>{activeReel.caption}</p>
                     <div className="web-auth-stage-bars" aria-hidden="true">

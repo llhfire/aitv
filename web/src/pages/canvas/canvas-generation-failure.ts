@@ -95,7 +95,7 @@ export function canvasTaskFailureMetadata(task: GenerationTask, metadata?: Canva
         ? ("taskOutcome" in failure && failure.taskOutcome ? failure.taskOutcome : deliveryPendingTaskOutcome())
         : (task.outcome ?? ("taskOutcome" in failure ? failure.taskOutcome : undefined) ?? backendOutcome);
     const lostResultCopy = resultLost ? { errorDetails: taskOutcomeCopy(backendOutcome, undefined, { providerCancelStatus: task.providerCancelStatus }).message, generationErrorCode: undefined } : {};
-    return { ...failure, ...lostResultCopy, ...(taskOutcome ? { taskOutcome } : {}), taskFailureDiagnostics: diagnostics, taskProviderRequestId: task.providerRequestId, taskProviderCancelStatus: task.providerCancelStatus };
+    return { ...failure, ...lostResultCopy, ...(taskOutcome ? { taskOutcome } : {}), taskFailureDiagnostics: diagnostics, taskProviderRequestId: task.providerRequestId, taskProviderCancelStatus: task.providerCancelStatus, taskCanRequeryOriginalVideo: task.canRequeryOriginalVideo };
 }
 
 export function canvasImagePendingResultMessage(node: CanvasNodeData | undefined, nodes: CanvasNodeData[]) {

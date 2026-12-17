@@ -9,12 +9,15 @@ export type AssistantUnavailableReason =
     | "host_starting"
     | "host_busy"
     | "host_start_failed"
-    | "host_unreachable";
+    | "host_unreachable"
+    | "creative_model_unverified"
+    | "creative_preview_generation_disabled"
+    | "workspace_session_changed";
 
 export type AssistantModelInfo = {
     id: string;
-    channelId: string;
-    channelName: string;
+    channelId?: string;
+    channelName?: string;
     supportedThinkingLevels?: AssistantThinkingLevel[];
 };
 
@@ -86,6 +89,8 @@ export type AgentHostStatus = {
     available: boolean;
     reason?: string;
     model?: AssistantModelInfo;
+    /** creativePreview 模式下由后端注入的权威平台托管模型。 */
+    hostModel?: AssistantModelInfo;
     url?: string;
     health?: { raw?: string };
 };
@@ -710,6 +715,12 @@ export function agentAssistantFailureText(reason: string | undefined, fallback =
         case "read_only_client":
         case "forbidden":
             return "当前页面无法使用创作助手，请重新打开画布";
+        case "creative_model_unverified":
+            return "画布助手文本模型尚未配置或验证，请联系管理员在运营后台完成文本模型验证";
+        case "creative_preview_generation_disabled":
+            return "当前画布助手已开放对话策划与节点编排；直接发起付费生图/生视频暂未开放，请使用左侧一键创作台生成素材并发送到画布";
+        case "workspace_session_changed":
+            return "账号会话已变化，请刷新页面后重试";
         case "session_busy":
             return "上一条消息还在处理中，请等它结束";
         case "session_not_found":

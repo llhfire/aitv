@@ -276,10 +276,10 @@ describe("task-outcome", () => {
         const expiredIso = new Date(nowMs - 60_000).toISOString();
 
         const futureCopy = formatReconcileDeadlineCopy(futureIso, nowMs);
-        expect(futureCopy).toMatch(/^BeefTV 正在核对上次提交，预计 \d{2}:\d{2} 前有结论$/);
+        expect(futureCopy).toMatch(/^平台正在核对上次提交，预计 \d{2}:\d{2} 前有结论$/);
 
         const expiredCopy = formatReconcileDeadlineCopy(expiredIso, nowMs);
-        expect(expiredCopy).toBe("BeefTV 正在核对，已超过预计时间，可联系客服");
+        expect(expiredCopy).toBe("平台正在核对，已超过预计时间，可联系客服");
 
         const confirmUncertain = taskOutcomeCopy(
             {
@@ -428,6 +428,15 @@ describe("task-outcome", () => {
         expect(uncertainConfirmCopy.badge).toBe("取消待确认");
         expect(uncertainConfirmCopy.confirmTitle).toContain("未能确认取消");
         expect(uncertainConfirmCopy.confirmContent).toContain("可能会再扣一次");
+    });
+
+    it("allows a server-approved original video requery without changing the failure outcome", () => {
+        const metadata = { taskId: "task-1", taskStatus: "failed", taskCanRequeryOriginalVideo: true, taskOutcome: { phase: "failed", regenerate: "confirm", reason: "no_result" } as TaskOutcome };
+        expect(canReloadCanvasNodeResource(metadata)).toBe(true);
+        expect(readNodeTaskOutcome(metadata)?.phase).toBe("failed");
+        expect(canReloadCanvasNodeResource({ ...metadata, taskId: undefined })).toBe(false);
+        expect(canReloadCanvasNodeResource({ ...metadata, taskStatus: "cancelled" })).toBe(false);
+        expect(canReloadCanvasNodeResource({ ...metadata, batchRootId: "batch" })).toBe(false);
     });
 
     it("treats generationSubmissionState=submitting without explicit terminal state as running and blocks regeneration", () => {

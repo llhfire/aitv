@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
+import { useVideoGenerationTiming } from "@/hooks/use-video-generation-timing";
 import { extractOwnedResourceId } from "@/lib/canvas/canvas-resource-id";
 import { buildCanvasMediaDownloadFileName, mediaFileExtension } from "@/lib/canvas/canvas-media-download";
 import { buildLibTVVideoSourceUrl } from "@/lib/canvas/libtv-import";
@@ -18,6 +19,7 @@ import { createDefaultSubtitleStyle } from "@/types/timeline";
 
 import { CanvasSubtitleOverlay } from "../canvas-subtitle-overlay";
 import { CanvasMediaInfoSidebar, formatDateTimeExact } from "./canvas-media-info-sidebar";
+import { VideoHistoryList } from "../video-history-list";
 import { CanvasMediaViewer } from "./canvas-media-viewer";
 import {
     CanvasVideoFilmstrip,
@@ -31,13 +33,14 @@ const VideoPlayer = lazy(() => import("@/components/video-player").then((module)
 
 type Props = {
     node: CanvasNodeData;
+    projectId?: string;
     videos?: CanvasNodeData[];
     onSelectNode?: (nodeId: string) => void;
     onClose: () => void;
     onOpenNodeInfo?: (nodeId: string) => void;
 };
 
-export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenNodeInfo }: Props) {
+export function CanvasVideoViewer({ node, projectId, videos, onSelectNode, onClose, onOpenNodeInfo }: Props) {
     const { message } = App.useApp();
     const theme = canvasThemes[useActiveTheme()];
     const config = useEffectiveConfig();
@@ -93,6 +96,7 @@ export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenN
     }, [canNavigate, canPrev, canNext, goPrev, goNext]);
 
     const metadata = node.metadata;
+    const generationTiming = useVideoGenerationTiming(node);
     const subtitleEntries = metadata?.subtitleEntries || [];
     const subtitleStyle = metadata?.subtitleStyle || createDefaultSubtitleStyle();
     const activeSubtitleEntry = subtitleEntries.find((entry) => currentTimeMs >= entry.startMs && currentTimeMs < entry.endMs);
@@ -120,7 +124,9 @@ export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenN
         { label: "视频时长", value: durationMs > 0 ? formatDuration(durationMs) : "未记录" },
         ...(typeof metadata?.hasAudio === "boolean" ? [{ label: "音轨", value: metadata.hasAudio ? "有" : "无" }] : []),
         { label: "文件大小", value: fileDetails || "未记录" },
-        { label: "生成时间", value: formatDateTimeExact(metadata?.taskCompletedAt || metadata?.taskCreatedAt) },
+        { label: "提交时间", value: formatDateTimeExact(generationTiming?.submittedAt) },
+        { label: "生成时间", value: formatDateTimeExact(generationTiming?.completedAt) },
+        { label: "生成耗时", value: generationTiming ? `${generationTiming.elapsed}（含排队及保存）` : "未记录" },
     ];
 
     const downloadOriginal = async () => {
@@ -169,6 +175,7 @@ export function CanvasVideoViewer({ node, videos, onSelectNode, onClose, onOpenN
                 theme={theme}
                 prompt={metadata?.prompt?.trim() || ""}
                 rows={rows}
+                extra={projectId ? <VideoHistoryList projectId={projectId} nodeId={node.id} /> : undefined}
                 onOpenNodeInfo={onOpenNodeInfo ? () => {
                     onClose();
                     onOpenNodeInfo(node.id);

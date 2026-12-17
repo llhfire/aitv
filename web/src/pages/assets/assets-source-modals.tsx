@@ -44,7 +44,7 @@ export function AssetsSourceModals({ state }: { state: AssetsSourceModalState | 
             >
                 <div className="space-y-3">
                     <p className="text-xs opacity-75">
-                        输入位于服务端环境变量 <code>CANVAS_LOCAL_MOUNT_ROOTS</code> 允许范围内的目录绝对路径。BeefTV 仅以只读方式索引媒体文件。
+                        输入位于服务端环境变量 <code>CANVAS_LOCAL_MOUNT_ROOTS</code> 允许范围内的目录绝对路径。工作台仅以只读方式索引媒体文件。
                     </p>
                     <label className="block space-y-1">
                         <span className="text-xs font-medium">目录路径</span>
@@ -78,7 +78,7 @@ export function AssetsSourceModals({ state }: { state: AssetsSourceModalState | 
                 <div className="space-y-2.5 text-sm leading-relaxed">
                     <p>本地目录与 NAS 直连挂载支持零拷贝浏览和按需去重入库，且绝不向源目录写入缓存。</p>
                     <p>
-                        当前环境未检测到桌面端原生目录选择器，也未配置服务端挂载白名单。请在 BeefTV 桌面客户端中使用此功能，或在服务端启动时通过环境变量 <code>CANVAS_LOCAL_MOUNT_ROOTS</code> 显式配置允许挂载的目录前缀。
+                        当前环境未检测到桌面端原生目录选择器，也未配置服务端挂载白名单。请在桌面客户端中使用此功能，或在服务端启动时通过环境变量 <code>CANVAS_LOCAL_MOUNT_ROOTS</code> 显式配置允许挂载的目录前缀。
                     </p>
                 </div>
             </AppModal>
@@ -117,7 +117,7 @@ export function AssetsSourceModals({ state }: { state: AssetsSourceModalState | 
                 onOk={() => void handleConfirmUnmount()}
             >
                 <p>
-                    确定移除「{unmountingMount?.name}」的只读挂载吗？此操作仅清理 BeefTV 内部的索引与缩略图缓存，<strong>不会删除或修改原目录及 NAS 中的任何文件</strong>。
+                    确定移除「{unmountingMount?.name}」的只读挂载吗？此操作仅清理工作台内部的索引与缩略图缓存，<strong>不会删除或修改原目录及 NAS 中的任何文件</strong>。
                 </p>
             </AppModal>
         </>

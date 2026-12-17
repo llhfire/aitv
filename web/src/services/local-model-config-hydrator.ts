@@ -3,7 +3,7 @@ import { localWorkspaceConfig } from "@/lib/user-session";
 import { getWebModelConfig } from "@/services/api/web-edition";
 import { applyWebDefaultModelOverrides } from "@/services/web-default-models";
 import { acceptExternalModelConfig, commitModelConfig, hydrateModelConfig, withoutModelConfigAutosave } from "@/services/model-config-repository";
-import { isWebWorkspaceMode } from "@/services/workspace-mode";
+import { isCreativePreviewMode, isWebWorkspaceMode } from "@/services/workspace-mode";
 import { normalizeConfigSnapshot, useConfigStore } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -18,6 +18,26 @@ export function shouldPersistHydratedModelConfig(health: string) {
 }
 
 export async function hydrateLocalModelConfig() {
+    if (isCreativePreviewMode()) {
+        try {
+            const result = await getWebModelConfig();
+            const normalizedConfig = applyWebDefaultModelOverrides(
+                normalizeConfigSnapshot({ config: result.config }).config,
+            );
+            applyingHydratedModelConfig = true;
+            try {
+                withoutModelConfigAutosave(() => {
+                    useConfigStore.getState().replaceConfig(normalizedConfig);
+                });
+                acceptExternalModelConfig(normalizedConfig, result.revision || 1);
+            } finally {
+                applyingHydratedModelConfig = false;
+            }
+        } catch (error) {
+            console.warn("加载平台托管模型配置失败，继续使用本地缓存", error);
+        }
+        return;
+    }
     if (isWebWorkspaceMode()) {
         const userState = useUserStore.getState();
         if (!userState.webAuthenticated || userState.webMembership?.webAccessEnabled === false) {

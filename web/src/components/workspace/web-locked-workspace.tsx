@@ -57,9 +57,9 @@ export function WebLockedWorkspaceShell({
         return () => window.removeEventListener("keydown", onKeyDown);
     }, [accountMenuOpen, upgradeOpen]);
 
-    const displayName = user?.displayName || user?.username || "BeefTV 用户";
+    const displayName = user?.displayName || user?.username || "工作台用户";
     const planLabel = membership?.planName || membership?.planCode || "Free 体验版";
-    const initialChar = displayName.trim().slice(0, 1).toUpperCase() || "B";
+    const initialChar = displayName.trim().slice(0, 1).toUpperCase() || "创";
 
     const openUpgrade = () => {
         setAccountMenuOpen(false);
@@ -68,16 +68,16 @@ export function WebLockedWorkspaceShell({
 
     return (
         <div className="web-guest-shell web-locked-shell" data-testid="web-locked-workspace">
-            <aside className="web-guest-sidebar" aria-label="BeefTV 工作区导航">
+            <aside className="web-guest-sidebar" aria-label="工作台导航">
                 <div>
                     <div className="flex items-center gap-2.5 px-2 py-1">
                         <BrandLogo
                             theme="dark"
                             className="size-6 shrink-0"
-                            fallback={<span className="font-bold text-white">B</span>}
-                            alt="BeefTV"
+                            fallback={<span className="font-bold text-white">创</span>}
+                            alt="创意工作台"
                         />
-                        <span className="text-[15px] font-semibold tracking-tight text-white">BeefTV</span>
+                        <span className="text-[15px] font-semibold tracking-tight text-white">创意工作台</span>
                         <span className="web-auth-brand-badge">Web</span>
                     </div>
 
@@ -180,7 +180,7 @@ export function WebLockedWorkspaceShell({
 
                 <main className="web-locked-stage">
                     <h1 className="web-guest-hero-title">
-                        和 <em>BeefTV Agent</em> 一起搞创作
+                        和 <em>创作助手</em> 一起搞创作
                     </h1>
 
                     <div className="web-locked-composer-group">
@@ -264,10 +264,10 @@ export function WebLockedWorkspaceShell({
                             <BrandLogo
                                 theme="dark"
                                 className="size-7 shrink-0"
-                                fallback={<span className="font-bold text-white">B</span>}
-                                alt="BeefTV"
+                                fallback={<span className="font-bold text-white">创</span>}
+                                alt="创意工作台"
                             />
-                            <span id="web-upgrade-modal-title" className="web-auth-brand-name">升级 BeefTV 网页版</span>
+                            <span id="web-upgrade-modal-title" className="web-auth-brand-name">升级工作台网页版</span>
                         </div>
 
                         <div className="web-auth-user-pill" style={{ marginTop: 8 }}>
@@ -309,7 +309,7 @@ export function WebLockedWorkspaceShell({
                                 className="web-auth-cta-primary"
                                 onClick={() => window.open(BEEFTV_CONSOLE_MEMBERSHIP_URL, "_blank", "noopener,noreferrer")}
                             >
-                                前往 BeefTV 升级会员
+                                前往工作台升级会员
                             </button>
                             <div className="web-auth-actions-row">
                                 <button

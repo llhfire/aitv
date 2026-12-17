@@ -179,7 +179,7 @@ const SIDEBAR_STARTER_LABELS = ["拆分分镜", "完善选中镜头", "整理画
 export function CanvasAssistantSidebarEmptyState({ onPickDraft, disabled }: { onPickDraft: (draft: string) => void; disabled: boolean }) {
     return (
         <div className="canvas-assistant-empty">
-            <h3>想和 <span className="canvas-assistant-brand whitespace-nowrap">BeefTV Agent</span> 一起做点什么？</h3>
+            <h3>想和 <span className="canvas-assistant-brand whitespace-nowrap">创作助手</span> 一起做点什么？</h3>
             <div className="canvas-assistant-empty-actions" role="group" aria-label="创作快捷操作">
                 {SIDEBAR_STARTER_LABELS.map((label, index) => (
                     <button key={label} type="button" className="canvas-assistant-empty-action" disabled={disabled}

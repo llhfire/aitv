@@ -28,6 +28,7 @@ import { backfillCanvasTaskOutcomes } from "@/services/canvas-task-outcome-backf
 import { registerDesktopUpdatePreparation } from "@/services/desktop-update-preparation";
 import { queryGenerationTask } from "@/services/api/task-center";
 import { persistCanvasNodeFailure } from "@/lib/canvas/canvas-node-failure-state";
+import { captureHandoffGeometry, preserveHandoffGeometry, type HandoffGeometryGuard } from "./canvas-handoff-geometry";
 
 const CANVAS_VIEWPORT_SAVE_DELAY_MS = 2000;
 
@@ -43,9 +44,11 @@ function editorDocumentOf(source: { nodes?: CanvasNodeData[]; connections?: Canv
 }
 
 /** 普通打开画布时对节点做的恢复与规范化：中断的上传和生成、最小尺寸、时间戳、媒体语义。 */
-function openCanvasNodes(project: CanvasProject) {
-    const sourceNodes = resetInterruptedGeneration(project.nodes);
-    const migratedNodes = normalizeWorkflowContainers(sourceNodes);
+function openCanvasNodes(project: CanvasProject, preserveGeometry = false) {
+    const recovered = resetInterruptedGeneration(project.nodes);
+    const sourceNodes = preserveGeometry ? preserveHandoffGeometry(project.nodes, recovered) : recovered;
+    const containers = normalizeWorkflowContainers(sourceNodes);
+    const migratedNodes = preserveGeometry ? preserveHandoffGeometry(project.nodes, containers) : containers;
     const hasNodeMigration = sourceNodes.some((node, index) => isSeedreamLayerOutput(node) && node.position !== project.nodes?.[index]?.position)
         || migratedNodes.some((node, index) => node !== sourceNodes[index]);
     const nodes = normalizeCanvasMediaNodeSemanticsList(normalizeCanvasNodeTimestamps(migratedNodes, {
@@ -152,6 +155,8 @@ function mergeIncomingEditorDocument(
 
 type UseCanvasProjectLifecycleOptions = {
     projectId: string;
+    preserveHandoffGeometry?: boolean;
+    handoffGeometryGuard?: { current: HandoffGeometryGuard };
     projectLoaded: boolean;
     nodes: CanvasNodeData[];
     connections: CanvasConnection[];
@@ -184,6 +189,8 @@ type UseCanvasProjectLifecycleOptions = {
 
 export function useCanvasProjectLifecycle({
     projectId,
+    preserveHandoffGeometry: preserveInitialGeometry = false,
+    handoffGeometryGuard,
     projectLoaded,
     nodes,
     connections,
@@ -226,6 +233,11 @@ export function useCanvasProjectLifecycle({
     const [loadError, setLoadError] = useState("");
     const [loadAttempt, setLoadAttempt] = useState(0);
     const [initialReadComplete, setInitialReadComplete] = useState(false);
+    // The handoff query is consumed after persistence; retain its load policy
+    // for this project until navigation opens a different canvas.
+    const handoffGeometryRef = useRef({ projectId, preserve: preserveInitialGeometry });
+    if (handoffGeometryRef.current.projectId !== projectId) handoffGeometryRef.current = { projectId, preserve: preserveInitialGeometry };
+    else if (preserveInitialGeometry) handoffGeometryRef.current.preserve = true;
     const viewportSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const observedContentRef = useRef<CanvasHistorySnapshot | null>(null);
@@ -236,6 +248,13 @@ export function useCanvasProjectLifecycle({
     // changes. Track which project the live editor refs actually belong to so
     // that transition render can never persist A's snapshot into B (or vice versa).
     const editorProjectIdRef = useRef<string | null>(null);
+    useLayoutEffect(() => {
+        // A handoff can also target the canvas already open in this component.
+        // Capture only once the live editor is known to belong to this project.
+        if (preserveInitialGeometry && editorReadyRef.current && editorProjectIdRef.current === projectId) {
+            captureHandoffGeometry(handoffGeometryGuard?.current, projectId, nodesRef.current);
+        }
+    }, [preserveInitialGeometry, projectId, projectLoaded, handoffGeometryGuard, nodesRef]);
     useEffect(() => {
         if (!projectLoaded || !initialReadComplete || editorProjectIdRef.current !== projectId) return;
         const controller = new AbortController();
@@ -308,7 +327,7 @@ export function useCanvasProjectLifecycle({
         const live = liveEditorDocument();
         const observed = observedContentRef.current;
         const adoptedNodes = options.openRules
-            ? openCanvasNodes(incoming).nodes
+            ? openCanvasNodes(incoming, handoffGeometryRef.current.preserve).nodes
             : options.stampLoadingRecovery
               ? stampLoadingGenerationRecoveryRestore(incoming.nodes)
               : incoming.nodes;
@@ -387,6 +406,7 @@ export function useCanvasProjectLifecycle({
         }
         const applyRestoredProject = (targetProject: CanvasProject, options: { mergeLiveEdits?: boolean } = {}) => {
             if (cancelled || targetProject.id !== projectId) return;
+            captureHandoffGeometry(handoffGeometryGuard?.current, targetProject.id, targetProject.nodes);
             const observed = observedContentRef.current;
             const observedStore = observedStoreRef.current;
             if (
@@ -401,7 +421,7 @@ export function useCanvasProjectLifecycle({
                 // merge what was read into the editor instead of replacing it with
                 // the graph from before the read. What was read is restored by the
                 // same open rules as below; the editor's own content is kept as is.
-                const { migration, hasNodeMigration } = openCanvasNodes(targetProject);
+                const { migration, hasNodeMigration } = openCanvasNodes(targetProject, handoffGeometryRef.current.preserve);
                 if (hasNodeMigration) updateProject(targetProject.id, migration);
                 adoptIncomingEditorDocument(observedStore, hasNodeMigration ? (storedEditorProject() ?? targetProject) : targetProject, { openRules: true });
                 return;
@@ -410,7 +430,7 @@ export function useCanvasProjectLifecycle({
             const restoredAppearance = targetProject.appearance
                 ? normalizeCanvasAppearance(targetProject.appearance, fallbackTheme)
                 : canvasAppearanceForTheme(fallbackTheme);
-            const { nodes: initialNodes, migration, hasNodeMigration } = openCanvasNodes(targetProject);
+            const { nodes: initialNodes, migration, hasNodeMigration } = openCanvasNodes(targetProject, handoffGeometryRef.current.preserve);
             if (hasNodeMigration) updateProject(targetProject.id, migration);
             const restoredConnections = Array.isArray(targetProject.connections) ? targetProject.connections : [];
             const restoredViewport = targetProject.viewport || { x: 0, y: 0, k: 1 };

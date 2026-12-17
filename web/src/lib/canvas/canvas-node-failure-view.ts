@@ -112,9 +112,9 @@ class NodeFailureView implements CanvasNodeFailureView {
             if (canRecoverOrRetryDepthCapture(this.node)) return false;
             const authoritative = authoritativeNodeOutcome(this.node.metadata);
             if (authoritative) {
-                return authoritative.reason !== "result_target_unavailable" && (this.canReload || this.regenerateBlocked);
+                return authoritative.reason !== "result_target_unavailable" && ((this.canReload && !this.node.metadata?.taskCanRequeryOriginalVideo) || this.regenerateBlocked);
             }
-            return this.explanation.category !== "result_target_unavailable" && (this.canReload || this.regenerateBlocked);
+            return this.explanation.category !== "result_target_unavailable" && ((this.canReload && !this.node.metadata?.taskCanRequeryOriginalVideo) || this.regenerateBlocked);
         });
     }
     get recoveryRoute() {

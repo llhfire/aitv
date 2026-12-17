@@ -4,7 +4,7 @@ import { isLocalRuntimeMode } from "@/lib/runtime-mode";
 import { createClientId } from "@/lib/client-id";
 import { http, apiBaseURL, ApiError, type HttpRequestConfig } from "@/services/api/request";
 import { confirmCloudResourceUpload, presignCloudResourceUpload } from "@/services/api/web-edition";
-import { isWebWorkspaceMode } from "@/services/workspace-mode";
+import { isCreativePreviewMode, isWebWorkspaceMode } from "@/services/workspace-mode";
 import { startOperation } from "@/stores/use-operation-progress";
 
 export type RemoteResource = {
@@ -383,10 +383,11 @@ export async function uploadResourceFile(
     // 分片与 multipart 两条路径的失败都要归一成 ResourceUploadError，
     // 否则调用方只能靠文案猜测该重试还是该报错。
     try {
-        if (isWebWorkspaceMode()) {
+        if (isWebWorkspaceMode() && !isCreativePreviewMode()) {
             return await uploadResourceFileToCloudSpace(file, name, kind, meta, report, progress);
         }
         if (file.size > CHUNK_UPLOAD_THRESHOLD) {
+            if (isCreativePreviewMode()) throw new ResourceUploadError("文件超过 50 MB，当前预览暂不支持上传", { permanent: true });
             const resource = await uploadFileInChunks(file, name, kind, meta, report);
             rememberResource(resource);
             progress.done("文件已确认并保存");
@@ -648,6 +649,9 @@ function rememberLookupResult(cacheKey: string, resource: RemoteResource, signal
 export function getResource(id: string, config?: HttpRequestConfig): Promise<RemoteResource> {
     const blocked = lookupAbortError(config?.signal);
     if (blocked) return Promise.reject(blocked);
+    if (isCreativePreviewMode()) {
+        return http.get<{ resource: RemoteResource }>(`/resources/${encodeURIComponent(id)}`, config).then((data) => data.resource);
+    }
     const cacheKey = id;
     const cached = resourceCache.get(cacheKey);
     const ensureMetadata = config?.params?.metadata === "ensure";
@@ -707,6 +711,15 @@ export async function getResourceOSSUrl(storageKey?: string) {
 export function resourceFileUrl(id: string) {
     const base = String(apiBaseURL).replace(/\/+$/, "");
     return `${base}/resources/${encodeURIComponent(id)}/file`;
+}
+
+export function resourceDownloadUrl(id: string) {
+    return `${resourceFileUrl(id)}?download=1`;
+}
+
+export function resourceThumbnailUrl(id: string) {
+    const base = String(apiBaseURL).replace(/\/+$/, "");
+    return `${base}/resources/${encodeURIComponent(id)}/thumbnail`;
 }
 
 function resourceProxyFileUrl(id: string) {

@@ -25,7 +25,7 @@ export const WEB_AUTH_SHOWCASE_REELS: readonly WebAuthShowcaseReel[] = [
     {
         id: "director-canvas",
         tabLabel: "AI 导演画布",
-        headline: "和 BeefTV Agent 一起把创意落地成片",
+        headline: "和创作助手一起把创意落地成片",
         caption: "分镜拆解、角色定妆、多段视频联动生成与时间线入轨在同一张画布完成",
         posterUrl: "/web-showcase/canvas-agent.webp",
     },

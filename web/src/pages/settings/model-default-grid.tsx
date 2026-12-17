@@ -82,7 +82,7 @@ export function ModelDefaultGrid({ config, onChange, onOpenChannels }: { config:
                     const model = group.models.includes(selected) ? selected : group.models[0];
                     const label = modelDisplayName(config, model);
                     const modelChannel = resolveModelChannel(config, model);
-                    const channel = webMode ? "" : (isBuiltinBeefTVChannel(modelChannel) ? "BeefTV" : modelChannel.name || "未命名渠道");
+                    const channel = webMode ? "" : (isBuiltinBeefTVChannel(modelChannel) ? "平台官方算力" : modelChannel.name || "未命名渠道");
                     return { value: model, label, searchLabel: channel ? `${label} ${channel}` : label, channel };
                 });
                 if (isAssistant) {

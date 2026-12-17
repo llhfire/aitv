@@ -328,7 +328,7 @@ export function AssistantPersonalizationPanel() {
                                         写下你的常用画幅、视觉风格、回复语言或分镜习惯，内置创作助手在每次对话中都会自动参考；进阶用户也可以直接编辑本地 <code className="rounded bg-foreground/5 px-1 py-0.5 text-[11px]">assistant/AGENTS.md</code>。
                                     </>
                                 ) : (
-                                    "写下你的常用画幅、视觉风格、回复语言或分镜习惯，BeefTV Agent 在每次创作中都会自动遵守。"
+                                    "写下你的常用画幅、视觉风格、回复语言或分镜习惯，创作助手在每次创作中都会自动遵守。"
                                 )}
                         </p>
                     </div>
@@ -378,7 +378,7 @@ export function AssistantPersonalizationPanel() {
                         placeholder={"例如：\n- 默认优先使用 16:9 电影感宽银幕构图，避免画面过度锐化。\n- 输出分镜表时按「景别 / 画面描述 / 运镜 / 台词」四列整理。\n- 未特别说明时，保持与我提问一致的语言简洁回复。"}
                     />
                     <div className="flex items-center justify-between text-[11px] text-foreground/65">
-                        <span>仅对当前 BeefTV 工作区生效，不会影响计费确认与安全保护规则。</span>
+                        <span>仅对当前工作区生效，不会影响计费确认与安全保护规则。</span>
                         <span className={instructionsOverLimit ? "text-red-500" : undefined}>
                             {(instructionsBytes / 1024).toFixed(1)} / {Math.round(maxInstructionsBytes / 1024)} KB
                         </span>

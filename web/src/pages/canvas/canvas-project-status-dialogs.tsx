@@ -11,6 +11,8 @@ import { canRecoverTaskOutcome, readTaskOutcome, taskStopActionKind, taskStopAct
 import { formatTaskLog, type GenerationTask, type TaskLog } from "@/services/api/task-center";
 import { CanvasNodeType, type CanvasImageHistoryItem, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
 import { CanvasVideoViewer } from "@/components/canvas/image-viewer/canvas-video-viewer";
+import { VideoHistoryList } from "@/components/canvas/video-history-list";
+import { generationTaskNodeId } from "@/lib/canvas/canvas-generation-task-identity";
 
 import { modelDisplayName, useEffectiveConfig } from "@/stores/use-config-store";
 import { resolveImageUrl } from "@/services/image-storage";
@@ -77,10 +79,11 @@ export function CanvasProjectStatusDialogs({ projectId, readOnly, theme, task, t
                         </div>
                         <TaskGenerationParameters inputJson={task.inputJson} theme={theme} />
                         {task.error ? <p role="status" className="whitespace-pre-wrap break-words">{task.error}</p> : null}
-                        {onRetrieveTask && canRecoverTaskOutcome(readTaskOutcome(task)) ? (
+                        {task.type === "canvas_video" && projectId && generationTaskNodeId(task) ? <VideoHistoryList projectId={projectId} nodeId={generationTaskNodeId(task)} refreshKey={task.updatedAt} /> : null}
+                        {!readOnly && onRetrieveTask && (canRecoverTaskOutcome(readTaskOutcome(task)) || task.canRequeryOriginalVideo) ? (
                             <div className="flex flex-wrap items-center justify-between gap-3">
                                 <p>查询原任务并取回生成结果，不会重新生成。</p>
-                                <Button loading={retrievingTaskId === task.id} onClick={() => onRetrieveTask(task)}>取回结果</Button>
+                                <Button loading={retrievingTaskId === task.id} onClick={() => onRetrieveTask(task)}>{task.canRequeryOriginalVideo ? "尝试取回" : "取回结果"}</Button>
                             </div>
                         ) : null}
                         {onCancelTask && stopLabel ? (
@@ -106,6 +109,7 @@ export function CanvasProjectStatusDialogs({ projectId, readOnly, theme, task, t
             {previewNode?.type === CanvasNodeType.Video ? (
                 <CanvasVideoViewer
                     node={previewNode}
+                    projectId={projectId}
                     videos={previewVideoNodes}
                     onSelectNode={onSelectPreviewNode}
                     onClose={onClosePreview}

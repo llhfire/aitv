@@ -8,7 +8,7 @@ import { notifyCanvasPopoverOpen, subscribeCanvasPopoverOpen } from "@/lib/canva
 import { compatibleModelInGroup, configuredModelDisplayName, groupModelsByDisplayName, isReferenceOnlyImageToolModel, modelCompatibilityError, modelCompatibilityIssue, resolveCompatibleModel, type DisplayModelGroup, type ModelRequirements } from "@/lib/model-selection";
 import { filterVisibleModels, isModelPinned, normalizeUserModelPreferences, withToggledPinnedModel } from "@/lib/user-model-preferences";
 import { cn } from "@/lib/utils";
-import { isBuiltinBeefTVChannel, MANAGED_BEEFTV_CREDENTIAL_REF, modelDisplayName, modelIcon, modelOptionName, resolveModelChannel, selectableModelsByCapability, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { isBuiltinBeefTVChannel, isCreativeManagedChannel, MANAGED_BEEFTV_CREDENTIAL_REF, modelDisplayName, modelIcon, modelOptionName, resolveModelChannel, selectableModelsByCapability, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { ModelProviderMenu, modelMenuSurface } from "@/components/model-provider-menu";
 import { ModelLogo } from "@/components/model-logo";
@@ -485,7 +485,7 @@ function pickerModelDisplayName(config: AiConfig, model: string, showConfiguredM
 }
 
 function isOfficialModelChannel(channel: ReturnType<typeof resolveModelChannel>) {
-    return channel.scope === "system" || isBuiltinBeefTVChannel(channel) || channel.credentialRef === MANAGED_BEEFTV_CREDENTIAL_REF;
+    return channel.scope === "system" || isCreativeManagedChannel(channel) || isBuiltinBeefTVChannel(channel) || channel.credentialRef === MANAGED_BEEFTV_CREDENTIAL_REF;
 }
 
 function pickerModelOptionLabel(config: AiConfig, model: string, showConfiguredModelName: boolean) {

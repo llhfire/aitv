@@ -1,6 +1,7 @@
 import { Popover } from "antd";
 import { AlertTriangle, Check, ChevronsUpDown, LoaderCircle, LogOut, Monitor, Settings, UserRound, Users } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 
 import { AccountSettingsModal } from "@/components/account-settings/account-settings-modal";
 import { formatPersonalBalanceMeta, formatTeamBalanceMeta } from "@/components/account-settings/account-workspace-space-card";
@@ -14,10 +15,28 @@ import {
     teamSpaceInvalidReasonLabel,
 } from "@/services/api/beeftv-connection";
 import { getWebMediaQuota, type CloudMediaQuota } from "@/services/api/web-edition";
-import { isWebWorkspaceMode } from "@/services/workspace-mode";
+import { http } from "@/services/api/request";
+import { isCreativePreviewMode, isWebWorkspaceMode } from "@/services/workspace-mode";
 import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
+import { useUserStore } from "@/stores/use-user-store";
 
 export function WorkspaceSidebarAccount({ collapsed }: { collapsed: boolean }) {
+    if (isCreativePreviewMode()) return <CreativeAccountLink collapsed={collapsed} />;
+    return <BeefTVAccount collapsed={collapsed} />;
+}
+
+function CreativeAccountLink({ collapsed }: { collapsed: boolean }) {
+    const user = useUserStore((state) => state.user);
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+    return <div className="w-full">
+        {user?.role === "admin" ? <Link to="/operations" className="app-workspace-nav-link flex min-h-10 items-center gap-2 px-2 text-sm" aria-label="运营管理"><UserRound className="size-4 shrink-0" aria-hidden="true" />{!collapsed && <span className="truncate">运营管理</span>}</Link> : !collapsed && <p className="truncate px-2 text-sm">{user?.username || "账号"}</p>}
+        <button type="button" disabled={busy} aria-label="退出登录" className="app-workspace-nav-link flex min-h-10 items-center gap-2 px-2 text-sm" onClick={async () => { setBusy(true); setError(""); try { await http.post("/workspace/logout", {}); window.location.assign("/"); } catch { setError("退出失败，请重试。"); setBusy(false); } }}><LogOut className="size-4 shrink-0" aria-hidden="true" />{!collapsed && <span>退出登录</span>}</button>
+        <span role="status" aria-live="polite">{error}</span>
+    </div>;
+}
+
+function BeefTVAccount({ collapsed }: { collapsed: boolean }) {
     const [localOpen, setLocalOpen] = useState(false);
     const [popoverOpen, setPopoverOpen] = useState(false);
     const [cloudQuota, setCloudQuota] = useState<CloudMediaQuota | null>(null);
@@ -34,13 +53,13 @@ export function WorkspaceSidebarAccount({ collapsed }: { collapsed: boolean }) {
     const activeTeam = findActiveBeefTVTeam(connection);
     const activeTeamName = connection?.activeTeamName || activeTeam?.name || activeTeamId;
     const activeInvalid = Boolean(connection?.activeTeamInvalidReason);
-    const name = connection?.account?.display_name || connection?.account?.username || connection?.account?.email || "BeefTV 账户";
-    const label = loading ? "正在读取账户" : connected ? name : pending ? "等待登录确认" : "登录 BeefTV";
+    const name = connection?.account?.display_name || connection?.account?.username || connection?.account?.email || "工作台账户";
+    const label = loading ? "正在读取账户" : connected ? name : pending ? "等待登录确认" : "登录工作台";
     const spaceSummary = activeTeamId ? (activeInvalid ? "团队不可用" : activeTeamName) : "个人";
     const ariaLabel = connected
         ? hasTeams
-            ? `BeefTV 账户：${name}（当前空间：${spaceSummary}）`
-            : `BeefTV 账户：${name}`
+            ? `工作台账户：${name}（当前空间：${spaceSummary}）`
+            : `工作台账户：${name}`
         : label;
 
     useEffect(() => {
@@ -82,12 +101,12 @@ export function WorkspaceSidebarAccount({ collapsed }: { collapsed: boolean }) {
     const primaryLabel = loading
         ? "正在读取账户"
         : !connected
-          ? (pending ? "等待登录确认" : "登录 BeefTV")
+          ? (pending ? "等待登录确认" : "登录工作台")
           : activeTeamId
             ? (activeInvalid ? `${activeTeamName} · 不可用` : activeTeamName)
             : name;
     const secondarySpaceBadge = connected && hasTeams && !activeTeamId ? "个人" : null;
-    const avatarInitial = Array.from((primaryLabel || "B").trim())[0]?.toUpperCase() || "B";
+    const avatarInitial = Array.from((primaryLabel || "创").trim())[0]?.toUpperCase() || "创";
 
     const button = (
         <button

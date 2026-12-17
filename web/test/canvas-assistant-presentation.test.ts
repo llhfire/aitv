@@ -36,7 +36,7 @@ describe("助手不可用原因映射成一句用户语加一个出路", () => {
 
     test("缺凭据指向去连接", () => {
         const notice = assistantStatusNotice("credential_missing");
-        expect(notice.text).toBe("BeefTV 还没连接好");
+        expect(notice.text).toBe("平台服务尚未连接就绪");
         expect(notice.action).toBe("model-settings");
     });
 
@@ -70,7 +70,7 @@ describe("助手不可用原因映射成一句用户语加一个出路", () => {
 
         const tokenRequired = assistantStatusNotice("desktop_token_required");
         expect(tokenRequired.text).not.toBe(ASSISTANT_UNAVAILABLE_FALLBACK);
-        expect(tokenRequired.text).toContain("桌面端连接已失效");
+        expect(tokenRequired.text).toContain("当前页面连接已失效");
         expect(tokenRequired.action).toBe("retry");
     });
 

@@ -46,6 +46,7 @@ export function generationTaskMetadata(task: GenerationTask): CanvasNodeMetadata
         taskErrorCode: task.errorCode,
         taskFailureDiagnostics: task.failureDiagnostics,
         taskProviderRequestId: inFlight ? undefined : task.providerRequestId,
+        taskCanRequeryOriginalVideo: task.canRequeryOriginalVideo,
         taskProviderCancelStatus: inFlight ? undefined : task.providerCancelStatus,
         taskOfficialStatus: inFlight ? undefined : task.officialStatus,
         taskReceiptRecorded: inFlight ? undefined : task.receiptRecorded,
@@ -86,6 +87,7 @@ export function resetGenerationTaskMetadata(metadata: CanvasNodeMetadata | undef
     delete next.taskErrorCode;
     delete next.taskFailureDiagnostics;
     delete next.taskProviderRequestId;
+    delete next.taskCanRequeryOriginalVideo;
     delete next.taskProviderCancelStatus;
     delete next.taskOfficialStatus;
     delete next.taskReceiptRecorded;

@@ -2,10 +2,11 @@ import type { ModelProtocol } from "@/lib/model-protocols";
 import {
     ASSISTANT_THINKING_LEVELS,
     normalizeAssistantThinkingLevels,
+    type AgentHostStatus,
     type AssistantModelInfo,
     type AssistantThinkingLevel,
 } from "@/services/api/agent-assistant-types";
-import { decodeChannelModel, encodeChannelModel, modelOptionsFromChannels, normalizeModelOptionValue, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+import { decodeChannelModel, encodeChannelModel, modelMatchesCapability, modelOptionsFromChannels, normalizeModelOptionValue, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
 
 /**
  * 画布助手只能走这几种对话协议：它需要多轮工具调用，
@@ -50,6 +51,20 @@ function channelAssistantModels(channel: ModelChannel, defaultTextModel: string)
         .map((profile) => profile.model.trim())
         .filter((model) => model && channelModels.has(model));
     const isCustomChannel = channel.scope !== "system" && !channel.pinned && !channel.credentialRef;
+    // 平台托管渠道的目录由服务端裁剪；缺少档案的文本模型也要能按模型名识别。
+    if (channel.id === "creative-managed" && channel.scope === "system") {
+        for (const model of channel.models) {
+            const trimmed = model.trim();
+            if (
+                trimmed &&
+                !profiledModels.has(trimmed) &&
+                !available.includes(trimmed) &&
+                modelMatchesCapability(trimmed, "text")
+            ) {
+                available.push(trimmed);
+            }
+        }
+    }
     if (isCustomChannel && fallbackProtocol === "claude-api") {
         // Claude / Anthropic Messages 协议纯文本，无 modelProfiles 的历史或助手新增渠道也直接可选。
         for (const model of channel.models) {
@@ -97,6 +112,21 @@ export function normalizeAssistantModel(config: AiConfig, value: unknown): strin
 /** 助手实际使用的模型：未单独选择时跟随默认文本模型。 */
 export function resolveAssistantModel(config: AiConfig): string {
     return normalizeAssistantModel(config, config.assistantModel || config.textModel);
+}
+
+/** 助手宿主状态中的模型：creativePreview 优先采用后端注入的 hostModel。 */
+export function resolveAgentHostModel(status?: AgentHostStatus | null): AssistantModelInfo | null {
+    return status?.hostModel ?? status?.model ?? null;
+}
+
+export const CREATIVE_PREVIEW_HOST_MODEL_FALLBACK = "平台托管模型";
+
+/** creativePreview 模式不加载本地 BYOK 渠道，只读展示后端注入的平台托管模型名称。 */
+export function creativePreviewHostModelLabel(hostModel?: AssistantModelInfo | null): string {
+    const id = hostModel?.id?.trim();
+    if (id) return id;
+    const channelName = hostModel?.channelName?.trim();
+    return channelName || CREATIVE_PREVIEW_HOST_MODEL_FALLBACK;
 }
 
 /**

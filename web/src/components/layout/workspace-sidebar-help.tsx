@@ -125,7 +125,7 @@ export function WorkspaceSidebarHelp({ collapsed }: { collapsed: boolean }) {
                 onClick={openExternal("OpenBeefTVWebsite")}
             >
                 <Globe className="size-4" strokeWidth={1.8} aria-hidden="true" />
-                <span>BeefTV 官网</span>
+                <span>产品官网</span>
             </a>
             <a
                 role="menuitem"

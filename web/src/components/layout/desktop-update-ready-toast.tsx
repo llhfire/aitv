@@ -107,7 +107,7 @@ export function DesktopUpdateReadyToastHost() {
                         </span>
                         <div className="desktop-update-ready-toast-copy">
                             <span className="desktop-update-ready-toast-title">
-                                {latest ? `BeefTV ${latest} 已就绪` : "新版本已就绪"}
+                                {latest ? `创意工作台 ${latest} 已就绪` : "新版本已就绪"}
                             </span>
                             <span className="desktop-update-ready-toast-detail">
                                 重启应用即可完成更新

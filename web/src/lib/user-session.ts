@@ -9,8 +9,8 @@ import { CONFIG_STORE_KEY, defaultConfig, isSystemProxyBaseUrl, normalizeConfigS
 import { CREATION_PREFERENCES_STORE_KEY, useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { PLUGIN_STORE_KEY, usePluginStore } from "@/stores/use-plugin-store";
 import { defaultFeatureAvailability, useUserStore } from "@/stores/use-user-store";
-import { configureWebApiRuntime } from "@/services/api/request";
-import type { WorkspaceBootstrapPayload } from "@/services/api/workspace";
+import { configureCreativeWorkspaceBinding, configureWebApiRuntime } from "@/services/api/request";
+import { creativeWorkspaceIdentity, type WorkspaceBootstrapPayload } from "@/services/api/workspace";
 import { setWorkspaceCapabilitySnapshot } from "@/services/workspace-mode";
 import { withGenerationConsumersPaused } from "@/services/generation-consumer-lifecycle";
 
@@ -24,12 +24,14 @@ export async function applyUserSession(payload: WorkspaceBootstrapPayload) {
 }
 
 async function hydrateLocalWorkspace(payload: WorkspaceBootstrapPayload) {
+    const creativeIdentity = creativeWorkspaceIdentity(payload);
     useUserStore.getState().setHydrated(false);
     const isWeb = payload.profile === "web";
     configureWebApiRuntime(isWeb);
     setWorkspaceCapabilitySnapshot({
         contractVersion: payload.contractVersion,
         profile: isWeb ? "web" : "local",
+        creativePreview: payload.creativePreview === true,
         capabilities: payload.capabilities,
     });
     useUserStore.getState().setWebSessionMeta({
@@ -52,6 +54,7 @@ async function hydrateLocalWorkspace(payload: WorkspaceBootstrapPayload) {
 
     try {
         await Promise.all([flushCanvasStorePersistence(), flushAssetStorePersistence()]);
+        configureCreativeWorkspaceBinding(creativeIdentity);
         const workspaceId = payload.workspace?.id || "default";
         const scopeId = isWeb ? `${workspaceId}:${payload.activeTeamId || "personal"}` : workspaceId;
         setWorkspaceStorageScope(scopeId);

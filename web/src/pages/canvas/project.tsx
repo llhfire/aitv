@@ -112,7 +112,15 @@ function InfiniteCanvasPage() {
     // 画布工作区首屏默认标题展示为“未命名工作区”，项目库仍保留“未命名项目”。
     const displayWorkspaceTitle = formatCanvasTopBarTitle(resolvedProjectTitle);
     const directorOnboardingScope = useUserStore((state) => state.user?.id?.trim() || "");
-    const document = useCanvasDocumentState(projectId);
+    const handoffMode = searchParams.get("mode") === "handoff" && /^[A-Za-z0-9_-]{1,128}$/.test(searchParams.get("resource") || "");
+    const handoffKey = handoffMode ? searchParams.get("resource") || "" : "";
+    const handoffGeometryGuard = useRef<import("./canvas-handoff-geometry").HandoffGeometryGuard>({ projectId, active: handoffMode, captured: false, ids: new Set() });
+    const previousHandoffKey = useRef(handoffKey);
+    if (handoffGeometryGuard.current.projectId !== projectId || (handoffKey && previousHandoffKey.current !== handoffKey)) {
+        handoffGeometryGuard.current = { projectId, active: handoffMode, captured: false, ids: new Set() };
+    }
+    previousHandoffKey.current = handoffKey;
+    const document = useCanvasDocumentState(projectId, handoffGeometryGuard);
     const { nodes, nodesRef, setNodes, adoptNodes, connections, connectionsRef, setConnections, chatSessions, chatSessionsRef, setChatSessions, activeChatId, activeChatIdRef, setActiveChatId } = document;
     const workflowsRef = useRef<CanvasWorkflowsHandle>(null);
     // 选中、悬停和面板属于这个页面实例。切画布时这些 id 不属于新画布，
@@ -204,6 +212,8 @@ function InfiniteCanvasPage() {
     const { loadError, retryLoad, addedSkills, clearCanvasFiles, currentProject, renameCurrentProject, restoreCanvasProjectVersion, saveCanvasProject, updateProject } = useCanvasProjectLifecycle({
         adoptNodes,
         projectId,
+        preserveHandoffGeometry: handoffMode,
+        handoffGeometryGuard,
         projectLoaded,
         nodes,
         connections,

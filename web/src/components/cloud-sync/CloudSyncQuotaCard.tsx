@@ -192,9 +192,9 @@ export function CloudSyncQuotaCard({
                     <div className="flex items-start gap-2.5">
                         <AlertTriangle className="mt-0.5 size-4 shrink-0" style={{ color: "var(--status-warning)" }} aria-hidden="true" />
                         <div className="min-w-0 flex-1 text-sm">
-                            <div className="font-medium" style={{ color: "var(--user-ink)" }}>尚未连接 BeefTV 账号</div>
+                            <div className="font-medium" style={{ color: "var(--user-ink)" }}>尚未连接工作台账号</div>
                             <p className="mt-0.5 text-xs" style={{ color: "var(--user-ink-muted)" }}>
-                                请先在「设置」中登录并连接 BeefTV 账号，之后即可跨设备同步画布与原始素材。
+                                请先在「设置」中登录并连接工作台账号，之后即可跨设备同步画布与原始素材。
                             </p>
                         </div>
                     </div>

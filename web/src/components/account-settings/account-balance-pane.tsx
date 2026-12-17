@@ -106,7 +106,7 @@ export function AccountBalancePane() {
     const connected = isBeefTVAuthenticated(connection);
     const pending = connection?.state === "pending" || connection?.state === "connecting";
     const accountId = connection?.account?.id;
-    const name = connection?.account?.display_name || connection?.account?.username || connection?.account?.email || "BeefTV 账户";
+    const name = connection?.account?.display_name || connection?.account?.username || connection?.account?.email || "工作台账户";
 
     const accountRef = useRef(account);
     accountRef.current = account;
@@ -575,7 +575,7 @@ export function AccountBalancePane() {
             title: "确认退出登录？",
             content: webMode
                 ? `退出当前账号（${identity}）后将结束当前网页版会话，云空间中的画布与素材不会受影响。`
-                : `退出当前账号（${identity}）后将断开 BeefTV 官方算力连接，本地画布与素材仍保留在本机。`,
+                : `退出当前账号（${identity}）后将断开平台官方算力连接，本地画布与素材仍保留在本机。`,
             okText: "退出登录",
             cancelText: "取消",
             okButtonProps: { danger: true },
@@ -594,7 +594,7 @@ export function AccountBalancePane() {
         <div className="account-balance-identity">
             <div className="account-balance-identity-meta">
                 <div className="account-balance-identity-title-row">
-                    <h3>{connected ? name : "登录 BeefTV"}</h3>
+                    <h3>{connected ? name : "登录工作台"}</h3>
                     {webMode && connected && cloudQuota?.plan_name ? (
                         <span className="account-balance-plan-badge">{cloudQuota.plan_name}</span>
                     ) : null}
@@ -692,7 +692,7 @@ export function AccountBalancePane() {
             <section className="account-recharge account-recharge-web-card" aria-labelledby="account-recharge-title">
                 <div>
                     <h3 id="account-recharge-title">算力充值</h3>
-                    <p>在 BeefTV 官网工作台完成微信或支付宝充值，入账后网页版与桌面端立即同步可用</p>
+                    <p>在产品官网完成微信或支付宝充值，入账后网页版与桌面端立即同步可用</p>
                 </div>
                 <Button
                     type="primary"

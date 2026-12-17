@@ -1,4 +1,4 @@
-import { isWebWorkspaceMode } from "@/services/workspace-mode";
+import { isCreativePreviewMode, isWebWorkspaceMode } from "@/services/workspace-mode";
 
 const WEB_MEDIA_CACHE_NAME = "beeftv-web-media-v1";
 const WEB_MEDIA_CACHE_ORIGIN = "https://web-media.beeftv.local/";
@@ -6,7 +6,7 @@ const MAX_WEB_MEDIA_CACHE_ENTRIES = 80;
 const MAX_WEB_MEDIA_CACHE_BLOB_BYTES = 32 * 1024 * 1024;
 
 function canUseCacheStorage(): boolean {
-    return isWebWorkspaceMode() && typeof caches !== "undefined" && typeof caches.open === "function";
+    return isWebWorkspaceMode() && !isCreativePreviewMode() && typeof caches !== "undefined" && typeof caches.open === "function";
 }
 
 function cacheRequestUrl(cacheKey: string): string {
@@ -47,6 +47,7 @@ export async function putWebMediaCacheBlob(cacheKey: string, blob: Blob): Promis
 }
 
 export async function clearWebMediaCache(): Promise<void> {
+    if (isCreativePreviewMode()) return;
     if (typeof caches === "undefined" || typeof caches.delete !== "function") return;
     try {
         await caches.delete(WEB_MEDIA_CACHE_NAME);

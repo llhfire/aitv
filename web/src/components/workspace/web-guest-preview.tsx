@@ -53,10 +53,10 @@ export function WebGuestPreviewShell({
                         <BrandLogo
                             theme="dark"
                             className="size-6 shrink-0"
-                            fallback={<span className="font-bold text-white">B</span>}
-                            alt="BeefTV"
+                            fallback={<span className="font-bold text-white">创</span>}
+                            alt="创意工作台"
                         />
-                        <span className="text-[15px] font-semibold tracking-tight text-white">BeefTV</span>
+                        <span className="text-[15px] font-semibold tracking-tight text-white">创意工作台</span>
                         <span className="web-auth-brand-badge">Web</span>
                     </div>
                     <nav className="web-guest-nav-list">
@@ -103,7 +103,7 @@ export function WebGuestPreviewShell({
 
                 <main className="web-guest-stage">
                     <h1 className="web-guest-hero-title">
-                        和 <em>BeefTV Agent</em> 一起搞创作
+                        和 <em>创作助手</em> 一起搞创作
                     </h1>
                     <button type="button" className="web-guest-composer" onClick={promptLogin}>
                         <div className="web-guest-composer-placeholder">
@@ -167,7 +167,7 @@ export function WebGuestPreviewShell({
                         <div className="web-guest-modal-visual">
                             <img src={activeReel.posterUrl} alt={activeReel.tabLabel} />
                             <div className="web-guest-modal-visual-caption">
-                                <span>BeefTV Cinema Studio</span>
+                                <span>Creative Studio</span>
                             </div>
                         </div>
                         <div className="web-guest-modal-form">

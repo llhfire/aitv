@@ -7,9 +7,9 @@ let browser: Browser;
 let page: Page;
 let server: ReturnType<typeof Bun.serve>;
 
-beforeAll(async () => {
+async function buildHarness(entry: string) {
     const build = await Bun.build({
-        entrypoints: [import.meta.dir + "/fixtures/canvas-mask-edit-model-harness.tsx"],
+        entrypoints: [import.meta.dir + "/fixtures/" + entry],
         target: "browser",
         format: "esm",
         define: {
@@ -40,17 +40,29 @@ beforeAll(async () => {
     const script = await build.outputs.find((output) => output.path.endsWith(".js"))!.text();
     const bundleCss = (await build.outputs.find((output) => output.path.endsWith(".css"))?.text()) || "";
     const css = (await productCss()) + "\n" + bundleCss;
+    return { script, css };
+}
+
+function htmlDocument(scriptPath: string, cssPath: string) {
+    return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${cssPath}"></head><body><div id="root"></div><script type="module" src="${scriptPath}"></script></body></html>`;
+}
+
+beforeAll(async () => {
+    const main = await buildHarness("canvas-mask-edit-model-harness.tsx");
+    const creative = await buildHarness("creative-mask-edit-harness.tsx");
 
     server = Bun.serve({
         port: 0,
         fetch(request) {
             const path = new URL(request.url).pathname;
-            if (path === "/app.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } });
-            if (path === "/app.css") return new Response(css, { headers: { "Content-Type": "text/css" } });
-            return new Response(
-                '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>',
-                { headers: { "Content-Type": "text/html; charset=utf-8" } },
-            );
+            if (path === "/app.js") return new Response(main.script, { headers: { "Content-Type": "text/javascript" } });
+            if (path === "/app.css") return new Response(main.css, { headers: { "Content-Type": "text/css" } });
+            if (path === "/creative.js") return new Response(creative.script, { headers: { "Content-Type": "text/javascript" } });
+            if (path === "/creative.css") return new Response(creative.css, { headers: { "Content-Type": "text/css" } });
+            if (path === "/creative") {
+                return new Response(htmlDocument("/creative.js", "/creative.css"), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+            }
+            return new Response(htmlDocument("/app.js", "/app.css"), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         },
     });
 
@@ -122,4 +134,71 @@ test("pressing Escape after clicking bottom-bar ModelPicker closes only the pick
     // 2nd Escape: now invokes onCancel to exit mask editing
     await page.keyboard.press("Escape");
     expect(await cancelCount.textContent()).toBe("1");
+}, 25_000);
+
+test("creative preview mask edit in a scaled canvas node shows the active model, opens the picker, submits, and surfaces errors", async () => {
+    const creativePage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+        await creativePage.goto(new URL("/creative", server.url).toString(), { waitUntil: "domcontentloaded" });
+        const pickerButton = creativePage.locator("[data-mask-edit-model-selector] button");
+        await pickerButton.waitFor({ state: "visible", timeout: 10_000 });
+
+        // Legacy node model points to a removed channel -> active creative-managed model is shown, not "系统模型"
+        expect(await pickerButton.textContent()).toContain("gptfree-pool/gpt-image-2.6");
+        expect(await pickerButton.textContent()).not.toContain("系统模型");
+
+        // Clicking the trigger opens the visible listbox and allows switching models
+        await pickerButton.click();
+        const listbox = creativePage.getByRole("listbox", { name: "图片模型" });
+        await listbox.waitFor({ state: "visible", timeout: 5_000 });
+        const secondaryOption = creativePage.getByRole("option", { name: "gptfree-pool/gpt-image-3" });
+        await secondaryOption.waitFor({ state: "visible", timeout: 5_000 });
+        await secondaryOption.click();
+        expect(await pickerButton.textContent()).toContain("gptfree-pool/gpt-image-3");
+
+        // Switch back to the primary model
+        await pickerButton.click();
+        const primaryOption = creativePage.getByRole("option", { name: "gptfree-pool/gpt-image-2.6" });
+        await primaryOption.waitFor({ state: "visible", timeout: 5_000 });
+        await primaryOption.click();
+        expect(await pickerButton.textContent()).toContain("gptfree-pool/gpt-image-2.6");
+
+        // Paint on the mask canvas inside the scaled node
+        const maskCanvas = creativePage.locator('canvas[aria-label="局部重绘蒙版"]');
+        const box = await maskCanvas.boundingBox();
+        expect(box).not.toBeNull();
+        await creativePage.mouse.move(box!.x + box!.width * 0.3, box!.y + box!.height * 0.3);
+        await creativePage.mouse.down();
+        await creativePage.mouse.move(box!.x + box!.width * 0.7, box!.y + box!.height * 0.7, { steps: 4 });
+        await creativePage.mouse.up();
+
+        // Type prompt and submit
+        await creativePage.getByLabel("局部重绘要求").fill("把背景换成海边");
+        await creativePage.getByRole("button", { name: "AI 修改" }).click();
+        await creativePage.waitForFunction(
+            () => document.querySelector('[data-testid="confirm-count"]')?.textContent === "1",
+            undefined,
+            { timeout: 5_000 },
+        );
+        const summaries = JSON.parse((await creativePage.getByTestId("confirm-summaries").textContent()) || "[]") as Array<{
+            prompt: string;
+            maskPrefix: string;
+            maskLength: number;
+            model?: string;
+        }>;
+        expect(summaries).toHaveLength(1);
+        expect(summaries[0]?.prompt).toBe("把背景换成海边");
+        expect(summaries[0]?.maskPrefix).toBe("data:image/png;base64,");
+        expect(summaries[0]?.maskLength).toBeGreaterThan(100);
+        expect(summaries[0]?.model).toBe("creative-managed::gptfree-pool/gpt-image-2.6");
+
+        // Rejected submit surfaces the error message in the visible status notice
+        await creativePage.getByTestId("reject-next").click();
+        await creativePage.getByRole("button", { name: "AI 修改" }).click();
+        const status = creativePage.locator('[role="status"]');
+        await status.waitFor({ state: "visible", timeout: 5_000 });
+        expect(await status.textContent()).toContain("上游模型暂不可用，请稍后重试");
+    } finally {
+        await creativePage.close();
+    }
 }, 25_000);

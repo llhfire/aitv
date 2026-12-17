@@ -165,7 +165,7 @@ export function describeTranscriptionMode({
         if (modelsCount > 0) {
             return "本地 Whisper 暂未配置，可切换到上方云端转写模型，或参考使用文档配置本地 Whisper 服务。";
         }
-        return "暂未配置本地 Whisper 服务：可连接 BeefTV、配置支持语音转写的自定义渠道，或配置本地 Whisper 服务。";
+        return "暂未配置本地 Whisper 服务：可连接平台官方算力、配置支持语音转写的自定义渠道，或配置本地 Whisper 服务。";
     }
     return surface === "timeline"
         ? "默认使用本地 whisper.cpp 识别，音视频不上传，支持 ⌘/Ctrl+Z 撤销。"

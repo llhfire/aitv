@@ -42,7 +42,7 @@ export function AgentConnectPanel({ kind, onClose, onConfigured, verifiedClientI
         <div className="agent-connect-panel" aria-label={`连接 ${agentClientKindLabel(kind || "other")}`}>
             {registration && setup ? (
                 <div className="flex flex-col gap-3 py-1">
-                    <p role="status" className="text-sm">{verified ? "已检测到该工具访问 BeefTV，连接验证成功。" : "等待工具连接。请运行下方命令或添加配置，再在工具中启用 BeefTV。"}</p>
+                    <p role="status" className="text-sm">{verified ? "已检测到该工具访问工作台，连接验证成功。" : "等待工具连接。请运行下方命令或添加配置，再在工具中启用工作台。"}</p>
                     <p className="text-xs leading-5 text-muted-foreground">{setup.instruction}</p>
                     <pre className="max-h-64 overflow-auto rounded-md bg-surface-active px-3.5 py-3 text-xs leading-5 font-mono whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/85">{setup.text}</pre>
                     <div className="flex items-center justify-between gap-3">
@@ -55,7 +55,7 @@ export function AgentConnectPanel({ kind, onClose, onConfigured, verifiedClientI
             ) : (
                 <div className="agent-setup-permissions">
                     <h2 className="mb-2 flex items-center gap-2 text-sm font-medium"><ShieldCheck size={16} aria-hidden />连接权限</h2>
-                    <p className="m-0 text-sm leading-6 text-muted-foreground">连接后可使用 BeefTV 的全部创作工具。每次操作的审批由 {agentClientKindLabel(kind || "other")} 负责。</p>
+                    <p className="m-0 text-sm leading-6 text-muted-foreground">连接后可使用工作台的全部创作工具。每次操作的审批由 {agentClientKindLabel(kind || "other")} 负责。</p>
                 </div>
             )}
             <div className="mt-4 flex justify-end gap-2">

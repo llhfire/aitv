@@ -119,10 +119,10 @@ export function WebDirectLoginForm({
                 <BrandLogo
                     theme="dark"
                     className="size-7 shrink-0"
-                    fallback={<span className="font-bold text-white">B</span>}
-                    alt="BeefTV"
+                    fallback={<span className="font-bold text-white">创</span>}
+                    alt="创意工作台"
                 />
-                <span id="web-guest-login-title" className="web-auth-brand-name">登录 BeefTV</span>
+                <span id="web-guest-login-title" className="web-auth-brand-name">登录工作台</span>
                 <span className="web-auth-brand-badge">Web</span>
             </div>
 
@@ -267,7 +267,7 @@ export function WebDirectLoginForm({
                         <div className="web-login-qr-stage">
                             {methods.wechatEnabled && methods.wechatQrcode ? (
                                 <div className="web-login-qr-frame">
-                                    <img src={methods.wechatQrcode} alt="BeefTV 微信登录二维码" />
+                                    <img src={methods.wechatQrcode} alt="工作台微信登录二维码" />
                                 </div>
                             ) : (
                                 <div className="web-login-qr-empty">

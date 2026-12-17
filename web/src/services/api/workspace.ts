@@ -38,6 +38,7 @@ export type LocalWorkspace = {
 export type WorkspaceBootstrapPayload = {
     contractVersion: number;
     profile: "local" | "web";
+    creativePreview?: boolean;
     capabilities: WorkspaceCapabilityContract["capabilities"];
     authenticated?: boolean;
     user?: LocalUser;
@@ -49,6 +50,14 @@ export type WorkspaceBootstrapPayload = {
     runtimeLimits?: RuntimeLimits;
     features?: FeatureAvailability;
 };
+
+export function creativeWorkspaceIdentity(payload: WorkspaceBootstrapPayload): string | null {
+    if (!payload.creativePreview) return null;
+    if (payload.profile !== "web" || !payload.authenticated || !payload.user?.id || payload.workspace?.id !== payload.user.id) {
+        throw new Error("工作区身份缺失或不一致");
+    }
+    return payload.user.id;
+}
 
 export const WORKSPACE_BOOTSTRAP_TIMEOUT_MS = 15_000;
 

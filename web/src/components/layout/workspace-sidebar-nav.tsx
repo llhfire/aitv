@@ -1,5 +1,5 @@
-import { ChevronRight, Moon, PanelLeftClose, PanelLeftOpen, Plug, Plus, Settings, Sun } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
+import { ChevronRight, Moon, PanelLeftClose, PanelLeftOpen, Plug, Settings, Sun } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation } from "react-router";
 
 import { WorkspaceActiveProjects } from "@/components/layout/workspace-active-projects";
@@ -9,7 +9,6 @@ import { WorkspaceSidebarHelp } from "@/components/layout/workspace-sidebar-help
 import { WorkspaceSidebarUpdate } from "@/components/layout/workspace-sidebar-update";
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { Kbd } from "@/components/ui/base/kbd";
-import { navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
 import { useDesktopUpdate } from "@/hooks/use-desktop-update";
 import "@/lib/plugins/builtin";
 import { syncActiveClientPlugins } from "@/lib/plugins/plugin-client-loader";
@@ -22,60 +21,13 @@ import { cn } from "@/lib/utils";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { isCanvasEditorPath } from "@/lib/workspace-routes";
 import { shouldShowDesktopUpdaterControls } from "@/services/desktop-update";
+import { isCreativePreviewMode } from "@/services/workspace-mode";
 import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { useUserStore, type FeatureAvailability } from "@/stores/use-user-store";
+import { useUserStore } from "@/stores/use-user-store";
 import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import { WorkspaceSidebarTooltip } from "./workspace-sidebar-tooltip";
-
-export type WorkspaceNavItem = {
-    id: string;
-    title: string;
-    icon?: ComponentType<{ className?: string; strokeWidth?: number }>;
-    to?: string;
-    shortcut?: string;
-    badge?: string | number;
-    disabled?: boolean;
-    action?: "search";
-    children?: WorkspaceNavItem[];
-};
-
-type WorkspaceNavGroup = {
-    heading?: string;
-    items: WorkspaceNavItem[];
-};
-
-function toolItem(slug: NavigationToolSlug, to: string): WorkspaceNavItem {
-    const tool = navigationTools.find((item) => item.slug === slug);
-    return { id: slug, title: tool?.label ?? slug, icon: tool?.icon, to };
-}
-
-function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[] } {
-    const extensionItems: WorkspaceNavItem[] = [
-        { ...toolItem("skills", "/skills"), title: "技能" },
-        ...(features.pluginCenterEnabled ? [{ ...toolItem("plugins", "/plugins"), title: "插件" }] : []),
-    ];
-
-    const groups: WorkspaceNavGroup[] = [
-        {
-            items: [
-                { id: "new", title: "开始创作", icon: Plus, to: "/" },
-            ],
-        },
-        {
-            items: [
-                { ...toolItem("canvas", "/project"), title: "项目" },
-                { ...toolItem("assets", "/assets"), title: "资产" },
-            ],
-        },
-        {
-            heading: "扩展",
-            items: extensionItems,
-        },
-    ];
-
-    return { groups };
-}
+import { buildWorkspaceNavGroups, type WorkspaceNavGroup, type WorkspaceNavItem } from "./workspace-sidebar-nav-config";
 
 function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
     return (
@@ -235,6 +187,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     const themeActionLabel = theme === "dark" ? "切换到浅色模式" : "切换到深色模式";
     const { pathname } = useLocation();
     const features = useUserStore((state) => state.features);
+    const isAdmin = useUserStore((state) => state.user?.role === "admin");
     const settingsOpen = useSettingsModalStore((state) => state.open);
     const autoDownloadUpdates = useWorkspaceSettingsStore((state) => state.preferences.autoDownloadUpdates !== false);
     const updater = useDesktopUpdate();
@@ -260,7 +213,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
             ),
         [rawPluginSidebarEntries, pluginSurfaceVisibility, allowPluginSidebarByDefault],
     );
-    const { groups: baseGroups } = useMemo(() => buildNav(features), [features]);
+    const { groups: baseGroups } = useMemo(() => buildWorkspaceNavGroups(features, isAdmin), [features, isAdmin]);
     const groups = useMemo(() => {
         if (!pluginSidebarEntries.length) return baseGroups;
         return [
@@ -284,7 +237,20 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
             ? "new"
             : rawSlug;
     const matchedPluginNav = pluginSidebarEntries.find((entry) => pathname === entry.payload.path || pathname.startsWith(`${entry.payload.path}/`));
-    const activeId = matchedPluginNav ? matchedPluginNav.payload.id : isCanvasEditorPath(pathname) ? "" : slug;
+    const studioNavId = pathname.startsWith("/studio/marketing")
+        ? "studio-marketing"
+        : pathname.startsWith("/studio/drama")
+            ? "studio-drama"
+            : pathname.startsWith("/studio/skit")
+                ? "studio-skit"
+                : pathname.startsWith("/studio/reference")
+                    ? "studio-reference"
+                    : pathname.startsWith("/studio/tools")
+                        ? "studio-tools"
+                        : pathname.startsWith("/studio/oneclick")
+                            ? "studio-marketing"
+                            : "";
+    const activeId = matchedPluginNav ? matchedPluginNav.payload.id : isCanvasEditorPath(pathname) ? "" : studioNavId || slug;
     const settingsActive = settingsOpen || slug === "settings" || slug === "agents";
 
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -348,12 +314,12 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
                 {groups.map((group, index) => (
                     <NavGroup key={index} group={group} activeId={activeId} onNavigate={onNavigate} onOpenSearch={onOpenSearch} collapsed={collapsed} />
                 ))}
-                <WorkspaceActiveProjects collapsed={collapsed} onNavigate={onNavigate} />
+                {!isCreativePreviewMode() && <WorkspaceActiveProjects collapsed={collapsed} onNavigate={onNavigate} />}
             </div>
 
             <div className="app-workspace-sidebar-footer shrink-0">
-                <WorkspaceSidebarUpdate collapsed={collapsed} />
-                <div className={cn("app-workspace-sidebar-utility-row", collapsed && "is-collapsed")}>
+                {!isCreativePreviewMode() && <WorkspaceSidebarUpdate collapsed={collapsed} />}
+                {!isCreativePreviewMode() && <div className={cn("app-workspace-sidebar-utility-row", collapsed && "is-collapsed")}>
                     <div className="app-workspace-sidebar-settings-row">
                         {collapsed ? <WorkspaceSidebarTooltip title={`设置（${settingsShortcut}）`}>{settingsButton}</WorkspaceSidebarTooltip> : settingsButton}
                     </div>
@@ -365,7 +331,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
                             </AnimatedThemeToggler>
                         </span>
                     </WorkspaceSidebarTooltip>
-                </div>
+                </div>}
                 <div className={cn("app-workspace-sidebar-account-row", collapsed && "is-collapsed")}>
                     <WorkspaceSidebarAccount collapsed={collapsed} />
                 </div>

@@ -22,7 +22,7 @@ const REEL_KEYFRAMES: Keyframe[] = ACTIONS.flatMap((_, index) => [
 ]);
 REEL_KEYFRAMES.push({ offset: 1, transform: rowPosition(ACTIONS.length) });
 
-export function CreateAgentTitle({ brandName }: { brandName: string }) {
+export function CreateAgentTitle() {
     const titleRef = useRef<HTMLSpanElement>(null);
     const beamRef = useRef<HTMLSpanElement>(null);
 
@@ -79,21 +79,21 @@ export function CreateAgentTitle({ brandName }: { brandName: string }) {
 
     return (
         <>
-            <span className="sr-only">{`和 ${brandName} Agent 一起创作`}</span>
+            <span className="sr-only">和 创作助手 一起创作</span>
             <span className="canvas-assistant-page-hero-light" ref={titleRef} aria-hidden="true">
-                <span className="canvas-assistant-page-hero-greeting"><TitleText brandName={brandName} /></span>
+                <span className="canvas-assistant-page-hero-greeting"><TitleText /></span>
                 <span className="canvas-assistant-page-hero-greeting canvas-assistant-page-hero-beam" ref={beamRef}>
-                    <TitleText brandName={brandName} />
+                    <TitleText />
                 </span>
             </span>
         </>
     );
 }
 
-function TitleText({ brandName }: { brandName: string }) {
+function TitleText() {
     return (
         <>
-            和 <span className="canvas-assistant-brand canvas-assistant-page-hero-brand">{brandName} Agent</span>{" "}
+            和 <span className="canvas-assistant-brand canvas-assistant-page-hero-brand">创作助手</span>{" "}
             <span className="canvas-assistant-page-hero-action">
                 一起<span className="canvas-assistant-page-hero-reel">
                     <span className="canvas-assistant-page-hero-reel-placeholder">{ACTIONS[0]}</span>

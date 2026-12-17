@@ -1,7 +1,7 @@
 import { isManagedDesktopWindowOrigin } from "@/lib/desktop-shell";
 import { normalizeCanvasPreviewTier, type CanvasPreviewTier } from "@/lib/canvas/canvas-memory-policy";
 import { apiBaseURL, http, type HttpRequestConfig } from "@/services/api/request";
-import { isWebWorkspaceMode } from "@/services/workspace-mode";
+import { isCreativePreviewMode, isWebWorkspaceMode } from "@/services/workspace-mode";
 import { getDesktopBootSnapshot } from "@/services/workspace-startup-state";
 
 export type MediaTicketResponse = {
@@ -46,6 +46,7 @@ export function setDirectMediaAssetsEnabled(enabled: boolean | null) {
  */
 export function canUseSameOriginResourceAsset(): boolean {
     if (directMediaAssetsOverride !== null) return directMediaAssetsOverride;
+    if (isCreativePreviewMode()) return false;
     if (isWebWorkspaceMode()) return true;
     if (typeof window === "undefined") return false;
     return isManagedDesktopWindowOrigin(window.location);

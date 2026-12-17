@@ -10,6 +10,7 @@ import { canvasAssetHandoffIds, consumeCanvasAssetHandoff } from "@/lib/canvas/c
 import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
 import { createStyleProfileSnapshot, resolveStyleProfile, serializeStyleProfile } from "@/lib/canvas/style-profile";
 import { getProject } from "@/services/api/projects";
+import { getResource, type RemoteResource } from "@/services/api/resources";
 import {
     canRecoverTaskOutcome,
     canReloadCanvasNodeResource,
@@ -76,6 +77,28 @@ export function useCanvasResourceHandoff({
     const projectIdRef = useRef(projectId);
     projectIdRef.current = projectId;
     const { lifetime, mountedRef, userScope } = useCanvasOwnerLifetime(projectId);
+    const [handoffResource, setHandoffResource] = useState<{ scope: string; resource: RemoteResource } | null>(null);
+    const resourceId = searchParams.get("mode") === "handoff" ? searchParams.get("resource") : null;
+    useEffect(() => {
+        if (!projectLoaded || !resourceId) return;
+        const controller = new AbortController();
+        setHandoffResource(null);
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(resourceId)) {
+            message.error("视频素材无效，请返回任务重新选择");
+            return () => controller.abort();
+        }
+        void getResource(resourceId, { signal: controller.signal }).then((resource) => {
+            if (controller.signal.aborted) return;
+            if (resource.id !== resourceId || resource.kind !== "video" || resource.status !== "ready") {
+                message.error("视频素材不可用，请返回任务重新选择");
+                return;
+            }
+            setHandoffResource({ scope: userScope, resource });
+        }).catch(() => {
+            if (!controller.signal.aborted) message.error("视频素材读取失败，请确认账号后重试");
+        });
+        return () => controller.abort();
+    }, [message, projectLoaded, resourceId, userScope]);
     useEffect(() => () => message.destroy(`canvas-handoff:${projectId}`), [message, projectId, userScope]);
     const linkedProjectQuery = useQuery({ queryKey: ["project", linkedProjectId], queryFn: () => getProject(linkedProjectId), enabled: Boolean(linkedProjectId) });
     const rawRefetchLinkedProject = linkedProjectQuery.refetch;
@@ -208,6 +231,7 @@ export function useCanvasResourceHandoff({
             searchParams,
             currentKey: assetHandoffRef.current,
             nodes: nodesRef.current,
+            resource: handoffResource?.scope === userScope ? handoffResource.resource : undefined,
         });
         const decision = planCanvasHandoffEffect({
             plan,
@@ -302,7 +326,7 @@ export function useCanvasResourceHandoff({
                 message.error(error instanceof Error ? error.message : "项目资产引入失败");
             }
         })();
-    }, [assets, assetsHydrated, consumeForeignHandoff, createHandoffNodes, getCanvasCenter, handoffRetryNonce, lifetime, message, mountedRef, nodesRef, projectId, projectLoaded, requestHandoffRetry, searchParams, setNodes, setSearchParams, userScope]);
+    }, [assets, assetsHydrated, consumeForeignHandoff, createHandoffNodes, getCanvasCenter, handoffResource, handoffRetryNonce, lifetime, message, mountedRef, nodesRef, projectId, projectLoaded, requestHandoffRetry, searchParams, setNodes, setSearchParams, userScope]);
 
     const reloadCanvasNodeResource = useCallback(
         async (node: CanvasNodeData) => {
@@ -330,7 +354,7 @@ export function useCanvasResourceHandoff({
                 }
                 setNodes((current) => canvasGenerationTaskNodes(current, targetNodeId, task));
                 if (task.status === "failed" || task.status === "cancelled") {
-                    message.info(canRecoverTaskOutcome(readTaskOutcome(task)) ? "原任务还在确认中，有结果后会自动放回画布" : "原任务没有成功，请按节点提示处理");
+                    message.info(task.canRequeryOriginalVideo ? (task.recoveryLastError ? `暂未取回：${task.recoveryLastError}` : "暂未取回结果，可以稍后再次尝试") : task.recoveryLastError || (canRecoverTaskOutcome(readTaskOutcome(task)) ? "原任务还在确认中，有结果后会自动放回画布" : "原任务没有成功，请按节点提示处理"));
                 }
             };
             try {

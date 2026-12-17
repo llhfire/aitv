@@ -3,6 +3,7 @@ let capabilitySnapshot: WorkspaceCapabilityContract | null = null;
 export type WorkspaceCapabilityContract = {
     contractVersion: number;
     profile: "local" | "web";
+    creativePreview?: boolean;
     capabilities: {
         localAssets: boolean;
         providerCalls: boolean;
@@ -17,6 +18,10 @@ export function isLocalWorkspaceMode() {
 /** True when the app booted against ProfileWeb (multi-user Cloud-Space + MPS). */
 export function isWebWorkspaceMode() {
     return capabilitySnapshot?.profile === "web";
+}
+
+export function isCreativePreviewMode() {
+    return capabilitySnapshot?.creativePreview === true;
 }
 
 /**

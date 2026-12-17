@@ -12,6 +12,7 @@ import { defaultProtocolForCapability, defaultProtocolForModel, inferProtocolCap
 import { normalizeVideoBoolean, normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
 import { defaultModelCapabilityConfig, upgradeGPTImageCapability, type ModelCapabilityConfig } from "@/lib/model-capabilities";
 import { useUserStore } from "@/stores/use-user-store";
+import { isCreativePreviewMode } from "@/services/workspace-mode";
 import type { VideoPriceQuote } from "@/lib/video-pricing";
 import type { UserModelPreferences } from "@/lib/user-model-preferences";
 import { upgradeBuiltinModelProfile } from "@/lib/builtin-service-presets";
@@ -136,6 +137,7 @@ export type AiConfig = {
 export const CONFIG_STORE_KEY = "open_ai_canvas:ai_config_store";
 export type ModelCapability = "image" | "video" | "text" | "audio";
 const CHANNEL_MODEL_SEPARATOR = "::";
+const CREATIVE_MANAGED_CHANNEL_ID = "creative-managed";
 const OPENAI_BASE_URL = "https://api.openai.com";
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
 const LEGACY_DEFAULT_MODEL_NAMES = new Set(["gpt-image-2", "grok-imagine-video", "gpt-5.5", "gpt-4o-mini-tts"]);
@@ -359,14 +361,21 @@ export function channelHasManagedBeefTVCredential(channel: Pick<ModelChannel, "i
     return channel.credentialRef === MANAGED_BEEFTV_CREDENTIAL_REF || channel.hasApiKey === true;
 }
 
-export function channelHasGenerationCredential(channel: Pick<ModelChannel, "id" | "pinned" | "credentialRef" | "hasApiKey" | "apiKey" | "modelProfiles">, model = "") {
+export function isCreativeManagedChannel(channel?: Partial<Pick<ModelChannel, "id" | "scope">>) {
+    return Boolean(channel && channel.id === CREATIVE_MANAGED_CHANNEL_ID && channel.scope === "system");
+}
+
+export function channelHasGenerationCredential(channel: Pick<ModelChannel, "id" | "scope" | "pinned" | "credentialRef" | "hasApiKey" | "apiKey" | "modelProfiles">, model = "") {
     if (model && channel.modelProfiles?.some((item) => item.model === modelOptionName(model) && item.authType === "none")) return true;
+    if (isCreativeManagedChannel(channel) && channel.hasApiKey === true) return true;
     return channelHasManagedBeefTVCredential(channel) || Boolean(channel.apiKey?.trim());
 }
 
 function isAiConfigReady(config: AiConfig, model: string) {
     const channel = resolveModelChannel(config, model);
-    return Boolean(model.trim() && channel.baseUrl.trim() && channelHasGenerationCredential(channel, model));
+    if (!model.trim() || channel.enabled === false) return false;
+    if (isCreativeManagedChannel(channel) && channel.hasApiKey === true) return true;
+    return Boolean(channel.baseUrl.trim() && channelHasGenerationCredential(channel, model));
 }
 
 export const useConfigStore = create<ConfigStore>()(
@@ -668,16 +677,30 @@ export function effectiveConfigForCustomChannels(config: AiConfig, customChannel
     return normalizeConfigSnapshot({ config: { ...config, channels } }).config;
 }
 
+function isCreativeManagedChannelInWorkspace(channel?: Partial<Pick<ModelChannel, "id" | "scope">>) {
+    return Boolean(
+        channel &&
+        channel.id === CREATIVE_MANAGED_CHANNEL_ID &&
+        (channel.scope === "system" || isCreativePreviewMode()),
+    );
+}
+
+function isPlatformManagedCreativeChannel(channel?: Partial<Pick<ModelChannel, "id" | "scope">>) {
+    return isCreativeManagedChannelInWorkspace(channel) || (isCreativePreviewMode() && channel?.scope === "system");
+}
+
 export function createModelChannel(channel?: Partial<ModelChannel>): ModelChannel {
     const apiFormat = normalizeApiFormat(channel?.apiFormat);
     const interfaceType = normalizeChannelInterfaceType(channel?.interfaceType);
     const providedBaseUrl = channel?.baseUrl?.trim();
+    // 平台托管渠道在创作预览模式由服务端固定路由，空 baseUrl 是真实值，不能补成公网假地址。
+    const keepEmptyManagedBaseUrl = !providedBaseUrl && isPlatformManagedCreativeChannel(channel);
     return {
         id: channel?.id?.trim() || nanoid(),
         name: channel?.name?.trim() || "新渠道",
         publicAlias: channel?.publicAlias,
         sortOrder: channel?.sortOrder ?? 0,
-        baseUrl: providedBaseUrl || (interfaceType ? defaultBaseUrlForChannelInterface(interfaceType) : defaultBaseUrlForApiFormat(apiFormat)),
+        baseUrl: providedBaseUrl || (keepEmptyManagedBaseUrl ? "" : interfaceType ? defaultBaseUrlForChannelInterface(interfaceType) : defaultBaseUrlForApiFormat(apiFormat)),
         referenceAssetOrigin: channel?.referenceAssetOrigin?.trim() || undefined,
         apiKey: channel?.apiKey || "",
         secretKey: channel?.secretKey || "",
@@ -777,7 +800,7 @@ export function modelOptionsFromChannels(channels: ModelChannel[]) {
                 .filter((model) => !model.replace(/^\/+/, "").startsWith("topaz/upscale/"))
                 .filter((model) => !["topaz-standard-v2", "topaz-wonder-3.5", "topaz-proteus", "topaz-starlight-fast-2"].includes(model))
                 .filter((model) => !isDedicatedMediaToolCapability(channelModelProfile(channel, model)?.mediaCapabilities))
-                .filter((model) => channel.scope !== "system" || hasSystemModelProfile(channel, model))
+                .filter((model) => channel.scope !== "system" || isCreativeManagedChannelInWorkspace(channel) || hasSystemModelProfile(channel, model))
                 .map((model) => encodeChannelModel(channel.id, model)),
         ),
     );
@@ -858,7 +881,8 @@ function normalizeChannels(config: AiConfig, ensureDefault = true) {
             }),
         )
         .filter((channel) => !isEmptyDefaultChannel(channel));
-    if (!channels.length && ensureDefault && config.apiKey.trim()) {
+    const hasCreativeManagedChannel = channels.some((channel) => isCreativeManagedChannelInWorkspace(channel));
+    if (!channels.length && ensureDefault && !hasCreativeManagedChannel && !isCreativePreviewMode() && config.apiKey.trim()) {
         channels.push(
             createModelChannel({
                 id: "default",

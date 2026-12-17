@@ -284,7 +284,7 @@ export function CanvasVideoSubtitleEraseDialog({
     const eraseProviderOptions = useMemo(() => {
         const items: Array<{ value: string; label: string }> = [];
         if (officialConnected || customEraseTools.length === 0) {
-            items.push({ value: "beeftv", label: officialConnected ? "BeefTV 官方算力" : "BeefTV 官方算力（未连接）" });
+            items.push({ value: "beeftv", label: officialConnected ? "平台官方算力" : "平台官方算力（未连接）" });
         }
         for (const tool of customEraseTools) {
             items.push({ value: tool.modelOption, label: `${tool.channelName} · ${tool.modelLabel} (自定义渠道)` });
@@ -786,7 +786,7 @@ export function CanvasVideoSubtitleEraseDialog({
                             </p>
                         ) : (
                             <p role="status" style={{ color: theme.node.muted }}>
-                                视频智能擦除可连接 BeefTV 官方算力，或在设置中配置支持该操作的自定义渠道。
+                                视频智能擦除可连接平台官方算力，或在设置中配置支持该操作的自定义渠道。
                                 <a href="#/settings?section=channels" className="ml-1 underline" onClick={onClose}>
                                     前往模型服务设置
                                 </a>

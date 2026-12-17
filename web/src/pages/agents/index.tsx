@@ -171,7 +171,7 @@ export function AgentsIntegrationPane({ embedded = false }: { embedded?: boolean
                     <AssistantMcpSection />
                     <RecentMCPCalls />
                     {cli && !cli.available && (
-                        <p role="alert" className="mt-4 text-sm">安装文件不完整，无法连接外部工具。请重新下载并完整解压 BeefTV。</p>
+                        <p role="alert" className="mt-4 text-sm">安装文件不完整，无法连接外部工具。请重新下载并完整解压工作台。</p>
                     )}
                 </>
             )}
@@ -185,7 +185,7 @@ export function AgentsIntegrationPane({ embedded = false }: { embedded?: boolean
             >
                 {selected === "cli" && cli?.available ? (
                     <div className="space-y-4">
-                        <p className="text-sm text-muted-foreground">在终端运行以下命令，即可使用 beeftv。</p>
+                        <p className="text-sm text-muted-foreground">在终端运行以下命令，即可使用工作台命令行。</p>
                         <pre className="rounded-md bg-surface-active p-3 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">{cli.installCommand}</pre>
                         <Button icon={<Copy size={14} />} onClick={() => copyText(cli.installCommand)}>复制安装命令</Button>
                     </div>
@@ -204,7 +204,7 @@ export function AgentsIntegrationPane({ embedded = false }: { embedded?: boolean
                                     </div>
                                     {agentIntegrationAction(integration) === "disconnect" ? (
                                         <Popconfirm title={`断开 ${integration.name}？`}
-                                            description="将移除 BeefTV 写入的连接和使用说明。" okText="断开" cancelText="取消"
+                                            description="将移除工作台写入的连接和使用说明。" okText="断开" cancelText="取消"
                                             okButtonProps={{ danger: true }} onConfirm={() => disconnectIntegration(integration)}>
                                             <Button size="small" autoInsertSpace={false} aria-label="断开桌面接入" disabled={busy} loading={integrationBusy === integration.kind}>断开</Button>
                                         </Popconfirm>

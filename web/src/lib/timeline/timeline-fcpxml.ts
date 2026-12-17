@@ -109,7 +109,7 @@ export function buildTimelineFcpxml(input: {
     const fps = normalizeFps(input.fps);
     const frameDuration = `100/${fps * 100}s`;
     const formatId = "r1";
-    const safeTitle = escapeXmlAttr(title || "BeefTV 时间线");
+    const safeTitle = escapeXmlAttr(title || "创意工作台时间线");
 
     const assetBySourceKey = new Map(assets.map((item) => [item.sourceKey, item]));
     const visibleTracks = new Map(draft.tracks.map((track) => [track.id, track.visible !== false]));
@@ -365,7 +365,7 @@ export async function exportTimelineFcpxmlPackage(params: {
     const width = effective.width || 1920;
     const height = effective.height || 1080;
     const fps = normalizeFps(effective.fps || 30);
-    const cleanTitle = params.title.trim() || "BeefTV时间线";
+    const cleanTitle = params.title.trim() || "创意工作台时间线";
     const archiveFileName = `${sanitizeArchiveSegment(cleanTitle, "timeline")}-剪辑工程.zip`;
 
     onProgress?.(10, "整理素材清单…");
@@ -429,7 +429,7 @@ export async function exportTimelineFcpxmlPackage(params: {
     const srt = buildTimelineSrtContent(normalized);
     const subtitleCount = visibleSubtitles.length;
     const readme = [
-        `BeefTV 专业剪辑工程包 — ${cleanTitle}`,
+        `创意工作台 专业剪辑工程包 — ${cleanTitle}`,
         "",
         "包含文件：",
         "- timeline.fcpxml：标准 FCPXML v1.10 时间线工程（保留裁剪入点、镜头顺序、空隙与独立音轨音量）",

@@ -5,6 +5,7 @@ import { repairOverlappingImageBatches } from "@/lib/canvas/canvas-generation-la
 import type { CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 import { useCanvasOwnerLifetime } from "./canvas-owner-epoch";
 import { createCanvasMediaOperation } from "./canvas-media-operation";
+import { protectHandoffMediaUpdate, type HandoffGeometryGuard } from "./canvas-handoff-geometry";
 
 export const MEDIA_NODE_CONTENT_FLUSH_MS = 120;
 
@@ -21,9 +22,10 @@ type UseCanvasNodeContentOptions = {
     canvasId: string;
     nodesRef: { current: CanvasNodeData[] };
     setNodesState: Dispatch<SetStateAction<CanvasNodeData[]>>;
+    handoffGeometryGuard?: { current: HandoffGeometryGuard };
 };
 
-export function useCanvasNodeContent({ canvasId, nodesRef, setNodesState }: UseCanvasNodeContentOptions) {
+export function useCanvasNodeContent({ canvasId, nodesRef, setNodesState, handoffGeometryGuard }: UseCanvasNodeContentOptions) {
     const pendingMediaUpdatesRef = useRef(new Map<string, (node: CanvasNodeData) => CanvasNodeData>());
     const mediaUpdateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const canvasIdRef = useRef(canvasId);
@@ -60,12 +62,13 @@ export function useCanvasNodeContent({ canvasId, nodesRef, setNodesState }: UseC
             if (!updates.size || !owner.isCurrent()) return;
             setNodesState((current) => {
                 if (!owner.isCurrent()) return current;
-                const next = repairOverlappingImageBatches(updateCanvasNodes(current, updates));
+                const updated = repairOverlappingImageBatches(updateCanvasNodes(current, updates));
+                const next = protectHandoffMediaUpdate(current, updated, handoffGeometryGuard?.current, canvasId);
                 nodesRef.current = next;
                 return next;
             });
         }, MEDIA_NODE_CONTENT_FLUSH_MS);
-    }, [nodesRef, setNodesState, canvasId, clearPending, lifetime, mountedRef]);
+    }, [nodesRef, setNodesState, canvasId, clearPending, lifetime, mountedRef, handoffGeometryGuard]);
 
     useEffect(() => clearPending, [clearPending]);
 

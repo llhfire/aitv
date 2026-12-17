@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { useVideoGenerationTiming } from "@/hooks/use-video-generation-timing";
+import type { VideoGenerationTiming } from "@/lib/canvas/video-generation-timing";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { imageQualityLabel } from "@/components/image-settings-panel";
 import { X } from "lucide-react";
@@ -17,11 +19,13 @@ import { GenerationFailureNotice } from "@/components/generation/generation-fail
 import { explainGenerationError } from "@/lib/generation-error";
 import { canvasNodeDiagnosticContext } from "@/services/diagnostics/canvas-media-diagnostics";
 import { readNodeLiveTaskTelemetry } from "@/stores/use-generation-task-telemetry";
+import { VideoHistoryList } from "./video-history-list";
 
 import "./canvas-node-info-modal.css";
 
 export function CanvasNodeInfoModal({
     node,
+    projectId,
     open,
     onClose,
     onMetadataChange,
@@ -29,6 +33,7 @@ export function CanvasNodeInfoModal({
     onUnauthorized,
 }: {
     node: CanvasNodeData | null;
+    projectId?: string;
     open: boolean;
     onClose: () => void;
     onMetadataChange?: (nodeId: string, metadata: Partial<CanvasNodeMetadata>) => void;
@@ -43,7 +48,8 @@ export function CanvasNodeInfoModal({
     const batchCount = node?.type === CanvasNodeType.Image ? node.metadata?.batchChildIds?.length || 0 : 0;
     const activeImageHistoryItem = useMemo(() => resolveActiveCanvasImageHistoryItem(node), [node]);
     const displayPrompt = activeImageHistoryItem?.prompt ?? node?.metadata?.prompt;
-    const generationRows = useMemo(() => (node ? nodeGenerationRows(node, config, activeImageHistoryItem) : []), [activeImageHistoryItem, config, node]);
+    const videoTiming = useVideoGenerationTiming(node, open && node?.type === CanvasNodeType.Video);
+    const generationRows = useMemo(() => (node ? nodeGenerationRows(node, config, activeImageHistoryItem, videoTiming) : []), [activeImageHistoryItem, config, node, videoTiming]);
     useEffect(() => {
         setAssetTags(node?.metadata?.assetTags || []);
         setAssetTagInput("");
@@ -125,6 +131,7 @@ export function CanvasNodeInfoModal({
                         </dl>
                     </section>
                 )}
+                {isVideo && projectId && open ? <VideoHistoryList projectId={projectId} nodeId={node.id} /> : null}
                 {displayPrompt && (
                     <section>
                         <h3>提示词</h3>
@@ -202,7 +209,7 @@ function InfoRow({ label, value }: { label: string; value: string }) {
     return <div><dt>{label}</dt><dd>{value}</dd></div>;
 }
 
-function nodeGenerationRows(node: CanvasNodeData, config: AiConfig, activeImageItem?: CanvasImageHistoryItem | null) {
+function nodeGenerationRows(node: CanvasNodeData, config: AiConfig, activeImageItem?: CanvasImageHistoryItem | null, videoTiming?: VideoGenerationTiming | null) {
     const metadata = node.metadata;
     if (!metadata) return [] as Array<{ label: string; value: string }>;
     const rows: Array<{ label: string; value: string }> = [];
@@ -213,7 +220,9 @@ function nodeGenerationRows(node: CanvasNodeData, config: AiConfig, activeImageI
     const addTime = (label: string, value?: string) => {
         if (!value) return;
         const timestamp = Date.parse(value);
-        add(label, Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString() : value);
+        add(label, Number.isFinite(timestamp)
+            ? node.type === CanvasNodeType.Video ? new Date(timestamp).toLocaleString("zh-CN", { hour12: false }) : new Date(timestamp).toLocaleString()
+            : value);
     };
     const addDuration = (value?: number) => {
         if (typeof value !== "number" || !Number.isFinite(value)) return;
@@ -248,9 +257,21 @@ function nodeGenerationRows(node: CanvasNodeData, config: AiConfig, activeImageI
         add("引用素材", `${metadata.references.length} 个${referenceNames ? `（${referenceNames}${metadata.references.length > 3 ? "…" : ""}）` : ""}`);
     }
     const liveTelemetry = readNodeLiveTaskTelemetry(metadata);
-    addTime("创建时间", metadata.taskCreatedAt);
-    addTime("开始时间", metadata.taskStartedAt || liveTelemetry?.startedAt);
-    addTime("完成时间", activeImageItem?.createdAt ?? metadata.taskCompletedAt);
-    addDuration(metadata.taskDurationMs ?? liveTelemetry?.durationMs);
+    if (node.type === CanvasNodeType.Video) {
+        if (videoTiming) {
+            addTime("提交时间", videoTiming.submittedAt);
+            addTime("开始时间", videoTiming.startedAt);
+            addTime("生成时间", videoTiming.completedAt);
+        } else {
+            add("提交时间", "未记录");
+            add("生成时间", "未记录");
+        }
+        add("生成耗时", videoTiming ? `${videoTiming.elapsed}（含排队及保存）` : "未记录");
+    } else {
+        addTime("创建时间", metadata.taskCreatedAt);
+        addTime("开始时间", metadata.taskStartedAt || liveTelemetry?.startedAt);
+        addTime("完成时间", activeImageItem?.createdAt ?? metadata.taskCompletedAt);
+        addDuration(metadata.taskDurationMs ?? liveTelemetry?.durationMs);
+    }
     return rows;
 }

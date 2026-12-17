@@ -20,6 +20,7 @@ import { useUserStore } from "@/stores/use-user-store";
 import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import { acceptExternalModelConfig, getModelConfigPersistenceState, withoutModelConfigAutosave } from "@/services/model-config-repository";
 import { normalizeConfigSnapshot, useConfigStore } from "@/stores/use-config-store";
+import { isCreativePreviewMode } from "@/services/workspace-mode";
 
 const BeefTVConnectionContext = createContext<ReturnType<typeof useConnectionState> | null>(null);
 const LIFECYCLE_SYNC_THROTTLE_MS = 5_000;
@@ -193,6 +194,10 @@ function useConnectionState() {
     const refresh = async (options?: { allowRetry?: boolean }) => applyConnection(await getBeefTVConnection(), options);
 
     useEffect(() => {
+        if (isCreativePreviewMode()) {
+            setLoading(false);
+            return;
+        }
         let stopped = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const arm = (summary = currentConnection.current) => {
@@ -291,7 +296,7 @@ function useConnectionState() {
             await applyConnection(await action(), options);
         } catch (error) {
             try { await refresh(); } catch { setConnection(previous); }
-            message.error(error instanceof Error ? error.message : "无法更新 BeefTV 连接，请重试");
+            message.error(error instanceof Error ? error.message : "无法更新平台连接，请重试");
         } finally {
             actionPending.current = false;
             setLoading(false);
@@ -481,7 +486,7 @@ function useConnectionState() {
                 window.open("https://beeftv.cn/console/billing", "_blank", "noopener,noreferrer");
                 return Promise.resolve();
             }
-            return openBeefTVWallet().catch((error) => message.error(error instanceof Error ? error.message : "无法打开 BeefTV 账户"));
+            return openBeefTVWallet().catch((error) => message.error(error instanceof Error ? error.message : "无法打开工作台账户"));
         },
     };
 }

@@ -312,7 +312,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                                         className="app-workspace-brand-mark grid size-6 shrink-0 place-items-center rounded-[var(--r-sm)]"
                                         logoClassName="size-4 object-contain"
                                         alt=""
-                                        fallback={<span className="app-workspace-brand-placeholder" aria-hidden>B</span>}
+                                        fallback={<span className="app-workspace-brand-placeholder" aria-hidden>创</span>}
                                     />
                                     <span className="app-workspace-mobile-brand-name truncate">{appearance.brandName}</span>
                                 </Link>

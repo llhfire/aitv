@@ -181,7 +181,7 @@ function AssistantProjectDownload({ output }: { output: Extract<AssistantTurnOut
         setLoading(true);
         setFeedback("");
         try {
-            if (await downloadAssistantProject(output) === "saved") setFeedback("工程已保存，可在 BeefTV 导入后继续编辑");
+            if (await downloadAssistantProject(output) === "saved") setFeedback("工程已保存，可导入工作台继续编辑");
         } catch {
             setFeedback("工程下载未完成，请重试");
         } finally {

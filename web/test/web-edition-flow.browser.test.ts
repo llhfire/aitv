@@ -337,7 +337,7 @@ test("unauthenticated Web bootstrap defaults to Option B launchpad, supports dir
     await page.getByRole("tab", { name: "手机验证码" }).click();
     await page.getByText("手机号验证码通道即将开放").waitFor();
     await page.getByRole("tab", { name: "微信扫码" }).click();
-    await page.getByAltText("BeefTV 微信登录二维码").waitFor();
+    await page.getByAltText("工作台微信登录二维码").waitFor();
 
     // Switch back to 账号密码 and sign in directly into Pro workspace
     await page.getByRole("tab", { name: "账号密码" }).click();
@@ -373,7 +373,7 @@ test("Free Web user renders Cursor-style locked workspace with floating upgrade 
     await page.locator('[data-testid="web-upgrade-modal"]').waitFor();
     await page.getByText("Pro 个人版").waitFor();
     await page.getByText("Studio 团队版").waitFor();
-    await page.getByRole("button", { name: "前往 BeefTV 升级会员" }).click();
+    await page.getByRole("button", { name: "前往工作台升级会员" }).click();
     const openedUrls = await page.evaluate(() => (window as unknown as { __openedUrls: string[] }).__openedUrls);
     expect(openedUrls).toContain("https://beeftv.cn/console/membership");
     expect(await page.locator('[data-testid="web-workspace-ready"]').count()).toBe(0);
@@ -434,7 +434,7 @@ test("Pro Web user hydrates cleanly, shows 6-tab Web-parity settings modal, quot
     await page.keyboard.press("Escape");
 
     // Open sidebar account popover -> shows remaining monthly minutes, desktop download & logout
-    await page.getByRole("button", { name: /BeefTV 账户：Pro 创作者/ }).click();
+    await page.getByRole("button", { name: /工作台账户：Pro 创作者/ }).click();
     await page.getByText("本月云端处理额度剩余 25.5 / 30 分钟").waitFor();
     await page.getByRole("menuitem", { name: /下载桌面端/ }).waitFor();
     await page.getByRole("menuitem", { name: "退出登录" }).waitFor();

@@ -1,6 +1,6 @@
 import { isDesktopStreamingAvailable } from "@/services/workspace-startup-state";
 import { createDiagnosticTrace, diagnosticTraceHeaders, validTraceId } from "@/services/diagnostics/diagnostic-trace";
-import { apiBaseURL } from "./request";
+import { apiBaseURL, creativeWorkspaceHeaders } from "./request";
 import { ensureAgentUiSession, resetAgentUiSessionIfMatches } from "./agent-assistant-session";
 import {
     AGENT_STREAM_INCOMPLETE_MESSAGE,
@@ -59,9 +59,11 @@ export async function submitAssistantTurn(
     const trace = createDiagnosticTrace();
     const response = await fetch(`${apiBaseURL}/assistant/turns`, {
         method: "POST",
+        credentials: "same-origin",
         headers: {
             "Content-Type": "application/json",
             "X-Beeftv-Ui-Session": token,
+            ...creativeWorkspaceHeaders(),
             ...diagnosticTraceHeaders(trace),
         },
         body: JSON.stringify(buildTurnRequestBody(canvasId, message, request)),
@@ -119,9 +121,11 @@ export async function observeAssistantTurnStream(
     try {
         response = await fetch(`${apiBaseURL}/assistant/turns/${encodeURIComponent(target.turnId)}/stream?${query.toString()}`, {
             method: "GET",
+            credentials: "same-origin",
             headers: {
                 "Accept": "application/x-ndjson",
                 "X-Beeftv-Ui-Session": token,
+                ...creativeWorkspaceHeaders(),
                 ...diagnosticTraceHeaders(trace),
             },
             signal,
@@ -172,6 +176,7 @@ export async function streamAgentChat(
     const headers: Record<string, string> = {
         "Content-Type": "application/json",
         "X-Beeftv-Ui-Session": token,
+        ...creativeWorkspaceHeaders(),
         ...diagnosticTraceHeaders(trace),
     };
     if (!isDesktopStreamingAvailable()) {
@@ -179,6 +184,7 @@ export async function streamAgentChat(
     }
     const response = await fetch(`${apiBaseURL}/assistant/chat`, {
         method: "POST",
+        credentials: "same-origin",
         headers,
         body: JSON.stringify(body),
         signal,
@@ -338,7 +344,8 @@ export async function cancelAgentChat(canvasId: string, target?: { sessionId: st
     const token = await ensureAgentUiSession();
     const response = await fetch(`${apiBaseURL}/assistant/cancel`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Beeftv-Ui-Session": token, ...diagnosticTraceHeaders(createDiagnosticTrace()) },
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Beeftv-Ui-Session": token, ...creativeWorkspaceHeaders(), ...diagnosticTraceHeaders(createDiagnosticTrace()) },
         body: JSON.stringify(target ? { canvasId, sessionId: target.sessionId, requestId: target.requestId } : { canvasId }),
     });
     const text = await response.text().catch(() => "");
@@ -358,7 +365,8 @@ export async function steerAgentChat(canvasId: string, sessionId: string, messag
     const token = await ensureAgentUiSession();
     const response = await fetch(`${apiBaseURL}/assistant/steer`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Beeftv-Ui-Session": token, ...diagnosticTraceHeaders(createDiagnosticTrace()) },
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Beeftv-Ui-Session": token, ...creativeWorkspaceHeaders(), ...diagnosticTraceHeaders(createDiagnosticTrace()) },
         body: JSON.stringify({
             canvasId,
             sessionId,

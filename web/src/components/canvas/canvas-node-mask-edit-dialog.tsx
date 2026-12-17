@@ -7,9 +7,9 @@ import { Tooltip } from "@/components/ui/base/tooltip";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
-import { defaultImageParamsForModel, initialMaskEditConfig, modelCompatibilityError } from "@/lib/model-selection";
+import { defaultImageParamsForModel, initialMaskEditConfig, modelCompatibilityError, resolveMaskEditModel } from "@/lib/model-selection";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import type { AiConfig } from "@/stores/use-config-store";
+import { normalizeModelOptionValue, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 
 export type CanvasImageMaskEditPayload = {
@@ -55,6 +55,22 @@ export function CanvasImageMaskEditor({ imageDimensions, scale, config, onCancel
     };
 
     useEffect(() => {
+        setGenerationConfig((current) => {
+            const selectable = selectableModelsByCapability(config, "image");
+            const normalizedCurrent = normalizeModelOptionValue(current.model, config.channels || []);
+            if (normalizedCurrent && selectable.includes(normalizedCurrent)) {
+                if (normalizedCurrent === current.model && current.imageModel === normalizedCurrent) return current;
+                return { ...current, model: normalizedCurrent, imageModel: normalizedCurrent };
+            }
+            const nextModel = resolveMaskEditModel(config, current.imageModel || current.model);
+            if (nextModel === current.model && nextModel === current.imageModel) return current;
+            return nextModel
+                ? { ...current, model: nextModel, imageModel: nextModel, ...defaultImageParamsForModel(current, nextModel) }
+                : { ...current, model: "", imageModel: "" };
+        });
+    }, [config.channels, config.imageModel, config.imageModels]);
+
+    useEffect(() => {
         setPrompt(""); setBrushSize(defaultBrushSize); setMode("paint"); setError(""); setSettingsOpen(false);
         clearCanvas(maskCanvasRef.current); clearCanvas(previewCanvasRef.current);
     }, [imageDimensions.height, imageDimensions.width]);
@@ -95,6 +111,8 @@ export function CanvasImageMaskEditor({ imageDimensions, scale, config, onCancel
         setIsSubmitting(true);
         try {
             await onConfirm({ prompt: nextPrompt, maskDataUrl: buildEditMask(canvas), generationConfig: { model: generationConfig.model, imageModel: generationConfig.imageModel, size: generationConfig.size, quality: generationConfig.quality, count: generationConfig.count, transparentBackground: generationConfig.transparentBackground, outputFormat: generationConfig.outputFormat, imageControls: generationConfig.imageControls } });
+        } catch (err) {
+            setError(err instanceof Error && err.message.trim() ? err.message : "局部重绘提交失败，请重试");
         } finally { setIsSubmitting(false); }
     };
     const inverseScale = 1 / Math.max(scale, 0.01);

@@ -191,6 +191,27 @@
 .canvas-assistant-model-effort-trigger[aria-expanded="true"] { background: var(--control-selected-bg); }
 .canvas-assistant-model-effort-trigger:disabled { opacity: 0.5; cursor: not-allowed; }
 .canvas-assistant-model-effort-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-assistant-host-model {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--user-ink-muted, var(--muted-foreground));
+    cursor: default;
+}
+.canvas-assistant-host-model.canvas-assistant-model {
+    flex: 0 1 auto;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background: var(--surface-hover);
+    font-size: 12px;
+    line-height: 18px;
+}
+.canvas-assistant-host-model.canvas-assistant-model-effort-trigger:hover {
+    background: var(--surface-hover);
+    color: var(--user-ink-muted, var(--muted-foreground));
+}
 .canvas-assistant-model-effort-menu {
     width: min(198px, calc(100vw - 40px));
     color: var(--foreground);

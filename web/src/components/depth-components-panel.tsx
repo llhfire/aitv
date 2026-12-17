@@ -37,7 +37,7 @@ export function DepthComponentsPanel({ initialState, onReady, onCancel, onOpenSe
     const [error, setError] = useState("");
     const refresh = useCallback(async (force = false) => {
         try {
-            if (!binding?.DepthComponentStatus) throw new Error("请在 BeefTV 桌面版中管理本地组件");
+            if (!binding?.DepthComponentStatus) throw new Error("请在桌面客户端中管理本地组件");
             setState(await binding.DepthComponentStatus(force));
             setError("");
         } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -63,8 +63,8 @@ export function DepthComponentsPanel({ initialState, onReady, onCancel, onOpenSe
             <p role="status">{state ? statusText[state.status] : error ? "组件信息暂时无法读取" : "正在检查组件信息…"}</p>
             <p className={render ? "storage-detail-note" : "leading-6 text-foreground/70"}>
                 {onReady
-                    ? "本次深度动作捕捉将在本机处理（单段最多 15 秒），确认后才会下载所需组件和模型。新建任务时，连接支持深度捕捉的 BeefTV 官方算力即可优先使用云端，无需下载本地组件。"
-                    : "已连接 BeefTV 官方算力时，深度动作捕捉优先在云端处理，无需安装此本地组件；仅在离线或使用本机处理（单段最多 15 秒）时需确认下载。"}
+                    ? "本次深度动作捕捉将在本机处理（单段最多 15 秒），确认后才会下载所需组件和模型。新建任务时，连接支持深度捕捉的平台官方算力即可优先使用云端，无需下载本地组件。"
+                    : "已连接平台官方算力时，深度动作捕捉优先在云端处理，无需安装此本地组件；仅在离线或使用本机处理（单段最多 15 秒）时需确认下载。"}
             </p>
         </div>
         {state && state.status !== "unsupported" ? <>
@@ -105,7 +105,7 @@ type ModalAPI = ReturnType<typeof App.useApp>["modal"];
 
 export async function confirmDepthComponents(modal: ModalAPI): Promise<boolean> {
     const binding = getDesktopAppBinding();
-    if (!binding?.DepthComponentStatus) throw new Error("请先在 BeefTV 桌面版的存储设置中安装深度捕捉组件");
+    if (!binding?.DepthComponentStatus) throw new Error("请先在桌面客户端的存储设置中安装深度捕捉组件");
     const state = await binding.DepthComponentStatus(true);
     if (state.status === "ready") return true;
     return new Promise<boolean>((resolve) => {

@@ -11,9 +11,18 @@ import { loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, loadCreatePage, 
 import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
 import RouteErrorPage from "@/pages/route-error";
 
+const MarketingStudioPage = lazy(() => import("@/pages/creative/marketing-studio"));
+const DramaStudioPage = lazy(() => import("@/pages/creative/drama-studio"));
+const AdSkitStudioPage = lazy(() => import("@/pages/creative/ad-skit-studio"));
+const AdReferenceStudioPage = lazy(() => import("@/pages/creative/ad-reference-studio"));
+const CreativeToolboxPage = lazy(() => import("@/pages/creative/creative-toolbox"));
+const CreativeTaskCenterPage = lazy(() => import("@/pages/creative/task-center"));
 const AssetsPage = lazy(loadAssetsPage);
 const CanvasPage = lazy(loadCanvasPage);
 const CanvasProjectPage = lazy(loadCanvasProjectPage);
+const CreativeLibraryPage = lazy(() => import("@/pages/creative-library"));
+const CreativeOperationsPage = lazy(() => import("@/pages/creative-operations"));
+const CreativeArchivePage = lazy(() => import("@/pages/creative-archive"));
 const CreatePage = lazy(loadCreatePage);
 const NotFound = lazy(() => import("@/pages/not-found"));
 const PluginsPage = lazy(loadPluginsPage);
@@ -99,9 +108,17 @@ export const router = createWorkspaceRouter([
             { path: "/launch", element: deferred(<CreatePage />) },
             {
                 path: "/tasks",
-                // 独立任务页已下线，保留旧链接重定向回首页避免 404。
-                element: <Navigate to="/" replace />,
+                element: deferred(<CreativeTaskCenterPage />),
             },
+            { path: "/studio/oneclick", element: <Navigate to="/studio/marketing" replace /> },
+            { path: "/studio/marketing", element: deferred(<MarketingStudioPage />) },
+            { path: "/studio/drama", element: deferred(<DramaStudioPage />) },
+            { path: "/studio/skit", element: deferred(<AdSkitStudioPage />) },
+            { path: "/studio/reference", element: deferred(<AdReferenceStudioPage />) },
+            { path: "/studio/tools", element: deferred(<CreativeToolboxPage />) },
+            { path: "/library", element: deferred(<CreativeLibraryPage />) },
+            { path: "/operations", element: deferred(<CreativeOperationsPage />) },
+            { path: "/archive", element: deferred(<CreativeArchivePage />) },
             { path: "/assets", element: deferred(<AssetsPage />) },
             { path: "/studio/drama", element: <Navigate to="/project" replace /> },
             { path: "/studio/drama/:projectId", element: <Navigate to="/project" replace /> },

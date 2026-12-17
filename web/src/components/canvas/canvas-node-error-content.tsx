@@ -1,5 +1,5 @@
 import { Download, UserRound } from "lucide-react";
-import { useContext, useMemo } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 
 import { GenerationFailureNotice, type FailureReferenceTargetAction } from "@/components/generation/generation-failure-notice";
 import { useOptionalBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
@@ -19,6 +19,7 @@ import {
     resolveModerationStageHint,
 } from "@/lib/generation-failure-ux";
 import { canvasNodeDiagnosticContext } from "@/services/diagnostics/canvas-media-diagnostics";
+import { queryGenerationTask } from "@/services/api/task-center";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { useCanvasNodeActions } from "./canvas-node-action-context";
@@ -56,7 +57,18 @@ export function CanvasNodeErrorContent({
     const subtitleEraseNode = isVideoSubtitleEraseNode(node);
     const managedToolAction = Boolean(node.metadata?.workflowOperation?.id.endsWith(".ai-upscale") || subtitleEraseNode);
     const managedToolQueryOnly = canRecoverManagedToolNode(node);
-    const canReload = !readOnly && failureView.canReload;
+    const taskId = node.metadata?.taskId;
+    const [checkedRequeryTaskId, setCheckedRequeryTaskId] = useState<string>();
+    useEffect(() => {
+        if (readOnly || node.type !== CanvasNodeType.Video || !taskId || node.metadata?.taskCanRequeryOriginalVideo) return;
+        const controller = new AbortController();
+        void queryGenerationTask(taskId, { signal: controller.signal }).then((task) => {
+            if (!controller.signal.aborted) setCheckedRequeryTaskId(task.canRequeryOriginalVideo && task.id === taskId ? taskId : undefined);
+        }).catch(() => { if (!controller.signal.aborted) setCheckedRequeryTaskId(undefined); });
+        return () => controller.abort();
+    }, [readOnly, node.type, node.metadata?.taskCanRequeryOriginalVideo, taskId]);
+    const canRequery = Boolean(node.metadata?.taskCanRequeryOriginalVideo || (taskId && checkedRequeryTaskId === taskId));
+    const canReload = !readOnly && (failureView.canReload || canRequery);
     const retryBlocked = managedToolQueryOnly ? false : failureView.retryBlocked;
     const submissionUncertain = failureView.cardSubmissionUncertain;
 
@@ -226,12 +238,12 @@ export function CanvasNodeErrorContent({
                     style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}
                     onClick={(event) => {
                         event.stopPropagation();
-                        onReloadResource?.(node);
+                        onReloadResource?.(canRequery ? { ...node, metadata: { ...node.metadata, taskCanRequeryOriginalVideo: true } } : node);
                     }}
                     onMouseDown={(event) => event.stopPropagation()}
                 >
-                    <Download className="size-3.5" />
-                    继续取回
+                    <Download className="size-3.5" aria-hidden="true" />
+                    {canRequery ? "尝试取回" : "继续取回"}
                 </button>
             ) : !readOnly ? (
                 <CanvasHistoryRestoreAction

@@ -3,9 +3,9 @@ import { hydrateSecondaryDesktopWindowMeta } from "@/services/desktop-window";
 import { appPathname } from "@/lib/app-routing";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { setWorkspaceStorageScope } from "@/lib/user-scope";
-import { configureWebApiRuntime } from "@/services/api/request";
-import { getWorkspaceBootstrap, type WorkspaceBootstrapPayload } from "@/services/api/workspace";
-import { setWorkspaceCapabilitySnapshot } from "@/services/workspace-mode";
+import { configureCreativeWorkspaceBinding, configureWebApiRuntime } from "@/services/api/request";
+import { creativeWorkspaceIdentity, getWorkspaceBootstrap, type WorkspaceBootstrapPayload } from "@/services/api/workspace";
+import { isCreativePreviewMode, setWorkspaceCapabilitySnapshot } from "@/services/workspace-mode";
 import {
     beginStartupDiagnosticsScope,
     initializeClientDiagnostics,
@@ -24,11 +24,13 @@ export async function ensureWorkspaceStorageHydrated(options?: { retry?: boolean
     await bootstrapDesktopRuntime(options?.retry ? { retry: true } : undefined);
     await hydrateSecondaryDesktopWindowMeta().catch(() => null);
     const payload = await getWorkspaceBootstrap();
+    configureCreativeWorkspaceBinding(creativeWorkspaceIdentity(payload));
     if (payload.profile === "web") {
         configureWebApiRuntime(true);
         setWorkspaceCapabilitySnapshot({
             contractVersion: payload.contractVersion,
             profile: "web",
+            creativePreview: payload.creativePreview === true,
             capabilities: payload.capabilities,
         });
         if (!payload.authenticated || !payload.user || !payload.workspace || payload.membership?.webAccessEnabled === false) {
@@ -60,6 +62,10 @@ export async function ensureWorkspaceStorageHydrated(options?: { retry?: boolean
 }
 
 async function mountWorkspaceApplication() {
+    if (isCreativePreviewMode()) {
+        const { useThemeStore } = await import("@/stores/use-theme-store");
+        useThemeStore.getState().setTheme("light");
+    }
     const { bootstrapAppearance } = await import("@/services/appearance-bootstrap");
     await bootstrapAppearance().catch(() => console.warn("外观初始化未完成，继续打开工作区"));
     await import("./application");

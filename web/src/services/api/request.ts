@@ -52,6 +52,33 @@ export let apiBaseURL = import.meta.env.VITE_CANVAS_BACKEND_URL || "/api";
 // 没有超时会让启动水合一直停留在 loading，Playwright 和用户都看不到页面。
 export const apiClient = axios.create({ baseURL: apiBaseURL, withCredentials: true, timeout: 4_000 });
 
+// The account ID is a workspace consistency check, never an auth credential.
+// Keep it in this tab's memory so a cookie change in another tab cannot cause
+// pending canvas edits to be submitted under the newly signed-in account.
+let creativeWorkspaceId: string | null = null;
+export function configureCreativeWorkspaceBinding(id: string | null) {
+	if (creativeWorkspaceId && id && creativeWorkspaceId !== id) {
+		throw new Error("账号已切换，请重新加载工作区");
+	}
+    creativeWorkspaceId = id;
+}
+/** 原生 fetch（助手流式与提交等）复用的只读绑定头；未绑定时不附加任何字段。 */
+export function creativeWorkspaceHeaders(): Record<string, string> {
+    return creativeWorkspaceId ? { "X-Creative-Workspace-Id": creativeWorkspaceId } : {};
+}
+apiClient.interceptors.request.use((config) => {
+    if (!creativeWorkspaceId) return config;
+    if (typeof window === "undefined") throw new Error("工作区身份无法验证");
+    const target = new URL(apiClient.getUri(config), window.location.href);
+    if (target.origin !== window.location.origin || !target.pathname.startsWith("/api/")) {
+        throw new Error("工作区请求地址无效");
+    }
+    if (target.pathname !== "/api/workspace/bootstrap") {
+        config.headers.set("X-Creative-Workspace-Id", creativeWorkspaceId);
+    }
+    return config;
+});
+
 export function configureWebApiRuntime(webMode: boolean) {
     apiClient.defaults.timeout = webMode ? 20_000 : 4_000;
 }

@@ -32,7 +32,7 @@ export function CanvasCatalogModelPicker({ options, capability, preferenceKey, v
         let group = groups.get(key);
         if (!group) {
             const name = channels.find(channel => channel.id === key)?.name;
-            group = { key, label: key === "local" ? "本机" : name || (key === "beeftv" ? "BeefTV" : key || "当前渠道"), models: [] };
+            group = { key, label: key === "local" ? "本机" : name || (key === "beeftv" ? "平台官方算力" : key || "当前渠道"), models: [] };
             groups.set(key, group);
         }
         const suffix = " · " + key;

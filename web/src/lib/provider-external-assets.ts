@@ -156,7 +156,7 @@ export function evaluateProviderExternalAssetCompatibility(
     if (target.isManagedBeefTV) {
         return {
             ok: false,
-            message: `${displayName}来自${sourceLabel}（${scheme}://），不支持提交到 BeefTV 官方算力；请切回对应渠道模型，或改用本地素材`,
+            message: `${displayName}来自${sourceLabel}（${scheme}://），不支持提交到平台官方算力；请切回对应渠道模型，或改用本地素材`,
         };
     }
     const interfaceType = (target.interfaceType || "").trim();

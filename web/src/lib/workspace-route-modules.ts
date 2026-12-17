@@ -13,8 +13,18 @@ export const loadCreatePage = workspaceRouteLoaders.create;
 export const loadPluginsPage = workspaceRouteLoaders.plugins;
 export const loadSkillsPage = workspaceRouteLoaders.skills;
 
+const studioPathLoaders: Record<string, () => Promise<unknown>> = {
+    "/studio/tools": () => import("@/pages/creative/creative-toolbox"),
+};
+
 export function preloadWorkspaceRoute(pathnameOrSlug: string) {
-    const [segment, projectId] = pathnameOrSlug.split(/[?#]/, 1)[0].split("/").filter(Boolean);
+    const pathname = pathnameOrSlug.split(/[?#]/, 1)[0];
+    const studioLoader = studioPathLoaders[pathname];
+    if (studioLoader) {
+        void studioLoader().catch(() => undefined);
+        return;
+    }
+    const [segment, projectId] = pathname.split("/").filter(Boolean);
     const slug = segment === "launch" || !segment ? "create" : segment;
     const isCanvasRoute = slug === "project" || slug === "projects" || slug === "canvas";
     const load = isCanvasRoute

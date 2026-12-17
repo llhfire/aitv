@@ -2,6 +2,7 @@ import type { InsertAssetPayload } from "@/components/canvas/asset-picker-modal"
 import { canvasAssetHandoffAttempt, consumeCanvasAssetHandoff, uninsertedCanvasAssetHandoffPayloads } from "@/lib/canvas/canvas-asset-handoff";
 import type { Asset } from "@/stores/use-asset-store";
 import type { CanvasFolderStyle, CanvasFolderTheme } from "@/types/canvas";
+import { resourceFileUrl, resourceStorageKey, type RemoteResource } from "@/services/api/resources";
 
 export type CanvasAssetHandoffPlan =
     | { kind: "idle" }
@@ -80,9 +81,23 @@ export function resolveCanvasAssetHandoffPlan(input: {
     assets: Asset[];
     searchParams: URLSearchParams;
     currentKey: string;
-    nodes: Iterable<{ metadata?: { assetId?: unknown } }>;
+    nodes: Iterable<{ metadata?: { assetId?: unknown; storageKey?: unknown } }>;
+    resource?: RemoteResource;
 }): CanvasAssetHandoffPlan {
-    if (!input.projectLoaded || !input.assetsHydrated || input.mode !== "handoff") return { kind: "idle" };
+    if (!input.projectLoaded || input.mode !== "handoff") return { kind: "idle" };
+    const resourceId = input.searchParams.get("resource");
+    if (resourceId) {
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(resourceId)) return { kind: "idle" };
+        const ready = input.resource?.id === resourceId && input.resource.kind === "video" && input.resource.status === "ready";
+        const key = `${input.projectId}:resource:${resourceId}:${ready ? "ready" : "pending"}`;
+        if (input.currentKey === key) return { kind: "idle" };
+        if (!ready || !input.resource) return { kind: "wait", key };
+        const storageKey = resourceStorageKey(resourceId);
+        const alreadyInserted = Array.from(input.nodes).some((node) => node.metadata?.storageKey === storageKey);
+        const payloads: InsertAssetPayload[] = alreadyInserted ? [] : [{ kind: "video", url: resourceFileUrl(resourceId), storageKey, title: "生成视频", width: input.resource.width, height: input.resource.height, durationMs: input.resource.durationMs, bytes: input.resource.size, mimeType: input.resource.mimeType }];
+        return { kind: "commit", key, payloads };
+    }
+    if (!input.assetsHydrated) return { kind: "idle" };
     const attempt = canvasAssetHandoffAttempt(input.assets, input.searchParams);
     if (!attempt.assetIds.length) return { kind: "idle" };
     const key = `${input.projectId}:${canvasAssetHandoffReadiness(attempt.assetIds, input.assets)}`;

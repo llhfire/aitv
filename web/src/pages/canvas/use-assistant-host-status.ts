@@ -2,6 +2,7 @@ import { Grid } from "antd";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "@/services/api/request";
 import { getAgentHostStatus, restartAgentHost, type AgentHostStatus } from "@/services/api/agent-assistant";
+import { isCreativePreviewMode } from "@/services/workspace-mode";
 import {
     isAssistantTransientReason,
     resolveAssistantRestartError,
@@ -101,25 +102,6 @@ export function useAssistantHostStatus(open: boolean) {
         };
     }, [open]);
 
-    const restartHost = useCallback(async () => {
-        setStatusBusy(true);
-        try {
-            await restartAgentHost();
-            const nextStatus = await getAgentHostStatus();
-            consecutiveErrorsRef.current = 0;
-            statusRef.current = nextStatus;
-            setStatus(nextStatus);
-            rescheduleRef.current?.();
-        } catch (error) {
-            const failed = resolveAssistantRestartError(error);
-            statusRef.current = failed;
-            setStatus(failed);
-            rescheduleRef.current?.();
-        } finally {
-            setStatusBusy(false);
-        }
-    }, []);
-
     const refreshStatus = useCallback(async () => {
         try {
             const nextStatus = await getAgentHostStatus();
@@ -138,6 +120,30 @@ export function useAssistantHostStatus(open: boolean) {
             return failed;
         }
     }, []);
+
+    const restartHost = useCallback(async () => {
+        setStatusBusy(true);
+        try {
+            // creativePreview 不运行桌面端宿主进程，重试只重新探测后端状态。
+            if (isCreativePreviewMode()) {
+                await refreshStatus();
+                return;
+            }
+            await restartAgentHost();
+            const nextStatus = await getAgentHostStatus();
+            consecutiveErrorsRef.current = 0;
+            statusRef.current = nextStatus;
+            setStatus(nextStatus);
+            rescheduleRef.current?.();
+        } catch (error) {
+            const failed = resolveAssistantRestartError(error);
+            statusRef.current = failed;
+            setStatus(failed);
+            rescheduleRef.current?.();
+        } finally {
+            setStatusBusy(false);
+        }
+    }, [refreshStatus]);
 
     return {
         status,

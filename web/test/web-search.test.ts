@@ -27,7 +27,7 @@ describe("web-search settings helpers", () => {
             effectiveSource: "unconfigured",
         };
         expect(webSearchStatusDescription(base, false, false)).toContain("尚未配置");
-        expect(webSearchStatusDescription({ ...base, managedReady: true, effectiveSource: "managed" }, false, false)).toContain("BeefTV 官方算力");
+        expect(webSearchStatusDescription({ ...base, managedReady: true, effectiveSource: "managed" }, false, false)).toContain("平台官方算力");
         expect(webSearchStatusDescription({ ...base, mode: "custom", hasApiKey: true, effectiveSource: "custom" }, false, false)).toContain("DeepSeek 官方搜索");
         expect(webSearchStatusDescription({ ...base, mode: "off", effectiveSource: "disabled" }, false, false)).toContain("已关闭");
     });

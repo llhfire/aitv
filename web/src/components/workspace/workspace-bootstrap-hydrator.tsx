@@ -195,7 +195,7 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
         children
     ) : (
         <FullScreenLoader
-            label={isWebWorkspaceMode() ? "正在连接 BeefTV 云端工作区" : "正在准备本地工作区"}
+            label={isWebWorkspaceMode() ? "正在连接云端工作区" : "正在准备本地工作区"}
             detail={bootSnapshot.detail || "加载项目、画布与模型配置"}
         />
     );
