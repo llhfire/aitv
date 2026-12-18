@@ -18,7 +18,7 @@ import { currentModelConnectionReceipt, useModelConnectionTests } from "@/stores
 import { ModelLogo } from "@/components/model-logo";
 import { getBuiltinPresetsVersion, getPartnerIndicatorVersion, livePartnerSyncIssues, subscribeBuiltinPresets, subscribePartnerIndicator, unnoticedLivePartners } from "@/lib/builtin-service-presets";
 import { MODEL_SERVICE_PRESETS, isTopazUpscaleChannel, channelAllowsEmptyAPIKey, mergeSavedServiceChannel, pluginServices, servicePresetFor } from "@/lib/model-service-presets";
-import { workspaceCapabilities } from "@/services/workspace-mode";
+import { isCreativePreviewMode, workspaceCapabilities } from "@/services/workspace-mode";
 import { localWorkspaceConfig } from "@/lib/user-session";
 import { getLocalModelConfig } from "@/services/api/workspace";
 import { acceptExternalModelConfig, commitModelConfig, flushModelConfig, getModelConfigPersistenceState, subscribeModelConfigPersistence, withoutModelConfigAutosave, type ModelConfigPersistenceState } from "@/services/model-config-repository";
@@ -41,7 +41,25 @@ type ChannelSettingsPaneProps = {
     embedded?: boolean;
 };
 
-export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded = false }: ChannelSettingsPaneProps) {
+/**
+ * 托管预览模式下前台只能选择平台已上架模型，禁止渲染任何渠道/密钥编辑表单，
+ * 即使被路由意外打开也只展示只读说明。
+ */
+export function ChannelSettingsPane(props: ChannelSettingsPaneProps) {
+    if (isCreativePreviewMode()) {
+        return (
+            <section className="account-embedded-section-bar" role="note" aria-label="平台托管模型">
+                <div>
+                    <h3>平台托管模型</h3>
+                    <p>模型由平台运营统一配置，此处仅可选择各场景默认使用的已上架模型</p>
+                </div>
+            </section>
+        );
+    }
+    return <ChannelSettingsPaneInner {...props} />;
+}
+
+function ChannelSettingsPaneInner({ onOpenDiagnostics, onOpenModels, embedded = false }: ChannelSettingsPaneProps) {
     const { message } = App.useApp();
     const config = useConfigStore((state) => state.config);
     const replaceConfig = useConfigStore((state) => state.replaceConfig);

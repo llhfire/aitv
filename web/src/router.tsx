@@ -7,7 +7,15 @@ import { syncActiveClientPlugins } from "@/lib/plugins/plugin-client-loader";
 import { setPluginHostNavigator } from "@/lib/plugins/plugin-host-runtime";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { FullScreenLoader, WorkspaceRouteLoader } from "@/components/ui/aceternity/full-screen-loader";
-import { loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, loadCreatePage, loadPluginsPage, loadSkillsPage } from "@/lib/workspace-route-modules";
+import {
+    loadAssetsPage,
+    loadCanvasPage,
+    loadCanvasProjectPage,
+    loadCreatePage,
+    loadPluginsPage,
+    loadSkillsPage,
+} from "@/lib/workspace-route-modules";
+import { adminConsoleRoutes } from "@/pages/admin/admin-routes";
 import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
 import { creativeCommerceRoutes } from "@/pages/creative/creative-commerce-routes";
 import RouteErrorPage from "@/pages/route-error";
@@ -22,7 +30,6 @@ const AssetsPage = lazy(loadAssetsPage);
 const CanvasPage = lazy(loadCanvasPage);
 const CanvasProjectPage = lazy(loadCanvasProjectPage);
 const CreativeLibraryPage = lazy(() => import("@/pages/creative-library"));
-const CreativeOperationsPage = lazy(() => import("@/pages/creative-operations"));
 const CreativeArchivePage = lazy(() => import("@/pages/creative-archive"));
 const CreatePage = lazy(loadCreatePage);
 const NotFound = lazy(() => import("@/pages/not-found"));
@@ -99,6 +106,7 @@ function devRoutes() {
 
 export const router = createWorkspaceRouter([
     ...(import.meta.env.DEV ? devRoutes() : []),
+    ...adminConsoleRoutes,
     {
         element: <WorkspaceLayout />,
         errorElement: <RouteErrorPage />,
@@ -119,7 +127,6 @@ export const router = createWorkspaceRouter([
             { path: "/studio/reference", element: deferred(<AdReferenceStudioPage />) },
             { path: "/studio/tools", element: deferred(<CreativeToolboxPage />) },
             { path: "/library", element: deferred(<CreativeLibraryPage />) },
-            { path: "/operations", element: deferred(<CreativeOperationsPage />) },
             { path: "/archive", element: deferred(<CreativeArchivePage />) },
             { path: "/assets", element: deferred(<AssetsPage />) },
             { path: "/studio/drama", element: <Navigate to="/project" replace /> },

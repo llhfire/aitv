@@ -12,7 +12,7 @@ import {
     type AiConfig,
     type ModelCapability,
 } from "@/stores/use-config-store";
-import { isWebWorkspaceMode, workspaceCapabilities } from "@/services/workspace-mode";
+import { isCreativePreviewMode, isWebWorkspaceMode, workspaceCapabilities } from "@/services/workspace-mode";
 
 export type DefaultModelKey = "imageModel" | "videoModel" | "textModel" | "audioModel" | "assistantModel" | "mediaReviewModel";
 
@@ -59,12 +59,18 @@ export function filterDefaultCapabilityModels(
 export function ModelDefaultGrid({ config, onChange, onOpenChannels }: { config: AiConfig; onChange: (key: DefaultModelKey, model: string) => void; onOpenChannels?: () => void }) {
     const localMode = workspaceCapabilities().local;
     const webMode = isWebWorkspaceMode();
+    const creativePreview = isCreativePreviewMode();
     const assistantModel = normalizeAssistantModel(config, config.assistantModel);
     const assistantOptions = assistantModelOptions(config);
     const mediaReviewModel = normalizeMediaReviewModel(config, config.mediaReviewModel);
     const mediaReviewOptions = mediaReviewModelOptions(config);
     return (
         <div className="model-default-settings">
+            {creativePreview ? (
+                <p role="note" className="text-[var(--fs-body)] leading-[22px] text-[var(--user-ink-muted)]">
+                    模型由平台运营统一配置，此处仅可选择各场景默认使用的已上架模型
+                </p>
+            ) : null}
             {rows.map((row) => {
                 const isAssistant = row.kind === "assistant";
                 const isMediaReview = row.kind === "media-review";
@@ -120,7 +126,7 @@ export function ModelDefaultGrid({ config, onChange, onOpenChannels }: { config:
                                 )}
                                 onChange={(model) => onChange(row.modelKey, model)}
                             />
-                            {!options.length && localMode && onOpenChannels ? <Button type="link" size="small" onClick={onOpenChannels}>添加模型渠道</Button> : null}
+                            {!creativePreview && !options.length && localMode && onOpenChannels ? <Button type="link" size="small" onClick={onOpenChannels}>添加模型渠道</Button> : null}
                         </div>
                     </section>
                 );

@@ -3,7 +3,7 @@ import { Button, Skeleton } from "antd";
 import { Bug, Code2, Database, FileText, HardDrive, Plug, SlidersHorizontal, UserRound } from "lucide-react";
 
 import { useBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
-import { isWebWorkspaceMode } from "@/services/workspace-mode";
+import { isCreativePreviewMode, isWebWorkspaceMode } from "@/services/workspace-mode";
 import { saveWebDefaultModelOverride } from "@/services/web-default-models";
 import { Kbd } from "@/components/ui/base/kbd";
 import { Switch } from "@/components/ui/base/switch";
@@ -136,7 +136,16 @@ export function SettingsWorkspaceContent({
 }: SettingsWorkspaceContentProps) {
     const contentRef = useRef<HTMLElement>(null);
     const webMode = isWebWorkspaceMode();
-    const visibleGroups = webMode ? WEB_SETTINGS_NAV_GROUPS : SETTINGS_NAV_GROUPS;
+    const creativePreview = isCreativePreviewMode();
+    const visibleGroups = webMode
+        ? (creativePreview
+            // 托管预览模式前台不开放渠道/密钥配置页，只保留默认模型选择。
+            ? WEB_SETTINGS_NAV_GROUPS.map((group) => ({
+                ...group,
+                items: group.items.filter((item) => item.id !== "mcp"),
+            }))
+            : WEB_SETTINGS_NAV_GROUPS)
+        : SETTINGS_NAV_GROUPS;
     const visibleSections = visibleGroups.flatMap((group) => group.items);
     const resolvedActive: SettingsModalSection = visibleSections.some((item) => item.id === active)
         ? active
@@ -232,7 +241,14 @@ export function SettingsWorkspaceContent({
 
                 {resolvedActive === "models" ? (
                     <div className="account-settings-models-pane">
-                        {webMode ? (
+                        {creativePreview ? (
+                            <div className="account-setting-row account-model-connection" role="note">
+                                <div>
+                                    <h3>平台托管模型</h3>
+                                    <p>模型由平台运营统一配置，此处仅可选择各场景默认使用的已上架模型</p>
+                                </div>
+                            </div>
+                        ) : webMode ? (
                             <div className="account-setting-row account-model-connection">
                                 <div>
                                     <h3>平台模型目录</h3>

@@ -30,7 +30,7 @@ function CreativeAccountLink({ collapsed }: { collapsed: boolean }) {
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     return <div className="w-full">
-        {user?.role === "admin" ? <Link to="/operations" className="app-workspace-nav-link flex min-h-10 items-center gap-2 px-2 text-sm" aria-label="运营管理"><UserRound className="size-4 shrink-0" aria-hidden="true" />{!collapsed && <span className="truncate">运营管理</span>}</Link> : !collapsed && <p className="truncate px-2 text-sm">{user?.username || "账号"}</p>}
+        {user?.role === "admin" ? <Link to="/admin" className="app-workspace-nav-link flex min-h-10 items-center gap-2 px-2 text-sm" aria-label="运营管理"><UserRound className="size-4 shrink-0" aria-hidden="true" />{!collapsed && <span className="truncate">运营管理</span>}</Link> : !collapsed && <p className="truncate px-2 text-sm">{user?.username || "账号"}</p>}
         <button type="button" disabled={busy} aria-label="退出登录" className="app-workspace-nav-link flex min-h-10 items-center gap-2 px-2 text-sm" onClick={async () => { setBusy(true); setError(""); try { await http.post("/workspace/logout", {}); window.location.assign("/"); } catch { setError("退出失败，请重试。"); setBusy(false); } }}><LogOut className="size-4 shrink-0" aria-hidden="true" />{!collapsed && <span>退出登录</span>}</button>
         <span role="status" aria-live="polite">{error}</span>
     </div>;
