@@ -19,14 +19,65 @@
     {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
     <section class="overview" aria-label="当前账号"><div><span>当前账号</span><strong>{{.User.Username}}</strong></div><div><span>账号类型</span><strong>{{if .IsAdmin}}运营管理员{{else}}普通用户{{end}}</strong></div><div><span>积分余额</span><strong>{{.User.Credits}}</strong></div></section>
     {{if .IsAdmin}}
-    <section class="panel"><h2>运营数据与模型</h2><p class="muted">查看跨账号任务、积分流水和素材，并管理生成阶段的服务端模型。</p><a class="canvas-link" href="/admin/data">查看运营数据</a> <a class="canvas-link" href="/admin/models">管理模型</a></section>
+    <section class="panel"><h2>运营数据与模型</h2><p class="muted">查看跨账号任务、积分流水和素材，并管理生成阶段的服务端模型。</p><a class="canvas-link" href="/admin">进入新版运营后台</a> <a class="canvas-link" href="/admin/data">查看运营数据</a> <a class="canvas-link" href="/admin/models">管理模型</a></section>
     <section class="panel"><div class="panel-heading"><div><h2>账号列表</h2><p class="muted">共 {{.Total}} 个账号，第 {{.Page}} 页。调整积分时可先翻页选择账号。</p></div></div><div class="table-scroll" tabindex="0" role="region" aria-labelledby="accounts-caption"><table><caption id="accounts-caption">账号及积分余额</caption><thead><tr><th scope="col">用户名</th><th scope="col">账号 ID</th><th scope="col">角色</th><th scope="col">状态</th><th scope="col">积分</th></tr></thead><tbody>{{range .Accounts}}<tr><th scope="row">{{.Username}}</th><td>{{.ID}}</td><td>{{if eq .Role "admin"}}运营管理员{{else}}普通用户{{end}}</td><td>{{if .Disabled}}已停用{{else}}正常{{end}}</td><td>{{.Credits}}</td></tr>{{else}}<tr><td colspan="5">此页暂无账号</td></tr>{{end}}</tbody></table></div><nav class="pagination" aria-label="账号分页">{{if .HasPrevious}}<a href="/?page={{.PreviousPage}}">上一页</a>{{end}}{{if .HasNext}}<a href="/?page={{.NextPage}}">下一页</a>{{end}}</nav></section>
     <div class="columns"><section class="panel"><h2 id="create-heading">创建账号</h2><p class="muted">为受邀用户创建账号。</p><form method="post" action="/form/accounts" aria-labelledby="create-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="new-name">用户名</label><input id="new-name" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="3" maxlength="64" required><label for="new-secret">初始密码</label><p id="secret-help" class="hint">至少 12 个字符。</p><input id="new-secret" name="secret" type="password" autocomplete="new-password" minlength="12" aria-describedby="secret-help" required><button class="reveal" type="button" data-secret-target="new-secret" aria-pressed="false" hidden>显示密码</button><button type="submit">创建账号</button></form></section>
     <section class="panel"><h2 id="grant-heading">人工增加积分</h2><p class="muted">为所选账号记录一笔积分调整。</p><form method="post" action="/form/credits" aria-labelledby="grant-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="grant-account">账号</label><select id="grant-account" name="accountId" required>{{range .Accounts}}<option value="{{.ID}}">{{.Username}}</option>{{end}}</select><label for="grant-amount">增加积分</label><input id="grant-amount" name="amount" type="number" min="1" max="1000000000" step="1" required><label for="grant-reason">调整原因</label><input id="grant-reason" name="reason" maxlength="200" required><input type="hidden" name="operationId" value="{{.OperationID}}"><button type="submit">确认增加积分</button></form></section></div>
     {{else if not .CanvasAvailable}}<section class="panel"><h2>工作区</h2><p class="muted">画布与制作功能正在接入当前账号。</p></section>{{end}}
   </main>
   {{else}}
-  <main class="login-layout"><div class="intro"><p class="eyebrow">创意工作台</p><h1>让灵感，成为<br>看得见的作品。</h1><p>从创意到成片，在一个工作台完成创作。</p><div class="intro-rule"></div><p class="small">当前为本机演练环境，已有作品与素材保持原样。</p></div><section class="login-card"><h2 id="login-heading">登录账号</h2><p class="muted">请输入运营人员提供的用户名和密码。</p>{{if .Notice}}<p class="notice" role="alert">{{.Notice}}</p>{{end}}<form method="post" action="/form/login" aria-labelledby="login-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="username">用户名</label><input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required><label for="secret">密码</label><input id="secret" name="secret" type="password" autocomplete="current-password" required><button class="reveal" type="button" data-secret-target="secret" aria-pressed="false" hidden>显示密码</button><button type="submit">登录</button></form><p class="hint">忘记密码？请联系运营人员。</p></section></main>
+  <main class="login-layout"><div class="intro"><p class="eyebrow">创意工作台</p><h1>让灵感，成为<br>看得见的作品。</h1><p>从创意到成片，在一个工作台完成创作。</p><div class="intro-rule"></div><p class="small">当前为本机演练环境，已有作品与素材保持原样。</p></div>
+    <section class="login-card" data-registration-mode="{{.RegistrationMode}}"{{if .RegisterNotice}} data-register-notice="true"{{end}}>
+      <div class="auth-tabs" role="tablist" aria-label="账号入口">
+        <button type="button" class="auth-tab" role="tab" id="tab-login" aria-controls="panel-login" aria-selected="true" data-auth-tab="login">登录账号</button>
+        <button type="button" class="auth-tab" role="tab" id="tab-register" aria-controls="panel-register" aria-selected="false" data-auth-tab="register">注册账号</button>
+      </div>
+      {{if .Notice}}<p class="notice" role="alert">{{.Notice}}</p>{{end}}
+      <div id="panel-login" role="tabpanel" aria-labelledby="tab-login" data-auth-panel="login">
+        <h2 id="login-heading">登录账号</h2>
+        <p class="muted">请输入运营人员提供的用户名和密码。</p>
+        <form method="post" action="/form/login" aria-labelledby="login-heading"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="username">用户名</label><input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required><label for="secret">密码</label><input id="secret" name="secret" type="password" autocomplete="current-password" required><button class="reveal" type="button" data-secret-target="secret" aria-pressed="false" hidden>显示密码</button><button type="submit">登录</button></form>
+        <p class="hint">忘记密码？请联系运营人员。</p>
+      </div>
+      <div id="panel-register" role="tabpanel" aria-labelledby="tab-register" data-auth-panel="register" hidden>
+        <h2 id="register-heading">注册账号</h2>
+        <p class="muted">个人创作者可自助注册，企业团队可创建企业空间或使用企业邀请码加入。</p>
+        {{if eq .RegistrationMode "admin_only"}}
+        <p class="notice" role="status">当前暂未开放自主注册，请联系运营人员开通账号。</p>
+        {{else}}
+        <form method="post" action="/form/register" aria-labelledby="register-heading" data-register-form>
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <fieldset class="role-group"><legend>账号类型</legend>
+            <label class="radio-option"><input type="radio" name="accountType" value="personal" checked> 个人创作者</label>
+            <label class="radio-option"><input type="radio" name="accountType" value="enterprise"> 企业团队</label>
+          </fieldset>
+          <div data-company-field hidden>
+            <label for="reg-company">公司名称</label>
+            <input id="reg-company" name="companyName" maxlength="120" autocomplete="organization">
+            <p class="hint">公司名称不重复即自动开通企业空间。</p>
+          </div>
+          <label for="reg-display">显示名称（可选）</label>
+          <input id="reg-display" name="displayName" maxlength="80" autocomplete="nickname">
+          <label for="reg-username">用户名</label>
+          <input id="reg-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="64" required>
+          <label for="reg-password">密码</label>
+          <p id="reg-password-help" class="hint">至少 12 个字符。</p>
+          <input id="reg-password" name="password" type="password" autocomplete="new-password" minlength="12" aria-describedby="reg-password-help" required>
+          <button class="reveal" type="button" data-secret-target="reg-password" aria-pressed="false" hidden>显示密码</button>
+          {{if eq .RegistrationMode "invite_only"}}
+          <label for="reg-invite">邀请码</label>
+          <input id="reg-invite" name="inviteCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" required>
+          <p class="hint">当前仅支持邀请注册，请输入运营人员发放的邀请码。</p>
+          {{else}}
+          <label for="reg-invite">邀请码（可选）</label>
+          <input id="reg-invite" name="inviteCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32">
+          {{end}}
+          <button type="submit">注册并登录</button>
+        </form>
+        {{end}}
+      </div>
+    </section>
+  </main>
   {{end}}
 </body>
 </html>

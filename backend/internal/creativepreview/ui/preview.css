@@ -56,3 +56,14 @@ tbody th { position: sticky; left: 0; background: #fff; font-weight: 600; }
 .pagination a:focus-visible { outline: 3px solid #185adb; outline-offset: 2px; }
 .canvas-link { display: inline-flex; align-items: center; min-height: 40px; color: #185adb; font-size: 14px; font-weight: 650; text-decoration: none; }
 .canvas-link:focus-visible { outline: 3px solid #185adb; outline-offset: 2px; }
+
+.auth-tabs { display: flex; gap: 6px; margin: -8px 0 18px; padding: 4px; border-radius: 9px; background: #eef2f7; }
+.auth-tab { flex: 1; min-height: 38px; margin: 0; border-radius: 7px; background: transparent; color: #42536b; font-size: 14px; font-weight: 600; }
+.auth-tab:hover { background: #e2e9f2; }
+.auth-tab[aria-selected="true"] { background: #fff; color: #164dbb; box-shadow: 0 1px 3px rgb(22 42 74 / 12%); }
+.role-group { margin: 0; padding: 0; border: 0; }
+.role-group legend { margin-bottom: 6px; color: #35435a; font-size: 13px; font-weight: 600; }
+.radio-option { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-weight: 500; }
+.radio-option input { width: 16px; min-height: 16px; height: 16px; margin: 0; padding: 0; accent-color: #185adb; }
+[data-company-field] { display: flex; flex-direction: column; gap: 9px; }
+[data-company-field][hidden], [data-auth-panel][hidden] { display: none; }

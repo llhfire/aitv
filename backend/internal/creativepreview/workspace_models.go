@@ -28,6 +28,7 @@ type managedModelBuilder struct {
 	modelProfiles []any
 	logicalModels []any
 	profileIndex  map[string]int
+	logicalIndex  map[string]int
 	modelSeen     map[string]bool
 	logicalSeen   map[string]bool
 }
@@ -35,6 +36,7 @@ type managedModelBuilder struct {
 func newManagedModelBuilder() *managedModelBuilder {
 	return &managedModelBuilder{
 		profileIndex: map[string]int{},
+		logicalIndex: map[string]int{},
 		modelSeen:    map[string]bool{},
 		logicalSeen:  map[string]bool{},
 	}
@@ -70,6 +72,7 @@ func (b *managedModelBuilder) add(model, capability, protocol string, inputModal
 	b.modelProfiles = append(b.modelProfiles, profile)
 	if !b.logicalSeen[model] {
 		b.logicalSeen[model] = true
+		b.logicalIndex[model] = len(b.logicalModels)
 		b.logicalModels = append(b.logicalModels, map[string]any{
 			"id":          model,
 			"name":        model,
@@ -77,6 +80,64 @@ func (b *managedModelBuilder) add(model, capability, protocol string, inputModal
 			"channelName": managedChannelName,
 			"capability":  capability,
 		})
+	}
+}
+
+func managedCatalogProtocol(capability string) string {
+	switch capability {
+	case "image":
+		return "openai-image"
+	case "video":
+		return "volcengine-ark-video"
+	case "audio", "asr":
+		return "openai-audio"
+	default:
+		return "chat-completion"
+	}
+}
+
+// addCatalog merges an administrator-published catalogue entry. Only the
+// client-safe fields (display name, capability, credits hint and tags) are
+// copied; endpoints and credentials are never part of PublishedCatalogModel.
+func (b *managedModelBuilder) addCatalog(entry creativestudio.PublishedCatalogModel) {
+	model := strings.TrimSpace(entry.ModelID)
+	capability := strings.TrimSpace(entry.Capability)
+	if model == "" {
+		return
+	}
+	switch capability {
+	case "text", "vision", "image", "video", "audio", "asr":
+	default:
+		return
+	}
+	protocol := managedCatalogProtocol(capability)
+	b.add(model, capability, protocol, nil)
+	index, ok := b.profileIndex[model]
+	if !ok {
+		return
+	}
+	profile, ok := b.modelProfiles[index].(map[string]any)
+	if !ok {
+		return
+	}
+	displayName := strings.TrimSpace(entry.DisplayName)
+	if displayName == "" {
+		displayName = model
+	}
+	profile["displayName"] = displayName
+	profile["capability"] = capability
+	profile["protocol"] = protocol
+	tags := make([]string, 0, len(entry.Tags))
+	tags = append(tags, entry.Tags...)
+	profile["tags"] = tags
+	profile["creditsHint"] = entry.CreditsHint
+	if logicalIndex, ok := b.logicalIndex[model]; ok {
+		if logical, ok := b.logicalModels[logicalIndex].(map[string]any); ok {
+			logical["name"] = displayName
+			logical["capability"] = capability
+			logical["tags"] = append([]string{}, tags...)
+			logical["creditsHint"] = entry.CreditsHint
+		}
 	}
 }
 
@@ -153,6 +214,14 @@ func (s *Server) buildManagedModelConfig(ctx context.Context) (config map[string
 		builder.add(row.Model, "audio", "openai-audio", nil)
 	}
 
+	if s != nil && s.store != nil {
+		if catalog, err := s.store.ListPublishedCatalogModels(ctx); err == nil {
+			for _, entry := range catalog {
+				builder.addCatalog(entry)
+			}
+		}
+	}
+
 	textModel := pickFirstVerified(byStage, []string{"general_text"})
 	if textModel == "" {
 		textModel = pickFirstVerified(byStage, []string{"drama_draft"})
@@ -205,6 +274,11 @@ func (s *Server) buildManagedModelConfig(ctx context.Context) (config map[string
 	return config, logicalModels, revision
 }
 
+const (
+	managedModelsOnlyReason  = "managed_models_only"
+	managedModelsOnlyMessage = "模型渠道由平台运营统一配置，前台仅支持选择已上架模型"
+)
+
 func (s *Server) workspaceModelConfig(w http.ResponseWriter, r *http.Request) {
 	if !s.authorizePreviewRequest(w, r) {
 		return
@@ -218,4 +292,28 @@ func (s *Server) workspaceModelConfig(w http.ResponseWriter, r *http.Request) {
 		"health":   "ready",
 		"source":   "creative-managed",
 	}})
+}
+
+// serveWorkspaceModelConfigRoute keeps the read-only managed catalogue while
+// refusing every legacy frontend write attempt with a machine-readable reason.
+func (s *Server) serveWorkspaceModelConfigRoute(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		s.workspaceModelConfig(w, r)
+		return
+	}
+	if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+		previewError(w, http.StatusForbidden, "origin_forbidden", "请求来源无效")
+		return
+	}
+	previewError(w, http.StatusForbidden, managedModelsOnlyReason, managedModelsOnlyMessage)
+}
+
+// serveBlockedCustomModelRelay retires every frontend /api/ai/custom request:
+// model channels are configured exclusively by operators through /api/admin.
+func (s *Server) serveBlockedCustomModelRelay(w http.ResponseWriter, r *http.Request) {
+	if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+		previewError(w, http.StatusForbidden, "origin_forbidden", "请求来源无效")
+		return
+	}
+	previewError(w, http.StatusForbidden, managedModelsOnlyReason, managedModelsOnlyMessage)
 }

@@ -100,11 +100,11 @@ func TestWorkspaceModelConfigSyncsVerifiedStageModelsOnly(t *testing.T) {
 		Code int    `json:"code"`
 		Msg  string `json:"msg"`
 		Data struct {
-			Config    map[string]any `json:"config"`
-			Revision  int64          `json:"revision"`
-			Health    string         `json:"health"`
-			Source    string         `json:"source"`
-			Logical   []any          `json:"-"`
+			Config   map[string]any `json:"config"`
+			Revision int64          `json:"revision"`
+			Health   string         `json:"health"`
+			Source   string         `json:"source"`
+			Logical  []any          `json:"-"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(res.Body.Bytes(), &envelope); err != nil {

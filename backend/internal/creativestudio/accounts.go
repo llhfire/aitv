@@ -28,22 +28,35 @@ const iterations = 600000
 const maxCredits int64 = 1000000000
 
 var (
-	ErrCredentials = errors.New("invalid_credentials")
-	ErrForbidden   = errors.New("forbidden")
-	ErrInvalid     = errors.New("invalid_input")
-	ErrConflict    = errors.New("operation_conflict")
+	ErrCredentials        = errors.New("invalid_credentials")
+	ErrForbidden          = errors.New("forbidden")
+	ErrInvalid            = errors.New("invalid_input")
+	ErrConflict           = errors.New("operation_conflict")
+	ErrNotFound           = errors.New("not_found")
+	ErrUsernameTaken      = errors.New("username_taken")
+	ErrOrgNameTaken       = errors.New("org_name_taken")
+	ErrRegistrationClosed = errors.New("registration_closed")
+	ErrInviteCodeInvalid  = errors.New("invite_code_invalid")
 )
 
 type Account struct {
-	ID           string `gorm:"primaryKey;size:64"`
-	Username     string `gorm:"uniqueIndex;not null;size:64"`
-	PasswordHash string `gorm:"not null" json:"-"`
-	Role         string `gorm:"not null;size:16"`
-	Disabled     bool   `gorm:"not null"`
-	Version      int64  `gorm:"not null"`
-	Credits      int64  `gorm:"not null"`
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID                 string     `gorm:"primaryKey;size:64" json:"id"`
+	Username           string     `gorm:"uniqueIndex;not null;size:64" json:"username"`
+	PasswordHash       string     `gorm:"not null" json:"-"`
+	Role               string     `gorm:"not null;size:16" json:"role"`
+	Disabled           bool       `gorm:"not null" json:"disabled"`
+	Version            int64      `gorm:"not null" json:"version"`
+	Credits            int64      `gorm:"not null" json:"credits"`
+	AccountType        string     `gorm:"not null;default:'personal';size:24" json:"accountType"`
+	DisplayName        string     `gorm:"not null;default:'';size:80" json:"displayName"`
+	RegisterSource     string     `gorm:"not null;default:'admin_created';size:32" json:"registerSource"`
+	DisabledReason     string     `gorm:"not null;default:'';size:200" json:"disabledReason"`
+	DisabledAt         *time.Time `json:"disabledAt,omitempty"`
+	MustChangePassword bool       `gorm:"not null;default:false" json:"mustChangePassword"`
+	LastLoginAt        *time.Time `json:"lastLoginAt,omitempty"`
+	LastLoginIP        string     `gorm:"not null;default:'';size:64" json:"lastLoginIp"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt"`
 }
 
 func (Account) TableName() string { return "creative_accounts" }
@@ -107,7 +120,7 @@ func (s *Store) Migrate() error {
 	if s == nil || s.db == nil {
 		return ErrInvalid
 	}
-	return s.db.AutoMigrate(&Account{}, &Session{}, &Audit{}, &Ledger{}, &GenerationReservation{}, &StageModel{}, &StagePrice{}, &ExternalConfig{}, &bootstrapGuard{}, &legacyImport{}, &LegacyLedger{}, &LegacyAudit{})
+	return s.db.AutoMigrate(&Account{}, &Session{}, &Audit{}, &Ledger{}, &GenerationReservation{}, &StageModel{}, &StagePrice{}, &ExternalConfig{}, &bootstrapGuard{}, &legacyImport{}, &LegacyLedger{}, &LegacyAudit{}, &Organization{}, &OrgMember{}, &InviteCode{}, &SystemSetting{}, &ModelChannel{}, &CatalogModel{}, &ScenarioPrice{})
 }
 func NormalizeUsername(s string) string {
 	return strings.ToLower(strings.TrimSpace(norm.NFKC.String(s)))
@@ -189,7 +202,7 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username, secret string) err
 		if n != 0 {
 			return ErrConflict
 		}
-		return tx.Create(&Account{ID: id, Username: username, PasswordHash: hash, Role: "admin"}).Error
+		return tx.Create(&Account{ID: id, Username: username, PasswordHash: hash, Role: "admin", AccountType: "personal", RegisterSource: "admin_created"}).Error
 	})
 }
 func (s *Store) CreateAccount(ctx context.Context, actorID, username, secret string) error {
@@ -218,7 +231,7 @@ func (s *Store) CreateAccount(ctx context.Context, actorID, username, secret str
 		if err := requireAdmin(tx, actorID); err != nil {
 			return err
 		}
-		if err := tx.Create(&Account{ID: id, Username: username, PasswordHash: hash, Role: "user"}).Error; err != nil {
+		if err := tx.Create(&Account{ID: id, Username: username, PasswordHash: hash, Role: "user", AccountType: "personal", RegisterSource: "admin_created"}).Error; err != nil {
 			return err
 		}
 		return tx.Create(&Audit{ID: auditID, ActorID: actorID, TargetID: id, Action: "create_account"}).Error
@@ -254,12 +267,16 @@ func (s *Store) ListAccountsPage(ctx context.Context, actorID string, page, page
 		return nil, 0, err
 	}
 	var rows []Account
-	if err := s.db.WithContext(ctx).Select("id", "username", "role", "disabled", "version", "credits", "created_at", "updated_at").Order("created_at ASC, id ASC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error; err != nil {
+	if err := s.db.WithContext(ctx).Select("id", "username", "role", "disabled", "version", "credits", "account_type", "display_name", "register_source", "disabled_reason", "disabled_at", "must_change_password", "last_login_at", "last_login_ip", "created_at", "updated_at").Order("created_at ASC, id ASC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
 	return rows, total, nil
 }
 func (s *Store) Login(ctx context.Context, username, secret string, ttl time.Duration) (string, *Account, error) {
+	return s.login(ctx, username, secret, ttl, "")
+}
+
+func (s *Store) login(ctx context.Context, username, secret string, ttl time.Duration, clientIP string) (string, *Account, error) {
 	username = NormalizeUsername(username)
 	if !validUsername(username) || len([]byte(secret)) > 512 || ttl <= 0 || ttl > 30*24*time.Hour {
 		return "", nil, ErrCredentials
@@ -284,9 +301,47 @@ func (s *Store) Login(ctx context.Context, username, secret string, ttl time.Dur
 	if err = s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return "", nil, err
 	}
+	if len(clientIP) > 64 {
+		clientIP = ""
+	}
+	if updateErr := s.db.WithContext(ctx).Model(&Account{}).Where("id = ?", account.ID).UpdateColumns(map[string]any{"last_login_at": now, "last_login_ip": clientIP}).Error; updateErr != nil {
+		return "", nil, updateErr
+	}
+	account.LastLoginAt = &now
+	account.LastLoginIP = clientIP
 	account.PasswordHash = ""
 	return token, &account, nil
 }
+// IssueSession creates a fresh session for an already authenticated account
+// (for example immediately after self-registration) without re-verifying the
+// password. Disabled accounts never receive a session.
+func (s *Store) IssueSession(ctx context.Context, accountID string, ttl time.Duration) (string, error) {
+	if s == nil || s.db == nil || ttl <= 0 || ttl > 30*24*time.Hour {
+		return "", ErrInvalid
+	}
+	var account Account
+	if err := s.db.WithContext(ctx).Where("id = ?", accountID).Take(&account).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", ErrNotFound
+		}
+		return "", err
+	}
+	if account.Disabled {
+		return "", ErrForbidden
+	}
+	token, err := randomID(32)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256([]byte(token))
+	now := s.now()
+	row := Session{TokenHash: hex.EncodeToString(digest[:]), AccountID: account.ID, Version: account.Version, ExpiresAt: now.Add(ttl), CreatedAt: now}
+	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
 func (s *Store) Authenticate(ctx context.Context, token string) (*Account, error) {
 	if len(token) != 64 {
 		return nil, ErrCredentials

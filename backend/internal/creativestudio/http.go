@@ -96,7 +96,7 @@ func HTTPHandler(store *Store, origin string, allowLoopbackHTTP bool) (http.Hand
 			send(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited", "message": loginRateLimitMessage})
 			return
 		}
-		token, a, e := store.Login(r.Context(), input.Username, input.Secret, 12*time.Hour)
+		token, a, e := store.login(r.Context(), input.Username, input.Secret, 12*time.Hour, clientIP)
 		if e != nil {
 			limits.recordFailure(clientIP)
 			fail(w, 401, "invalid_credentials")

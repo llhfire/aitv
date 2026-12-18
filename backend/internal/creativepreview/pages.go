@@ -33,6 +33,8 @@ type pageData struct {
 	Page, PreviousPage, NextPage int
 	HasPrevious, HasNext         bool
 	Total                        int64
+	RegistrationMode             string
+	RegisterNotice               bool
 }
 
 func randomHex() (string, error) {
@@ -99,7 +101,10 @@ func (s *Server) servePages(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "暂时无法加载页面", http.StatusInternalServerError)
 		return true
 	}
-	data := pageData{CSRF: csrf, CanvasAvailable: s.ui != nil, LegacyAvailable: s.legacy != nil, OneClickAvailable: s.oneclick != nil}
+	data := pageData{CSRF: csrf, CanvasAvailable: s.ui != nil, LegacyAvailable: s.legacy != nil, OneClickAvailable: s.oneclick != nil, RegistrationMode: "invite_only"}
+	if settings, settingsErr := s.store.GetRegistrationSettings(r.Context()); settingsErr == nil && settings.Mode != "" {
+		data.RegistrationMode = settings.Mode
+	}
 	data.User, _ = s.store.AuthenticateRequest(r)
 	if data.User != nil && data.User.Role == "admin" {
 		data.IsAdmin = true
@@ -122,8 +127,23 @@ func (s *Server) servePages(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 	}
-	notices := map[string]string{"login": "用户名或密码不正确，或登录次数过多。", "create": "创建账号失败，请检查用户名和密码。", "credits": "积分调整失败，请检查输入后重试。", "expired": "页面已过期，请重新提交。", "created": "账号已创建。", "granted": "积分已增加。"}
-	data.Notice = notices[r.URL.Query().Get("notice")]
+	notices := map[string]string{
+		"login": "用户名或密码不正确，或登录次数过多。", "create": "创建账号失败，请检查用户名和密码。",
+		"credits": "积分调整失败，请检查输入后重试。", "expired": "页面已过期，请重新提交。",
+		"created": "账号已创建。", "granted": "积分已增加。",
+		"registration_closed": "当前暂未开放自主注册，请联系运营人员开通。",
+		"invite_code_invalid": "邀请码无效、已过期或已用尽。",
+		"org_name_taken":      "该公司名称已被注册，请核对或联系公司管理员邀请加入。",
+		"username_taken":      "该用户名已被占用。", "org_seat_limit": "该企业席位已满。",
+		"invalid_input": "注册信息不完整或格式不正确。", "register_failed": "注册失败，请稍后重试。",
+		"rate_limited": "注册请求过于频繁，请稍后再试。",
+	}
+	noticeKey := r.URL.Query().Get("notice")
+	data.Notice = notices[noticeKey]
+	switch noticeKey {
+	case "registration_closed", "invite_code_invalid", "org_name_taken", "username_taken", "org_seat_limit", "invalid_input", "register_failed", "rate_limited":
+		data.RegisterNotice = true
+	}
 	if err := pageTemplate.Execute(w, data); err != nil {
 		return true
 	}
@@ -150,6 +170,10 @@ func (c *capturedResponse) Write(p []byte) (int, error) {
 }
 
 func (s *Server) submitForm(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/form/register" {
+		s.submitRegisterForm(w, r)
+		return
+	}
 	paths := map[string]string{"/form/login": "/creative-auth/login", "/form/logout": "/creative-auth/logout", "/form/accounts": "/creative-admin/accounts", "/form/credits": "/creative-admin/credits"}
 	target, ok := paths[r.URL.Path]
 	if !ok {

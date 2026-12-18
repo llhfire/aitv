@@ -45,11 +45,11 @@ const (
 )
 
 var (
-	canvasTaskPNGOutput   = []byte("\x89PNG\r\n\x1a\ncanvas-task-image-output")
-	canvasTaskEditedPNG   = []byte("\x89PNG\r\n\x1a\ncanvas-task-image-edited")
-	canvasTaskRefPNG      = []byte("\x89PNG\r\n\x1a\ncanvas-task-image-ref")
-	canvasTaskVideoBytes  = []byte("canvas-task-video-fixture-stream")
-	canvasTaskAudioBytes  = []byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00")
+	canvasTaskPNGOutput  = []byte("\x89PNG\r\n\x1a\ncanvas-task-image-output")
+	canvasTaskEditedPNG  = []byte("\x89PNG\r\n\x1a\ncanvas-task-image-edited")
+	canvasTaskRefPNG     = []byte("\x89PNG\r\n\x1a\ncanvas-task-image-ref")
+	canvasTaskVideoBytes = []byte("canvas-task-video-fixture-stream")
+	canvasTaskAudioBytes = []byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00")
 )
 
 type canvasTaskObjectBackend struct {
@@ -233,18 +233,18 @@ func (u *canvasTaskUpstream) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type canvasTaskFixture struct {
-	t        *testing.T
-	ctx      context.Context
-	origin   string
-	store    *creativestudio.Store
-	server   *Server
-	a, b     *creativestudio.Account
-	at, bt   string
-	modelDir string
+	t         *testing.T
+	ctx       context.Context
+	origin    string
+	store     *creativestudio.Store
+	server    *Server
+	a, b      *creativestudio.Account
+	at, bt    string
+	modelDir  string
 	tasksPath string
-	tos      *tosassets.Store
-	objects  *canvasTaskObjectBackend
-	upstream *canvasTaskUpstream
+	tos       *tosassets.Store
+	objects   *canvasTaskObjectBackend
+	upstream  *canvasTaskUpstream
 }
 
 func newCanvasTaskFixture(t *testing.T) *canvasTaskFixture {

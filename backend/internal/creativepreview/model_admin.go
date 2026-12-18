@@ -23,6 +23,12 @@ func (s *Server) serveModelAdmin(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.Path != "/admin/models" && r.URL.Path != "/admin/models/save" && r.URL.Path != "/admin/models/verify" && r.URL.Path != "/admin/models/price" && r.URL.Path != "/admin/models/external" {
 		return false
 	}
+	// With a mounted React workspace, /admin/models is a client-side console
+	// route. Keep the legacy form page reachable via ?legacy=1 and keep the
+	// legacy POST endpoints serving every existing form.
+	if r.URL.Path == "/admin/models" && r.Method == http.MethodGet && s.ui != nil && r.URL.Query().Get("legacy") != "1" {
+		return false
+	}
 	if s.modelKeyDir == "" {
 		http.NotFound(w, r)
 		return true

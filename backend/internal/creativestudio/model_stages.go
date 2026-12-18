@@ -297,13 +297,32 @@ func (s *Store) ResolveStageModel(ctx context.Context, keyDir, stage string) (Ru
 type HTTPModelVerifier struct{}
 
 func (HTTPModelVerifier) Verify(ctx context.Context, endpoint, model, secret string) error {
-	normalized, err := normalizeModelEndpoint(endpoint)
-	if err != nil || !modelName.MatchString(model) || !validSecret(secret) {
+	if !modelName.MatchString(model) {
 		return ErrInvalid
+	}
+	models, err := fetchModelCatalog(ctx, endpoint, secret)
+	if err != nil {
+		return err
+	}
+	for _, id := range models {
+		if id == model {
+			return nil
+		}
+	}
+	return errors.New("模型目录中没有该模型")
+}
+
+// fetchModelCatalog reads an OpenAI-compatible /models catalogue under the
+// same strict endpoint and SSRF rules used for model verification. It returns
+// only model IDs and never propagates endpoints, credentials or upstream bodies.
+func fetchModelCatalog(ctx context.Context, endpoint, secret string) ([]string, error) {
+	normalized, err := normalizeModelEndpoint(endpoint)
+	if err != nil || !validSecret(secret) {
+		return nil, ErrInvalid
 	}
 	u, err := url.Parse(normalized)
 	if err != nil {
-		return ErrInvalid
+		return nil, ErrInvalid
 	}
 	loopback := allowLoopbackModels() && isLoopbackModelEndpoint(u)
 	basePath := u.Path
@@ -326,18 +345,18 @@ func (HTTPModelVerifier) Verify(ctx context.Context, endpoint, model, secret str
 	for index, address := range urls {
 		if !loopback {
 			if _, err = outbound.ValidateStrictPublicHTTPSURLContext(ctx, address); err != nil {
-				return errors.New("模型地址不是可验证的公网 HTTPS 地址")
+				return nil, errors.New("模型地址不是可验证的公网 HTTPS 地址")
 			}
 		}
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
-			return ErrInvalid
+			return nil, ErrInvalid
 		}
 		request.Header.Set("Authorization", "Bearer "+secret)
 		request.Header.Set("Accept", "application/json")
 		response, err := client.Do(request)
 		if err != nil {
-			return errors.New("模型服务连接失败")
+			return nil, errors.New("模型服务连接失败")
 		}
 		if response.StatusCode == http.StatusNotFound && index+1 < len(urls) {
 			response.Body.Close()
@@ -345,7 +364,7 @@ func (HTTPModelVerifier) Verify(ctx context.Context, endpoint, model, secret str
 		}
 		if response.StatusCode != http.StatusOK {
 			response.Body.Close()
-			return errors.New("模型服务验证失败，请检查地址和凭证")
+			return nil, errors.New("模型服务验证失败，请检查地址和凭证")
 		}
 		var catalogue struct {
 			Data []struct {
@@ -355,14 +374,35 @@ func (HTTPModelVerifier) Verify(ctx context.Context, endpoint, model, secret str
 		decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&catalogue)
 		response.Body.Close()
 		if decodeErr != nil {
-			return errors.New("模型目录响应无效")
+			return nil, errors.New("模型目录响应无效")
 		}
+		models := make([]string, 0, len(catalogue.Data))
+		seen := map[string]bool{}
 		for _, item := range catalogue.Data {
-			if item.ID == model {
-				return nil
+			id := strings.TrimSpace(item.ID)
+			if id == "" || len(id) > 160 || seen[id] {
+				continue
 			}
+			seen[id] = true
+			models = append(models, id)
 		}
-		return errors.New("模型目录中没有该模型")
+		return models, nil
 	}
-	return errors.New("模型服务验证失败，请检查地址和凭证")
+	return nil, errors.New("模型服务验证失败，请检查地址和凭证")
+}
+
+// ProbeChannelModels lists the upstream /models catalogue for a saved channel.
+// Credentials stay server-side and only model identifiers are returned.
+func (s *Store) ProbeChannelModels(ctx context.Context, actorID, keyDir, channelID string) ([]string, error) {
+	if s == nil || s.db == nil {
+		return nil, ErrInvalid
+	}
+	if err := requireAdmin(s.db.WithContext(ctx), actorID); err != nil {
+		return nil, err
+	}
+	runtime, err := s.ResolveChannelSecret(ctx, keyDir, channelID)
+	if err != nil {
+		return nil, err
+	}
+	return fetchModelCatalog(ctx, runtime.BaseURL, runtime.Secret)
 }

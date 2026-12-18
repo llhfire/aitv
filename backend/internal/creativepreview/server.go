@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"infinite-canvas/backend/internal/bootstrap"
@@ -38,6 +39,8 @@ type Server struct {
 	taskMediaClient    *http.Client
 	commerceStore      *commerce.Store
 	commerceHTTPClient *http.Client
+	registerMu         sync.Mutex
+	registerLimiter    *registerRateLimiter
 }
 
 // Open mounts only the verified canvas-document endpoints on an isolated
@@ -260,6 +263,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.servePages(w, r) {
 		return
 	}
+	if s.serveAuthAPI(w, r) {
+		return
+	}
+	if s.serveAdminAPI(w, r) {
+		return
+	}
 	if s.serveLegacy(w, r) {
 		return
 	}
@@ -299,8 +308,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.workspaceBootstrap(w, r)
 		return
 	}
-	if r.Method == http.MethodGet && r.URL.Path == "/api/web/model-config" {
-		s.workspaceModelConfig(w, r)
+	if r.URL.Path == "/api/web/model-config" {
+		s.serveWorkspaceModelConfigRoute(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/ai/custom") {
+		s.serveBlockedCustomModelRelay(w, r)
 		return
 	}
 	if r.URL.Path == "/api/workspace/logout" {

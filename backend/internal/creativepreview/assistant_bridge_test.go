@@ -426,9 +426,9 @@ func TestPreviewAssistantPublicForgeryAndInternalCallbackDualFactor(t *testing.T
 	}
 	// Valid agent token + valid session but forged user id must fail.
 	if resp, body := callInternal("/api/ops/canvas.get", `{"params":{"canvasId":"canvas-a"}}`, map[string]string{
-		"X-Beeftv-Agent-Token":          f.agentToken,
-		"X-Beeftv-Web-Session-Token":    f.aToken,
-		"X-Beeftv-User-Id":              f.b.ID,
+		"X-Beeftv-Agent-Token":       f.agentToken,
+		"X-Beeftv-Web-Session-Token": f.aToken,
+		"X-Beeftv-User-Id":           f.b.ID,
 	}); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("internal forged user id: %d %s", resp.StatusCode, body)
 	}
