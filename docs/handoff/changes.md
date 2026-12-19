@@ -101,6 +101,11 @@
 - 本地已运行：`cd backend && go test ./internal/creativestudio/... ./internal/commerce/...`、`go test ./internal/creativepreview/...`（修复蒙版测试伪造 PNG 输入/输出后全包通过，含新增 `TestEnterpriseApplicationAPIFlow`、`TestPromoterAPIRoleIsolation`、`TestHealthProbesReportDatabaseReadiness`）、`go test ./internal/oneclick -count=1`（含活跃任务上限确认/补跑/HTTP 429 用例）、`cd web && bun test test/creative-commerce.test.ts`、`bun run build`、`bun run lint`、`node scripts/structure-budget.mjs`、`node scripts/deadcode-budget.mjs`、`sh -n deploy/creative-preview-entrypoint.sh` 与 `docker compose -f deploy/docker-compose.prod.yml config`（占位变量）；重建并重启本机隔离预览后 `/api/health/live` 与 `/api/health/ready` 返回 200，刷新登录页确认「企业入驻」标签与登录方式占位。
 - 2026-12-19 交付前再次运行定向后端测试（`internal/oneclick`、`internal/creativestudio`、`internal/commerce`、`internal/creativepreview` 重点用例）、前端定向测试（32 pass / 0 fail）、`bun run build`、`bun run lint` 与三项仓库门禁，均通过；同日已按发布流程备份并部署到目标环境，重启前确认无活跃一键任务，健康检查与公开冒烟见 [validation.md](validation.md) 1.3。未调用真实付费上游，Docker daemon 未运行未做仓库模板镜像构建/容器启动；登录后的浏览器真机验收仍需按 validation.md 执行。
 
+## 阶段六后前端体验增量（已提交并部署）
+
+- **创作工坊列表封面**（`0273b2a4`）：`web/src/pages/creative/studio-list-page.tsx` 的列表卡片封面从固定高度裁切改为 `aspect-video` 容器 + `object-contain`，9:16 等竖屏成片在卡片内完整等比展示。
+- **进行中任务生成阶段动画与轮询**（`0ad9d2d7`）：新增 `web/src/components/creative/creative-job-generating-status.tsx`，按视频/配音任务展示轮换的等待阶段文字（分析素材、构思分镜、生成关键场景、生成人物/动作、合成成片等）、动态省略点与滑动进度条；文案明确为等待示意。`CreativeJobStatusPanel` 进行中提示与列表卡片占位复用该组件，并尊重 `prefers-reduced-motion`。`web/src/components/creative/creative-studio-constants.ts` 新增单一常量 `ONECLICK_ACTIVE_POLL_INTERVAL_MS = 30_000`，列表、详情与共享工作区 hook 统一按 30 秒轮询活跃任务。已在本机隔离预览完成浏览器视觉与约 30 秒实际轮询验证，并完成前端增量部署。
+
 ## 当前整体能力边界（交接速览）
 
 1. **多租户创意 SaaS 路由只在 `cmd/creative-preview` 中组装**；主仓官方本地应用（`cmd/desktop`、`cmd/server`、`cmd/beeftv`）是不同组合路径。`deploy/` Compose 已切换为 `cmd/creative-preview` 模板但尚未完成本地 Docker 构建与容器联调；目标环境线上通过独立发布包运行 `cmd/creative-preview`，阶段五与阶段六已部署（见 [validation.md](validation.md) 1.3），后续再部署须核对目标环境实际版本。
