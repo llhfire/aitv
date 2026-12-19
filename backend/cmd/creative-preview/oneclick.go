@@ -66,7 +66,17 @@ func setupOneClick(db *gorm.DB, accounts *creativestudio.Store, objects *tosasse
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	executor := &oneclick.Executor{Queue: queue, Models: modelregistry.Resolver{Store: accounts, KeyDir: filepath.Join(root, "model-keys")}, Assets: assets, Credits: accounts, Prices: modelregistry.Prices{Store: accounts}, Provider: router, Composer: composer, Budget: budget}
+	resolver := modelregistry.Resolver{Store: accounts, KeyDir: filepath.Join(root, "model-keys")}
+	detector, err := oneclick.NewQwenEditHitDetector(resolver, objects)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	hitPlanner, err := oneclick.NewCachedEditHitPlanner(db, detector)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	budget.EditPlanner = hitPlanner
+	executor := &oneclick.Executor{Queue: queue, Models: resolver, Assets: assets, Credits: accounts, Prices: modelregistry.Prices{Store: accounts}, Provider: router, Composer: composer, Budget: budget, EditPlanner: hitPlanner}
 	worker := &oneclick.Worker{Executor: executor}
 	auth := func(r *http.Request) (string, error) {
 		account, err := accounts.AuthenticateRequest(r)
@@ -75,7 +85,7 @@ func setupOneClick(db *gorm.DB, accounts *creativestudio.Store, objects *tosasse
 		}
 		return account.ID, nil
 	}
-	handler, err := oneclick.HTTPHandler(queue, auth, assets, origin, worker.Available, worker.CheckQuote)
+	handler, err := oneclick.HTTPHandler(queue, auth, assets, origin, budget, worker.Available, worker.CheckQuote)
 	if err != nil {
 		return nil, nil, nil, err
 	}

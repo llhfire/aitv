@@ -30,7 +30,7 @@ func TestReferenceNewQuoteChargesOneVideoStepAndRejectsInvalidInputs(t *testing.
 func TestReferenceNewHTTPQuoteOwnerIsolation(t *testing.T) {
 	_, q := budgetFixture(t, 100)
 	origin := "http://localhost:8896"
-	handler, err := HTTPHandler(q, func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }, testAssets{}, origin, func(context.Context, string) error { return nil }, func(context.Context, string, string) error { return nil })
+	handler, err := HTTPHandler(q, func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }, testAssets{}, origin, nil, func(context.Context, string) error { return nil }, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

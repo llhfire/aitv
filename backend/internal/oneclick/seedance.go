@@ -24,7 +24,7 @@ import (
 
 const maxVideoBytes int64 = 512 << 20
 
-var safeUpstreamCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+var safeUpstreamCode = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
 
 type upstreamFailure struct {
 	code string
@@ -185,10 +185,10 @@ type VideoAssets interface {
 }
 type URLValidator func(context.Context, string) error
 type Seedance struct {
-	assets                         VideoAssets
-	modelHTTP, mediaHTTP, editHTTP *http.Client
-	validate                       URLValidator
-	poll                           time.Duration
+	assets               VideoAssets
+	modelHTTP, mediaHTTP *http.Client
+	validate             URLValidator
+	poll                 time.Duration
 }
 
 func NewSeedance(assets VideoAssets) (*Seedance, error) {
@@ -199,9 +199,7 @@ func NewSeedance(assets VideoAssets) (*Seedance, error) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	media := outbound.StrictPublicHTTPSClient(10 * time.Minute)
 	media.CheckRedirect = client.CheckRedirect
-	edit := outbound.StrictPublicHTTPSClient(25 * time.Minute)
-	edit.CheckRedirect = client.CheckRedirect
-	return &Seedance{assets: assets, modelHTTP: client, mediaHTTP: media, editHTTP: edit, validate: func(ctx context.Context, raw string) error {
+	return &Seedance{assets: assets, modelHTTP: client, mediaHTTP: media, validate: func(ctx context.Context, raw string) error {
 		_, err := outbound.ValidateStrictPublicHTTPSURLContext(ctx, raw)
 		return err
 	}, poll: 4 * time.Second}, nil
@@ -387,32 +385,6 @@ func (s *Seedance) submitAsync(ctx context.Context, r StageRequest) (string, err
 	return result.ID, nil
 }
 
-// editEndpoint derives the synchronous edit endpoint from the stage base
-// endpoint (which is normalized to /api/v3 for the async Sub2API protocol).
-func (s *Seedance) editEndpoint(ctx context.Context, r StageRequest) (string, error) {
-	if s == nil || s.validate == nil || r.Model.Endpoint == "" {
-		return "", ErrDefiniteFailure
-	}
-	base, err := url.Parse(r.Model.Endpoint)
-	if err != nil || base.User != nil || base.RawQuery != "" || base.Fragment != "" || base.Scheme != "https" || base.Host == "" {
-		return "", ErrDefiniteFailure
-	}
-	p := strings.TrimRight(base.Path, "/")
-	for _, suffix := range []string{"/api/v3", "/v1"} {
-		if strings.HasSuffix(p, suffix) {
-			p = strings.TrimSuffix(p, suffix)
-			break
-		}
-	}
-	base.Path = strings.TrimRight(p, "/") + "/v1/videos/generations"
-	base.RawPath = ""
-	target := base.String()
-	if err := s.validate(ctx, target); err != nil {
-		return "", ErrDefiniteFailure
-	}
-	return target, nil
-}
-
 func (s *Seedance) editContent(ctx context.Context, r StageRequest, prompt, source string, images, audios []string) ([]any, error) {
 	content := []any{map[string]any{"type": "text", "text": prompt}}
 	videos, ok := s.assets.(interface {
@@ -467,9 +439,10 @@ func (s *Seedance) editContent(ctx context.Context, r StageRequest, prompt, sour
 	return content, nil
 }
 
-// submitEdit calls the documented synchronous edit endpoint. The saved
-// resource ID is returned as the step's external identity so Await can resume
-// without submitting a second paid request.
+// submitEdit creates an asynchronous Seedance edit task through the
+// documented contents/generations/tasks endpoint. The returned upstream task ID
+// is persisted as the step's external identity so polling can resume without
+// submitting a second paid request.
 func (s *Seedance) submitEdit(ctx context.Context, r StageRequest) (string, error) {
 	if s == nil || s.assets == nil || s.validate == nil || !s.Supports(r.Model.Stage) || r.Kind != "ad-reference" || strings.TrimSpace(r.Model.Model) == "" ||
 		r.Model.VideoProtocol != protocol.Sub2APIVideoProtocol || r.Model.Secret == "" || r.Model.Version <= 0 ||
@@ -477,8 +450,6 @@ func (s *Seedance) submitEdit(ctx context.Context, r StageRequest) (string, erro
 		r.IdempotencyKey == "" || len(r.IdempotencyKey) > 256 {
 		return "", ErrDefiniteFailure
 	}
-	// The model catalogue name configured for the verified stage is the wire
-	// model; do not rewrite it to another provider alias.
 	wireModel := r.Model.Model
 	var in struct {
 		ReferenceVideo string   `json:"referenceVideo"`
@@ -548,52 +519,41 @@ func (s *Seedance) submitEdit(ctx context.Context, r StageRequest) (string, erro
 	if err != nil {
 		return "", err
 	}
-	target, err := s.editEndpoint(ctx, r)
+	target, err := s.endpoint(ctx, r, "")
 	if err != nil {
 		return "", err
 	}
-	// Sub2API's synchronous edit route accepts the Seedance content[] form
-	// (text + typed media roles) when omni_reference_task_type is set; sending
-	// the adapter-only reference_media field is rejected with HTTP 400.
 	data := map[string]any{
-		"prompt":                   r.Prompt,
 		"model":                    wireModel,
 		"omni_reference_task_type": "edit",
-		"ratio":                    "adaptive",
-		"duration":                 -1,
-		"resolution":               "720p",
 		"content":                  content,
+		"duration":                 -1,
+		"ratio":                    "adaptive",
+		"resolution":               "720p",
 	}
 	body, err := json.Marshal(data)
 	if err != nil {
 		return "", ErrDefiniteFailure
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, 22*time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, target, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return "", ErrDefiniteFailure
 	}
 	req.Header.Set("Authorization", "Bearer "+r.Model.Secret)
 	req.Header.Set("Content-Type", "application/json")
+	key := sha256.Sum256([]byte(r.IdempotencyKey))
+	req.Header.Set("Idempotency-Key", hex.EncodeToString(key[:]))
 	if r.BeforeSend == nil || r.BeforeSend(ctx) != nil {
 		return "", ErrSubmissionUncertain
 	}
-	client := s.editHTTP
-	if client == nil {
-		client = s.modelHTTP
-	}
-	if client == nil {
-		return "", ErrDefiniteFailure
-	}
-	response, err := client.Do(req)
+	response, err := s.modelHTTP.Do(req)
 	if err != nil {
 		return "", safeTransportUncertain(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		status := response.StatusCode
-		if status == http.StatusRequestTimeout || status >= 500 {
+		if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 {
 			return "", &submissionUncertainError{status: status}
 		}
 		if status >= 400 && status < 500 {
@@ -609,53 +569,16 @@ func (s *Seedance) submitEdit(ctx context.Context, r StageRequest) (string, erro
 		}
 		return "", &submissionUncertainError{status: status}
 	}
-	rawBody, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
-	if err != nil {
-		return "", &submissionUncertainError{detail: "读取上游响应失败"}
-	}
 	var result struct {
-		Status    string          `json:"status"`
-		Errors    json.RawMessage `json:"errors"`
-		VideoURLs []string        `json:"video_urls"`
+		ID string `json:"id"`
 	}
-	if json.Unmarshal(rawBody, &result) != nil {
+	if json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result) != nil {
 		return "", &submissionUncertainError{detail: "上游返回无法解析的响应"}
 	}
-	errorCount, errorCode := editErrorInfo(result.Errors)
-	if result.Status == "failed" || result.Status == "completed_without_media" || result.Status == "cancelled" || result.Status == "canceled" {
-		code := errorCode
-		if code == "" && result.Status != "failed" {
-			code = sanitizedUpstreamCode(result.Status)
-		}
-		return "", &upstreamFailure{code: code, sync: true}
+	if !externalIdentity.MatchString(result.ID) {
+		return "", &submissionUncertainError{detail: "上游未返回有效任务编号"}
 	}
-	if result.Status != "succeeded" {
-		detail := "上游返回非成功状态"
-		if code := sanitizedUpstreamCode(result.Status); code != "" {
-			detail += "：" + code
-		}
-		return "", &submissionUncertainError{detail: detail}
-	}
-	if errorCount != 0 {
-		detail := "上游返回错误"
-		if errorCode != "" {
-			detail += "：" + errorCode
-		}
-		return "", &submissionUncertainError{detail: detail}
-	}
-	if len(result.VideoURLs) == 0 || strings.TrimSpace(result.VideoURLs[0]) == "" {
-		return "", &submissionUncertainError{detail: "上游未返回成片地址"}
-	}
-	saveCtx, saveCancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer saveCancel()
-	resourceID, err := s.save(saveCtx, r, result.VideoURLs[0])
-	if err != nil {
-		return "", err
-	}
-	if !identity.MatchString(resourceID) {
-		return "", &submissionUncertainError{detail: "成片保存编号无效"}
-	}
-	return resourceID, nil
+	return result.ID, nil
 }
 
 const maxSub2APIGetRetries = 3
@@ -700,12 +623,6 @@ func waitForPoll(ctx context.Context, delay time.Duration) bool {
 }
 
 func (s *Seedance) Await(ctx context.Context, r StageRequest, externalID string) (string, error) {
-	if r.Model.Stage == "video_edit" {
-		if r.Model.VideoProtocol != protocol.Sub2APIVideoProtocol || !identity.MatchString(externalID) {
-			return "", ErrSubmissionUncertain
-		}
-		return externalID, nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Minute)
 	defer cancel()
 	if !externalIdentity.MatchString(externalID) {
@@ -763,7 +680,8 @@ func (s *Seedance) Await(ctx context.Context, r StageRequest, externalID string)
 			}
 		}
 		var result struct {
-			Status string `json:"status"`
+			Status string          `json:"status"`
+			Errors json.RawMessage `json:"errors"`
 			Error  struct {
 				Code string `json:"code"`
 			} `json:"error"`
@@ -783,8 +701,20 @@ func (s *Seedance) Await(ctx context.Context, r StageRequest, externalID string)
 		}
 		switch result.Status {
 		case "succeeded":
+			if r.Model.Stage == "video_edit" {
+				if count, code := editErrorInfo(result.Errors); count != 0 {
+					detail := "上游返回错误"
+					if code != "" {
+						detail += "：" + code
+					}
+					return "", &submissionUncertainError{detail: detail}
+				}
+				if strings.TrimSpace(result.Content.VideoURL) == "" {
+					return "", &submissionUncertainError{detail: "上游未返回成片地址"}
+				}
+			}
 			return s.save(ctx, r, result.Content.VideoURL)
-		case "failed", "cancelled", "canceled":
+		case "failed", "expired", "cancelled", "canceled":
 			return "", &upstreamFailure{code: sanitizedUpstreamCode(result.Error.Code)}
 		case "queued", "running", "processing", "pending":
 		default:

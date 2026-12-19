@@ -16,7 +16,7 @@ func TestHTTPJobListFilterPaginationSearchAndArchive(t *testing.T) {
 	budget, q := newLongBudgetFixture(t, 100, 31)
 	origin := "http://localhost:8896"
 	auth := func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }
-	h, err := HTTPHandler(q, auth, durationAssets{testAssets: testAssets{}, duration: 31}, origin, func(context.Context, string) error { return nil }, func(context.Context, string, string) error { return nil })
+	h, err := HTTPHandler(q, auth, durationAssets{testAssets: testAssets{}, duration: 31}, origin, nil, func(context.Context, string) error { return nil }, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,12 +172,12 @@ func TestHTTPJobDetailSummaryAndResume(t *testing.T) {
 
 	auth := func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }
 	available := func(context.Context, string) error { return nil }
-	h, err := HTTPHandler(q, auth, assets, origin, available, func(context.Context, string, string) error { return nil })
+	h, err := HTTPHandler(q, auth, assets, origin, nil, available, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	unavailable := func(context.Context, string) error { return errors.New("down") }
-	hDown, err := HTTPHandler(q, auth, assets, origin, unavailable, func(context.Context, string, string) error { return nil })
+	hDown, err := HTTPHandler(q, auth, assets, origin, nil, unavailable, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

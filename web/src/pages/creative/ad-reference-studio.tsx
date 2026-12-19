@@ -333,7 +333,7 @@ export default function AdReferenceStudioPage() {
                                         </span>
                                     </div>
                                     <p className="text-[var(--fs-caption)] leading-relaxed text-muted-foreground">
-                                        在 1 个 4–180 秒原片中修改主体、人物、物体或场景，保留原镜头、剪辑与原声；超过 30 秒自动分段编辑并合并，参考图片和参考音频均可选。
+                                        在 1 个 4–180 秒原片中修改主体、人物、物体或场景，保留原镜头、剪辑与原声；自动识别命中目标画面并按镜头切分编辑，再合并回原片时长，参考图片和参考音频均可选。
                                     </p>
                                 </button>
                             </div>
@@ -369,7 +369,7 @@ export default function AdReferenceStudioPage() {
                             ) : (
                                 <>
                                     <Callout tone="warning" title="原视频编辑要求">
-                                        原视频需为 4–180 秒并可由服务端真实探测时长与比例。超过 30 秒会自动均分为多个 4–15 秒分段（最多 12 段）逐段编辑，再合并回原片时长并保留原片音轨；分段按实际生成段数计费，已完成分段不会重复收费，失败时仅未完成步骤可补跑。参考图片最多 4 张，参考音频最多 4 段且合计不超过 15 秒；同一原视频成功编辑一次后，如需继续修改请重新生成。
+                                        原视频需为 4–180 秒并可由服务端真实探测时长与比例。系统会先识别需要修改的命中片段并按真实镜头切分：一镜到底的连续镜头保持完整（最多 30 秒），多镜头按整秒镜头切点拆分，最多 12 段，未命中片段保留原片画面，最后合并回原片时长并保留原片音轨；分段按实际生成段数计费，已完成分段不会重复收费，失败时仅未完成步骤可补跑。参考图片最多 4 张，参考音频最多 4 段且合计不超过 15 秒；同一原视频成功编辑一次后，如需继续修改请重新生成。
                                     </Callout>
                                     <CreativeMediaPicker
                                         label="待编辑的原视频"
@@ -571,7 +571,7 @@ export default function AdReferenceStudioPage() {
                                 <p className="text-[var(--fs-caption)] text-muted-foreground">
                                     {mode === "reference"
                                         ? "按新片生成步骤报价（超过 30 秒按分段与合并步骤分别计费），确认后后台执行。"
-                                        : "按原视频编辑步骤报价（超过 30 秒按分段与合并步骤分别计费），失败后仅未完成步骤可补跑。"}
+                                        : "按原视频编辑步骤报价（命中片段按镜头分段与合并步骤分别计费），失败后仅未完成步骤可补跑。"}
                                 </p>
                                 <Button type="primary" htmlType="submit" loading={busy} disabled={!serviceReady} icon={<Sparkles className="size-4" />}>
                                     查看制作报价

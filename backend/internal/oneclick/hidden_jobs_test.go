@@ -74,7 +74,7 @@ func TestHideHTTPChecksOriginAndAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin := "http://localhost:8896"
-	h, err := HTTPHandler(q, func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }, testAssets{}, origin, nil)
+	h, err := HTTPHandler(q, func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }, testAssets{}, origin, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

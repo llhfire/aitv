@@ -384,6 +384,7 @@ HTTPS 图片提交前读取同源 `/models` 元数据，仅成功响应明确声
 | `creative_oneclick_budget_quotes`、`creative_oneclick_budget_lines` | 报价 `id` PK + owner 索引；明细联合主键 `(quote_id, name)`，含 `stage`、`price`、`price_version`、`model`、`status` | 分步报价与预算核对 |
 | `creative_oneclick_openai_results` | `id` PK；唯一索引 `idx_openai_job_step(job_id, step)`；`owner` 索引；`stage`、`state`、`text`、`resource_id` | 文本/图像等阶段结果缓存与幂等 |
 | `creative_oneclick_hidden_jobs` | `job_id` PK；`owner` 索引 | 仅终态任务的列表隐藏偏好，不删除结果、历史或积分记录 |
+| `creative_edit_hit_plans` | `cache_key` PK（SHA-256）；`owner` 索引；`spans`（JSON 命中区间数组，整秒半开区间 `[startSec, endSec)`）；`shot_cuts`（JSON 整秒镜头切点数组，默认空串）；`created_at` | 编辑原片命中片段与镜头分析缓存；按所有者、原片、编辑指令、参考图、时长与提示词版本复用视觉及镜头分析结果，报价、确认、补跑与执行共用同一计划 |
 
 ### 达人带货业务表
 

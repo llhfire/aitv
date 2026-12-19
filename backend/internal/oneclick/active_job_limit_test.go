@@ -110,7 +110,7 @@ func TestHTTPActiveJobLimitReturnsTooManyRequests(t *testing.T) {
 	auth := func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }
 	available := func(context.Context, string) error { return nil }
 	quoteCheck := func(context.Context, string, string) error { return nil }
-	handler, err := HTTPHandler(q, auth, testAssets{}, origin, available, quoteCheck)
+	handler, err := HTTPHandler(q, auth, testAssets{}, origin, nil, available, quoteCheck)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestHTTPResumeReturnsTooManyRequestsAtActiveLimit(t *testing.T) {
 	auth := func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }
 	available := func(context.Context, string) error { return nil }
 	quoteCheck := func(context.Context, string, string) error { return nil }
-	handler, err := HTTPHandler(q, auth, durationAssets{testAssets: testAssets{}, duration: 0}, origin, available, quoteCheck)
+	handler, err := HTTPHandler(q, auth, durationAssets{testAssets: testAssets{}, duration: 0}, origin, nil, available, quoteCheck)
 	if err != nil {
 		t.Fatal(err)
 	}

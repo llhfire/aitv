@@ -193,24 +193,44 @@ func (a *editAssets) ValidateReferenceSource(_ context.Context, owner, id string
 	return nil
 }
 
-func TestSeedanceEditUsesSynchronousContractAndOwnerScopedReferences(t *testing.T) {
-	modelCalls, mediaCalls := 0, 0
+func TestSeedanceEditCreatesAsyncTaskAndPollsSucceeded(t *testing.T) {
+	modelCalls, mediaCalls, pollCalls := 0, 0, 0
 	var payload map[string]any
 	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodGet {
-			mediaCalls++
-			return seedanceResponse(r, 200, "\x00\x00\x00\x0cftypmp42video"), nil
-		}
 		modelCalls++
-		if r.URL.Path != "/v1/videos/generations" || r.Header.Get("Authorization") != "Bearer fixture-key" {
-			t.Fatalf("unexpected request %s auth=%q", r.URL.String(), r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer fixture-key" {
+			t.Fatalf("unexpected auth header")
 		}
-		if json.NewDecoder(r.Body).Decode(&payload) != nil {
-			t.Fatal("invalid payload")
+		if r.Method == http.MethodPost {
+			if r.URL.Path != "/api/v3/contents/generations/tasks" || r.Header.Get("Content-Type") != "application/json" {
+				t.Fatalf("unexpected create request %s %s", r.URL.Path, r.Header.Get("Content-Type"))
+			}
+			if len(r.Header.Get("Idempotency-Key")) != 64 {
+				t.Fatalf("missing hashed idempotency key: %q", r.Header.Get("Idempotency-Key"))
+			}
+			if json.NewDecoder(r.Body).Decode(&payload) != nil {
+				t.Fatal("invalid payload")
+			}
+			return seedanceResponse(r, 200, `{"id":"cgt-dbw-1234567890abcdef"}`), nil
 		}
-		return seedanceResponse(r, 200, `{"status":"succeeded","errors":[],"video_urls":["https://media.example.test/output.mp4"],"asset_short_url":"https://media.example.test/output.mp4"}`), nil
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v3/contents/generations/tasks/cgt-dbw-1234567890abcdef" {
+			t.Fatalf("unexpected poll request %s %s", r.Method, r.URL.Path)
+		}
+		pollCalls++
+		if pollCalls == 1 {
+			return seedanceResponse(r, 200, `{"status":"running","content":{}}`), nil
+		}
+		return seedanceResponse(r, 200, `{"status":"succeeded","error":null,"content":{"video_url":"https://media.example.test/output.mp4"}}`), nil
 	})}
-	s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, editHTTP: client, validate: func(context.Context, string) error { return nil }}
+	media := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		mediaCalls++
+		if r.Method != http.MethodGet {
+			t.Fatal("unexpected media request")
+		}
+		return seedanceResponse(r, 200, "video-bytes"), nil
+	})}
+	assets := &editAssets{}
+	s := &Seedance{assets: assets, modelHTTP: client, mediaHTTP: media, poll: time.Millisecond, validate: func(context.Context, string) error { return nil }}
 	req := StageRequest{
 		Owner: "user-a", Kind: "ad-reference", IdempotencyKey: "job:video", Prompt: "只删除桌上的红色杯子，保留其余画面和原声。",
 		References: []string{"video", "image", "audio"},
@@ -219,15 +239,17 @@ func TestSeedanceEditUsesSynchronousContractAndOwnerScopedReferences(t *testing.
 		Model:      ResolvedModel{Stage: "video_edit", Model: "doubao-seedance-2-5-flash", Version: 1, Endpoint: "https://provider.example.test/api/v3", Secret: "fixture-key", VideoProtocol: protocol.Sub2APIVideoProtocol},
 	}
 	id, err := s.Submit(context.Background(), req)
-	if err != nil || id != "result-resource" || modelCalls != 1 || mediaCalls != 1 {
-		t.Fatalf("edit submit: id=%q err=%v modelCalls=%d mediaCalls=%d", id, err, modelCalls, mediaCalls)
+	if err != nil || id != "cgt-dbw-1234567890abcdef" || payload == nil || mediaCalls != 0 {
+		t.Fatalf("edit submit: id=%q err=%v mediaCalls=%d", id, err, mediaCalls)
 	}
-	if payload["prompt"] != req.Prompt || payload["model"] != "doubao-seedance-2-5-flash" || payload["omni_reference_task_type"] != "edit" ||
+	if payload["model"] != "doubao-seedance-2-5-flash" || payload["omni_reference_task_type"] != "edit" ||
 		payload["duration"] != float64(-1) || payload["ratio"] != "adaptive" || payload["resolution"] != "720p" {
 		t.Fatalf("invalid edit parameters: %#v", payload)
 	}
-	if _, ok := payload["reference_media"]; ok {
-		t.Fatalf("synchronous edit must use content[] instead of reference_media: %#v", payload)
+	for _, forbidden := range []string{"prompt", "reference_media", "reference_images", "image", "images", "sub2api_account_id", "watermark", "generate_audio", "output_format", "frames"} {
+		if _, ok := payload[forbidden]; ok {
+			t.Fatalf("sync-only field %q must not be sent: %#v", forbidden, payload)
+		}
 	}
 	content, ok := payload["content"].([]any)
 	if !ok || len(content) != 4 {
@@ -244,26 +266,27 @@ func TestSeedanceEditUsesSynchronousContractAndOwnerScopedReferences(t *testing.
 	}
 	for i, entry := range want {
 		got := content[i+1].(map[string]any)
-		media, ok := got[entry.mediaType].(map[string]any)
-		if got["type"] != entry.mediaType || got["role"] != entry.role || !ok || media["url"] != entry.url {
+		mediaURL, ok := got[entry.mediaType].(map[string]any)
+		if got["type"] != entry.mediaType || got["role"] != entry.role || !ok || mediaURL["url"] != entry.url {
 			t.Fatalf("content[%d] = %#v, want %#v", i+1, got, entry)
 		}
 	}
-	if awaited, err := s.Await(context.Background(), req, id); err != nil || awaited != id || modelCalls != 1 || mediaCalls != 1 {
-		t.Fatalf("edit await: id=%q err=%v modelCalls=%d mediaCalls=%d", awaited, err, modelCalls, mediaCalls)
+	awaited, err := s.Await(context.Background(), req, id)
+	if err != nil || awaited != "result-resource" || string(assets.saved) != "video-bytes" || pollCalls != 2 || mediaCalls != 1 || modelCalls != 3 {
+		t.Fatalf("edit await: id=%q err=%v pollCalls=%d mediaCalls=%d modelCalls=%d", awaited, err, pollCalls, mediaCalls, modelCalls)
 	}
 	req.Owner = "user-b"
-	if _, err := s.Submit(context.Background(), req); !errors.Is(err, ErrDefiniteFailure) || modelCalls != 1 {
+	if _, err := s.Submit(context.Background(), req); !errors.Is(err, ErrDefiniteFailure) || modelCalls != 3 {
 		t.Fatal("cross-owner reference accepted")
 	}
 	req.Owner = "user-a"
 	req.Model.Model = ""
-	if _, err := s.Submit(context.Background(), req); !errors.Is(err, ErrDefiniteFailure) || modelCalls != 1 {
+	if _, err := s.Submit(context.Background(), req); !errors.Is(err, ErrDefiniteFailure) || modelCalls != 3 {
 		t.Fatal("empty edit model accepted")
 	}
 	req.Model.Model = "doubao-seedance-2-5-flash"
 	req.BeforeSend = func(context.Context) error { return ErrConflict }
-	if _, err := s.Submit(context.Background(), req); !errors.Is(err, ErrSubmissionUncertain) || modelCalls != 1 {
+	if _, err := s.Submit(context.Background(), req); !errors.Is(err, ErrSubmissionUncertain) || modelCalls != 3 {
 		t.Fatal("failed fence sent HTTP request")
 	}
 }
@@ -273,7 +296,7 @@ func TestSeedanceEditReportsUnsafeReferenceLink(t *testing.T) {
 		t.Fatal("unsafe reference link must not reach upstream")
 		return nil, nil
 	})}
-	s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, editHTTP: client, validate: func(context.Context, string) error {
+	s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, validate: func(context.Context, string) error {
 		return errors.New("not allowed")
 	}}
 	req := StageRequest{
@@ -289,12 +312,12 @@ func TestSeedanceEditReportsUnsafeReferenceLink(t *testing.T) {
 	}
 }
 
-func TestSeedanceEditReportsSanitizedDefiniteRejection(t *testing.T) {
+func TestSeedanceEditCreateReportsSanitizedDefiniteRejection(t *testing.T) {
 	secretToken := "sk" + "-test-fixture-123456"
 	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		return seedanceResponse(r, 400, `{"error":"bad source https://tos.example.test/video?signature=secret-value `+secretToken+` req_abcdef123456"}`), nil
+		return seedanceResponse(r, 400, `{"error":{"code":"InvalidParameter","message":"bad source https://tos.example.test/video?signature=secret-value `+secretToken+` req_abcdef123456"}}`), nil
 	})}
-	s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, editHTTP: client, validate: func(context.Context, string) error { return nil }}
+	s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, validate: func(context.Context, string) error { return nil }}
 	req := StageRequest{
 		Owner: "user-a", Kind: "ad-reference", IdempotencyKey: "job:video", Prompt: "删除杯子",
 		References: []string{"video"},
@@ -317,7 +340,7 @@ func TestSeedanceEditReportsSanitizedDefiniteRejection(t *testing.T) {
 	}
 }
 
-func TestSeedanceEditPreservesSafeUncertainReasons(t *testing.T) {
+func TestSeedanceEditCreatePreservesSafeUncertainReasons(t *testing.T) {
 	secretToken := "sk" + "-test-fixture-654321"
 	editRequest := func() StageRequest {
 		return StageRequest{
@@ -332,15 +355,15 @@ func TestSeedanceEditPreservesSafeUncertainReasons(t *testing.T) {
 		name       string
 		response   *http.Response
 		clientErr  error
+		wantStatus int
 		wantDetail string
 	}{
 		{name: "transport error", clientErr: errors.New("dial https://private.example/?token=" + secretToken), wantDetail: "上游连接中断"},
 		{name: "timeout", clientErr: context.DeadlineExceeded, wantDetail: "上游请求超时"},
+		{name: "server error", response: seedanceResponse(nil, 502, `<html>`+secretToken+`</html>`), wantStatus: 502},
 		{name: "invalid json", response: seedanceResponse(nil, 200, `<html>`+secretToken+`</html>`), wantDetail: "上游返回无法解析的响应"},
-		{name: "non success status", response: seedanceResponse(nil, 200, `{"status":"queued","errors":[],"video_urls":[]}`), wantDetail: "上游返回非成功状态：queued"},
-		{name: "safe error code", response: seedanceResponse(nil, 200, `{"status":"succeeded","errors":[{"code":"media_not_delivered","message":"top secret"}],"video_urls":["https://media.example.test/output.mp4"]}`), wantDetail: "上游返回错误：media_not_delivered"},
-		{name: "malicious error code", response: seedanceResponse(nil, 200, `{"status":"succeeded","errors":[{"code":"https://private.example/?token=secret"}],"video_urls":["https://media.example.test/output.mp4"]}`), wantDetail: "上游返回错误"},
-		{name: "missing video urls", response: seedanceResponse(nil, 200, `{"status":"succeeded","errors":[],"video_urls":[]}`), wantDetail: "上游未返回成片地址"},
+		{name: "missing task id", response: seedanceResponse(nil, 200, `{"status":"queued"}`), wantDetail: "上游未返回有效任务编号"},
+		{name: "unsafe task id", response: seedanceResponse(nil, 200, `{"id":"https://private.example/x"}`), wantDetail: "上游未返回有效任务编号"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
@@ -354,14 +377,14 @@ func TestSeedanceEditPreservesSafeUncertainReasons(t *testing.T) {
 				resp.Request = r
 				return resp, nil
 			})}
-			s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, editHTTP: client, validate: func(context.Context, string) error { return nil }}
+			s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, validate: func(context.Context, string) error { return nil }}
 			_, err := s.Submit(context.Background(), editRequest())
 			if !errors.Is(err, ErrSubmissionUncertain) || errors.Is(err, ErrDefiniteFailure) {
 				t.Fatalf("classification = %v", err)
 			}
 			var uncertain *submissionUncertainError
-			if !errors.As(err, &uncertain) || uncertain.detail != tc.wantDetail {
-				t.Fatalf("detail = %+v, want %q", uncertain, tc.wantDetail)
+			if !errors.As(err, &uncertain) || uncertain.status != tc.wantStatus || uncertain.detail != tc.wantDetail {
+				t.Fatalf("uncertain = %+v, want status=%d detail=%q", uncertain, tc.wantStatus, tc.wantDetail)
 			}
 			if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), secretToken) {
 				t.Fatalf("unsafe error text: %q", err.Error())
@@ -370,70 +393,138 @@ func TestSeedanceEditPreservesSafeUncertainReasons(t *testing.T) {
 	}
 }
 
-func TestSeedanceEditFailedStatusIsSyncUpstreamFailure(t *testing.T) {
-	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodGet {
-			t.Fatal("media must not be downloaded on failed edit")
-		}
-		return seedanceResponse(r, 200, `{"status":"failed","errors":[{"code":"media_refusal","message":"https://private.example/?token=secret"}],"video_urls":[]}`), nil
-	})}
-	s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, editHTTP: client, validate: func(context.Context, string) error { return nil }}
-	req := StageRequest{
-		Owner: "user-a", Kind: "ad-reference", IdempotencyKey: "job:video", Prompt: "删除杯子",
-		References: []string{"video"},
-		Input:      json.RawMessage(`{"referenceVideo":"video"}`),
-		BeforeSend: func(context.Context) error { return nil },
-		Model:      ResolvedModel{Stage: "video_edit", Model: "doubao-seedance-2-5-flash", Version: 1, Endpoint: "https://provider.example.test/api/v3", Secret: "fixture-key", VideoProtocol: protocol.Sub2APIVideoProtocol},
+func TestSeedanceEditPollTerminalFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response string
+		code     string
+	}{
+		{name: "failed", response: `{"status":"failed","error":{"code":"media_refusal","message":"https://private.example/?token=secret"}}`, code: "media_refusal"},
+		{name: "expired", response: `{"status":"expired","error":{"code":"TIMEOUT_ERROR"}}`, code: "TIMEOUT_ERROR"},
+		{name: "cancelled", response: `{"status":"cancelled","error":null}`, code: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet && r.URL.Path == "/api/v3/contents/generations/tasks/cgt-dbw-1234567890abcdef" {
+					return seedanceResponse(r, 200, tc.response), nil
+				}
+				t.Fatal("unexpected request", r.Method, r.URL.Path)
+				return nil, nil
+			})}
+			assets := &editAssets{}
+			s := &Seedance{assets: assets, modelHTTP: client, mediaHTTP: client, poll: time.Millisecond, validate: func(context.Context, string) error { return nil }}
+			req := StageRequest{
+				Owner: "user-a", Kind: "ad-reference", IdempotencyKey: "job:video", Prompt: "删除杯子",
+				References: []string{"video"}, Input: json.RawMessage(`{"referenceVideo":"video"}`),
+				Model: ResolvedModel{Stage: "video_edit", Model: "doubao-seedance-2-5-flash", Version: 1, Endpoint: "https://provider.example.test/api/v3", Secret: "fixture-key", VideoProtocol: protocol.Sub2APIVideoProtocol},
+			}
+			_, err := s.Await(context.Background(), req, "cgt-dbw-1234567890abcdef")
+			var failure *upstreamFailure
+			if !errors.As(err, &failure) || failure.sync || failure.code != tc.code || len(assets.saved) != 0 {
+				t.Fatalf("failure = %+v code=%q err=%v saved=%d", failure, failureCode(failure), err, len(assets.saved))
+			}
+		})
 	}
-	_, err := s.Submit(context.Background(), req)
-	var failure *upstreamFailure
-	if !errors.As(err, &failure) || !failure.sync || failure.code != "media_refusal" {
-		t.Fatalf("sync failure = %+v err=%v", failure, err)
+}
+
+func failureCode(f *upstreamFailure) string {
+	if f == nil {
+		return ""
+	}
+	return f.code
+}
+
+func TestSeedanceEditSucceededWithErrorsIsUncertain(t *testing.T) {
+	for _, tc := range []struct {
+		name, response, detail string
+	}{
+		{name: "errors non-empty", response: `{"status":"succeeded","errors":[{"code":"media_not_delivered"}],"content":{"video_url":"https://media.example.test/output.mp4"}}`, detail: "上游返回错误：media_not_delivered"},
+		{name: "missing video url", response: `{"status":"succeeded","errors":[],"content":{}}`, detail: "上游未返回成片地址"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mediaCalls := 0
+			client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet {
+					mediaCalls++
+					return seedanceResponse(r, 200, "video-bytes"), nil
+				}
+				return nil, nil
+			})}
+			pollClient := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				return seedanceResponse(r, 200, tc.response), nil
+			})}
+			s := &Seedance{assets: &editAssets{}, modelHTTP: pollClient, mediaHTTP: client, poll: time.Millisecond, validate: func(context.Context, string) error { return nil }}
+			req := StageRequest{
+				Owner: "user-a", Kind: "ad-reference", IdempotencyKey: "job:video", Prompt: "删除杯子",
+				References: []string{"video"}, Input: json.RawMessage(`{"referenceVideo":"video"}`),
+				Model: ResolvedModel{Stage: "video_edit", Model: "doubao-seedance-2-5-flash", Version: 1, Endpoint: "https://provider.example.test/api/v3", Secret: "fixture-key", VideoProtocol: protocol.Sub2APIVideoProtocol},
+			}
+			_, err := s.Await(context.Background(), req, "cgt-dbw-1234567890abcdef")
+			var uncertain *submissionUncertainError
+			if !errors.Is(err, ErrSubmissionUncertain) || !errors.As(err, &uncertain) || uncertain.detail != tc.detail || mediaCalls != 0 {
+				t.Fatalf("await err=%v uncertain=%+v mediaCalls=%d", err, uncertain, mediaCalls)
+			}
+		})
 	}
 }
 
 func TestSeedanceEditSavesChunkedVideoResponse(t *testing.T) {
 	video := "\x00\x00\x00\x0cftypmp42chunked-video"
-	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodGet {
-			resp := seedanceResponse(r, 200, video)
-			resp.ContentLength = -1
-			return resp, nil
+	modelClient := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPost {
+			return seedanceResponse(r, 200, `{"id":"cgt-dbw-1234567890abcdef"}`), nil
 		}
-		return seedanceResponse(r, 200, `{"status":"succeeded","errors":[],"video_urls":["https://media.example.test/output.mp4"]}`), nil
+		return seedanceResponse(r, 200, `{"status":"succeeded","error":null,"content":{"video_url":"https://media.example.test/output.mp4"}}`), nil
+	})}
+	mediaClient := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		resp := seedanceResponse(r, 200, video)
+		resp.ContentLength = -1
+		return resp, nil
 	})}
 	assets := &editAssets{}
-	s := &Seedance{assets: assets, modelHTTP: client, mediaHTTP: client, editHTTP: client, validate: func(context.Context, string) error { return nil }}
+	s := &Seedance{assets: assets, modelHTTP: modelClient, mediaHTTP: mediaClient, poll: time.Millisecond, validate: func(context.Context, string) error { return nil }}
 	req := StageRequest{
 		Owner: "user-a", Kind: "ad-reference", IdempotencyKey: "job:video", Prompt: "删除杯子",
-		References: []string{"video"},
-		Input:      json.RawMessage(`{"referenceVideo":"video"}`),
+		References: []string{"video"}, Input: json.RawMessage(`{"referenceVideo":"video"}`),
 		BeforeSend: func(context.Context) error { return nil },
 		Model:      ResolvedModel{Stage: "video_edit", Model: "doubao-seedance-2-5-flash", Version: 1, Endpoint: "https://provider.example.test/api/v3", Secret: "fixture-key", VideoProtocol: protocol.Sub2APIVideoProtocol},
 	}
 	id, err := s.Submit(context.Background(), req)
-	if err != nil || id != "result-resource" || string(assets.saved) != video {
-		t.Fatalf("chunked edit download: id=%q err=%v saved=%q", id, err, string(assets.saved))
+	if err != nil || id != "cgt-dbw-1234567890abcdef" {
+		t.Fatalf("submit: id=%q err=%v", id, err)
+	}
+	saved, err := s.Await(context.Background(), req, id)
+	if err != nil || saved != "result-resource" || string(assets.saved) != video {
+		t.Fatalf("chunked edit download: saved id=%q err=%v bytes=%q", saved, err, string(assets.saved))
 	}
 }
 
-func TestSeedanceEditRequiresSub2APIAndSuccessfulResult(t *testing.T) {
+func TestSeedanceEditRequiresSub2APIAndRetriesPoll(t *testing.T) {
+	polls := 0
 	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.Method == http.MethodGet {
-			t.Fatal("media must not be downloaded on failed result")
+		polls++
+		if polls == 1 {
+			resp := seedanceResponse(r, 429, `{"error":"busy"}`)
+			resp.Header.Set("Retry-After", "0")
+			return resp, nil
 		}
-		return seedanceResponse(r, 200, `{"status":"succeeded","errors":[{"code":"media_not_delivered"}],"video_urls":["https://media.example.test/output.mp4"]}`), nil
+		if polls == 2 {
+			return seedanceResponse(r, 200, `{"status":"queued"}`), nil
+		}
+		return seedanceResponse(r, 200, `{"status":"succeeded","content":{"video_url":"https://media.example.test/out.mp4"}}`), nil
 	})}
-	s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, editHTTP: client, validate: func(context.Context, string) error { return nil }}
+	media := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		return seedanceResponse(r, 200, "video-bytes"), nil
+	})}
+	s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: media, poll: time.Millisecond, validate: func(context.Context, string) error { return nil }}
 	req := StageRequest{
 		Owner: "user-a", Kind: "ad-reference", IdempotencyKey: "job:video", Prompt: "删除杯子",
-		References: []string{"video"},
-		Input:      json.RawMessage(`{"referenceVideo":"video"}`),
+		References: []string{"video"}, Input: json.RawMessage(`{"referenceVideo":"video"}`),
 		BeforeSend: func(context.Context) error { return nil },
 		Model:      ResolvedModel{Stage: "video_edit", Model: "doubao-seedance-2-5-flash", Version: 1, Endpoint: "https://provider.example.test/api/v3", Secret: "fixture-key", VideoProtocol: protocol.Sub2APIVideoProtocol},
 	}
-	if _, err := s.Submit(context.Background(), req); !errors.Is(err, ErrSubmissionUncertain) {
-		t.Fatalf("errors non-empty must be uncertain, got %v", err)
+	if id, err := s.Await(context.Background(), req, "cgt-dbw-1234567890abcdef"); err != nil || id != "result-resource" || polls != 3 {
+		t.Fatalf("retry poll: id=%q err=%v polls=%d", id, err, polls)
 	}
 	req.Model.VideoProtocol = ""
 	if _, err := s.Submit(context.Background(), req); !errors.Is(err, ErrDefiniteFailure) {

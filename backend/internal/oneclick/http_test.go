@@ -22,11 +22,11 @@ func TestHTTPFailsClosedAndEnforcesOwnerOriginAndAssets(t *testing.T) {
 		}
 		return owner, nil
 	}
-	unavailable, err := HTTPHandler(q, auth, testAssets{}, origin, nil)
+	unavailable, err := HTTPHandler(q, auth, testAssets{}, origin, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	available, err := HTTPHandler(q, auth, testAssets{}, origin, func(context.Context, string) error { return nil }, func(context.Context, string, string) error { return nil })
+	available, err := HTTPHandler(q, auth, testAssets{}, origin, nil, func(context.Context, string) error { return nil }, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,13 +112,13 @@ func TestHTTPFailsClosedAndEnforcesOwnerOriginAndAssets(t *testing.T) {
 	if w := req(available, "GET", "/api/oneclick/jobs/"+job.ID+"/history", "user-a", "user-a", "", ""); w.Code != 200 || strings.Contains(w.Body.String(), "fixture-upstream-id") || strings.Contains(w.Body.String(), "fixture-private-text") {
 		t.Fatal("private stage information exposed")
 	}
-	if _, err = HTTPHandler(q, auth, testAssets{}, "http://evil.test", nil); err == nil {
+	if _, err = HTTPHandler(q, auth, testAssets{}, "http://evil.test", nil, nil); err == nil {
 		t.Fatal("public plaintext origin allowed")
 	}
-	if _, err = HTTPHandler(q, auth, testAssets{}, "http://studio.localhost:8898", nil); err != nil {
+	if _, err = HTTPHandler(q, auth, testAssets{}, "http://studio.localhost:8898", nil, nil); err != nil {
 		t.Fatal("studio localhost rejected")
 	}
-	if _, err = HTTPHandler(q, auth, testAssets{}, "http://studio.localhost.evil.test:8898", nil); err == nil {
+	if _, err = HTTPHandler(q, auth, testAssets{}, "http://studio.localhost.evil.test:8898", nil, nil); err == nil {
 		t.Fatal("lookalike public origin allowed")
 	}
 }

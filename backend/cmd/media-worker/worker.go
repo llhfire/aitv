@@ -82,15 +82,26 @@ func buildWorker(db *gorm.DB, tosConfig referencestorage.Config, workDir, keyDir
 	if err != nil {
 		return nil, fmt.Errorf("预算服务初始化失败：%s", sanitizeMessage(err.Error()))
 	}
+	resolver := modelregistry.Resolver{Store: accounts, KeyDir: keyDir}
+	detector, err := oneclick.NewQwenEditHitDetector(resolver, objects)
+	if err != nil {
+		return nil, fmt.Errorf("画面分析检测器初始化失败：%s", sanitizeMessage(err.Error()))
+	}
+	hitPlanner, err := oneclick.NewCachedEditHitPlanner(db, detector)
+	if err != nil {
+		return nil, fmt.Errorf("画面分析计划初始化失败：%s", sanitizeMessage(err.Error()))
+	}
+	budget.EditPlanner = hitPlanner
 	executor := &oneclick.Executor{
-		Queue:    queue,
-		Models:   modelregistry.Resolver{Store: accounts, KeyDir: keyDir},
-		Assets:   assets,
-		Credits:  accounts,
-		Prices:   modelregistry.Prices{Store: accounts},
-		Provider: router,
-		Composer: composer,
-		Budget:   budget,
+		Queue:       queue,
+		Models:      resolver,
+		Assets:      assets,
+		Credits:     accounts,
+		Prices:      modelregistry.Prices{Store: accounts},
+		Provider:    router,
+		Composer:    composer,
+		Budget:      budget,
+		EditPlanner: hitPlanner,
 	}
 	return &oneclick.Worker{Executor: executor}, nil
 }

@@ -16,15 +16,17 @@ import (
 )
 
 // Long video policy: every source or generated duration above 30 seconds is
-// split into deterministic whole-second segments. A single provider call never
-// receives more than 15 seconds, and completed segments stay committed so a
-// retry only re-runs missing or failed work.
+// split into deterministic whole-second segments. Generated reference segments
+// never exceed 15 seconds; hit-based edit segments follow source shots and stay
+// within the Seedance edit provider's 4-30 second input contract. Completed
+// segments stay committed so a retry only re-runs missing or failed work.
 const (
-	maxLongVideoSec   = 180
-	segmentMinSec     = 4
-	segmentMaxSec     = 15
-	longVideoBoundary = 30
-	maxLongSegments   = 12
+	maxLongVideoSec      = 180
+	segmentMinSec        = 4
+	segmentMaxSec        = 15
+	hitEditSegmentMaxSec = 30
+	longVideoBoundary    = 30
+	maxLongSegments      = 12
 )
 
 // ReferenceComposer is implemented by TOSComposer. It is optional so existing
@@ -44,12 +46,36 @@ type editInputValidator interface {
 	ValidateEditInput(ctx context.Context, owner, sourceID string, imageIDs, audioIDs []string) error
 }
 
+// EditRangeSplitter cuts arbitrary whole-second ranges from the original video
+// into owner-scoped segment resources. TOSComposer implements it for hit-based
+// edit plans whose ranges do not tile the full source.
+type EditRangeSplitter interface {
+	SplitEditRanges(ctx context.Context, owner, job, sourceID string, ranges []EditHitSpan) ([]string, error)
+}
+
+// EditedTimelineClip maps an edited resource to its exact original-timeline
+// slot [StartSec, EndSec). The timeline composer keeps original frames outside
+// these slots and restores the original soundtrack across the full duration.
+type EditedTimelineClip struct {
+	StartSec   int
+	EndSec     int
+	ResourceID string
+}
+
+type TimelineComposer interface {
+	ComposeEditedTimeline(ctx context.Context, owner, job, sourceID string, totalSec int, clips []EditedTimelineClip) (string, error)
+}
+
 type videoPlan struct {
 	Lines        []plannedLine
 	Mode         string
 	TotalSeconds int
 	Segments     []int
 	EditDuration float64
+	// HitMode marks edit plans derived from vision hit detection. Edited
+	// segments cover only the hit ranges; everything else keeps original frames.
+	HitMode      bool
+	EditSegments []EditHitSpan
 }
 
 func splitVideoSegments(total int) []int {
@@ -148,7 +174,7 @@ func probeEditDuration(ctx context.Context, owner string, assets AssetGuard, sou
 // resolveVideoPlan validates the submitted input and probes the real edit
 // source duration when the asset adapter supports it. It is the single source
 // of truth shared by quoting, confirmation checks and execution.
-func resolveVideoPlan(ctx context.Context, owner, kind string, raw json.RawMessage, assets AssetGuard) (videoPlan, error) {
+func resolveVideoPlan(ctx context.Context, owner, kind string, raw json.RawMessage, assets AssetGuard, planner EditHitPlanner) (videoPlan, error) {
 	plan := videoPlan{}
 	if kind != "ad-reference" {
 		lines, err := plannedStepsFor(kind, raw, 0)
@@ -164,6 +190,8 @@ func resolveVideoPlan(ctx context.Context, owner, kind string, raw json.RawMessa
 		AvatarRef      string   `json:"avatarRef"`
 		ProductRefs    []string `json:"productRefs"`
 		AudioRefs      []string `json:"audioRefs"`
+		ProductNote    string   `json:"productNote"`
+		ExtraNote      string   `json:"extraNote"`
 		Duration       int      `json:"duration"`
 	}
 	if json.Unmarshal(raw, &in) != nil {
@@ -198,6 +226,36 @@ func resolveVideoPlan(ctx context.Context, owner, kind string, raw json.RawMessa
 	plan.Lines = lines
 	plan.Mode = "edit"
 	plan.EditDuration = editDuration
+	if planner != nil {
+		totalSec := int(math.Round(editDuration))
+		if editDuration < minEditDurationSec || editDuration > maxEditDurationSec || math.Abs(editDuration-float64(totalSec)) > editDurationEpsilon {
+			return plan, &sub2APIVideoValidationError{message: "编辑原视频时长需为 4 至 180 秒的整秒"}
+		}
+		hitImages := make([]string, 0, 4)
+		if in.AvatarRef != "" {
+			hitImages = append(hitImages, in.AvatarRef)
+		}
+		hitImages = append(hitImages, in.ProductRefs...)
+		hitPlan, planErr := planner.PlanHits(ctx, EditHitRequest{
+			Owner:       owner,
+			SourceVideo: in.ReferenceVideo,
+			ImageRefs:   hitImages,
+			Prompt:      combineEditPrompt(in.ProductNote, in.ExtraNote),
+			Duration:    editDuration,
+		})
+		if planErr != nil {
+			return plan, planErr
+		}
+		segments, planErr := planHitEditSegments(hitPlan.Spans, totalSec, hitPlan.ShotCuts)
+		if planErr != nil {
+			return plan, planErr
+		}
+		plan.HitMode = true
+		plan.TotalSeconds = totalSec
+		plan.EditSegments = segments
+		plan.Lines = buildHitEditLines(segments, totalSec, lines)
+		return plan, nil
+	}
 	if segments := splitEditVideoSegments(int(math.Round(editDuration))); len(segments) > 1 {
 		plan.TotalSeconds = int(math.Round(editDuration))
 		plan.Segments = segments
@@ -255,7 +313,7 @@ func (s *BudgetService) ResumePreview(ctx context.Context, owner, jobID string) 
 	if job.Kind != "ad-reference" || job.Status != "failed" {
 		return ResumePreview{}, ErrConflict
 	}
-	plan, err := resolveVideoPlan(ctx, owner, job.Kind, json.RawMessage(job.Input), s.assets)
+	plan, err := resolveVideoPlan(ctx, owner, job.Kind, json.RawMessage(job.Input), s.assets, s.EditPlanner)
 	if err != nil {
 		return ResumePreview{}, err
 	}
@@ -337,7 +395,7 @@ func (s *BudgetService) Resume(ctx context.Context, owner, jobID string) (*Job, 
 	if job.Kind != "ad-reference" || job.Status != "failed" {
 		return nil, ErrConflict
 	}
-	plan, err := resolveVideoPlan(ctx, owner, job.Kind, json.RawMessage(job.Input), s.assets)
+	plan, err := resolveVideoPlan(ctx, owner, job.Kind, json.RawMessage(job.Input), s.assets, s.EditPlanner)
 	if err != nil {
 		return nil, err
 	}
@@ -445,7 +503,14 @@ func referenceSegmentNote(index, count, segDuration, startSec, endSec, total int
 }
 
 func editSegmentNote(index, count, segDuration, startSec, endSec int) string {
-	return fmt.Sprintf("\n\n【长视频分段编辑】本请求只处理原视频的第 %d/%d 段（约 %d-%d 秒，本段 %d 秒）。请仅修改这一段的画面内容，保持人物、产品、光线、场景、镜头运动和整体风格与前后段一致；不要添加字幕、水印、转场或额外镜头。", index+1, count, startSec, endSec, segDuration)
+	return fmt.Sprintf("\n\n【长视频分段编辑】本请求只处理原视频的第 %d/%d 段（约 %d-%d 秒，本段 %d 秒）。请仅修改这一段中需要替换的产品画面，保持人物、产品、光线、场景、镜头运动和整体风格与前后段一致；保留原片自带的字幕与花字，不要添加水印、转场、片头片尾或额外镜头。", index+1, count, startSec, endSec, segDuration)
+}
+
+func hitEditSegmentNote(index, count, startSec, endSec int) string {
+	if count == 1 && startSec == 0 {
+		return fmt.Sprintf("\n\n【命中片段编辑】本请求处理原视频的完整片段（原片 0-%d 秒，共 %d 秒）。只替换画面中需要替换的目标为参考图中的新产品，其余人物、场景、动作、镜头节奏、字幕花字与原片保持一致；不要添加水印、片头片尾或原片不存在的镜头。", endSec, endSec-startSec)
+	}
+	return fmt.Sprintf("\n\n【命中片段编辑】本请求只编辑原视频的第 %d/%d 个命中片段（原片 %d-%d 秒，共 %d 秒）。只替换该片段中需要替换的目标为参考图中的新产品，其余人物、场景、动作、镜头节奏、字幕花字与原片保持一致；不要添加水印、片头片尾或原片不存在的镜头。", index+1, count, startSec, endSec, endSec-startSec)
 }
 
 func segmentPrompt(base, note string) string {

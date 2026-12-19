@@ -82,7 +82,7 @@ func (w *Worker) CheckQuote(ctx context.Context, owner, quoteID string) error {
 	if quote.Status == "offered" && !w.Executor.Queue.now().Before(quote.ExpiresAt) {
 		return ErrConflict
 	}
-	plan, err := resolveVideoPlan(ctx, quote.Owner, quote.Kind, json.RawMessage(quote.Input), w.Executor.Assets)
+	plan, err := resolveVideoPlan(ctx, quote.Owner, quote.Kind, json.RawMessage(quote.Input), w.Executor.Assets, w.Executor.EditPlanner)
 	if err != nil {
 		return err
 	}
@@ -96,6 +96,17 @@ func (w *Worker) CheckQuote(ctx context.Context, owner, quoteID string) error {
 	}
 	if quote.Status == "offered" && len(lines) != len(plan.Lines) {
 		return ErrConflict
+	}
+	if plan.HitMode && !hitPlanWholeVideo(plan) {
+		if _, ok := w.Executor.Composer.(EditRangeSplitter); !ok {
+			return ErrInvalid
+		}
+		if _, ok := w.Executor.Composer.(TimelineComposer); !ok {
+			return ErrInvalid
+		}
+		if _, ok := w.Executor.Composer.(ReferenceComposer); !ok {
+			return ErrInvalid
+		}
 	}
 	byName := make(map[string]BudgetLine, len(lines))
 	for _, line := range lines {

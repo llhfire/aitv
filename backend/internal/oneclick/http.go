@@ -25,8 +25,10 @@ type Availability func(context.Context, string) error
 type QuoteAvailability func(context.Context, string, string) error
 
 // HTTPHandler is an optional adapter; callers provide the authenticated
-// session owner and only report available after worker + providers are ready.
-func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, available Availability, quoteChecks ...QuoteAvailability) (http.Handler, error) {
+// session owner, an optional shared BudgetService (so quoting, quote checks
+// and execution use the same EditPlanner) and only report availability after
+// worker + providers are ready.
+func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, shared *BudgetService, available Availability, quoteChecks ...QuoteAvailability) (http.Handler, error) {
 	parsed, err := url.Parse(origin)
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || !(parsed.Scheme == "https" || parsed.Scheme == "http") {
 		return nil, ErrInvalid
@@ -44,9 +46,13 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 		if len(quoteChecks) != 1 || quoteChecks[0] == nil {
 			return nil, ErrInvalid
 		}
-		budget, err = NewBudgetService(q, assets)
-		if err != nil {
-			return nil, err
+		if shared != nil {
+			budget = shared
+		} else {
+			budget, err = NewBudgetService(q, assets)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -165,7 +165,7 @@ func TestDiagnosticRetainsBudgetAndRepeatedRecoveryDoesNotResubmit(t *testing.T)
 	if _, err = q.History(ctx, "user-b", job.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal("cross-account history exposed")
 	}
-	h, err := HTTPHandler(q, func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }, testAssets{}, "http://localhost:8896", nil)
+	h, err := HTTPHandler(q, func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }, testAssets{}, "http://localhost:8896", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

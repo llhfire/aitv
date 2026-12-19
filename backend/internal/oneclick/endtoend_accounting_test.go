@@ -19,7 +19,7 @@ func TestHTTPWorkerRecoveryAndAccountingTogether(t *testing.T) {
 	worker := &Worker{Executor: exec}
 	worker.running.Store(true)
 	auth := func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }
-	h, err := HTTPHandler(q, auth, testAssets{}, origin, worker.Available, worker.CheckQuote)
+	h, err := HTTPHandler(q, auth, testAssets{}, origin, nil, worker.Available, worker.CheckQuote)
 	if err != nil {
 		t.Fatal(err)
 	}

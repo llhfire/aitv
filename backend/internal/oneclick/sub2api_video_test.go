@@ -29,7 +29,7 @@ func (a *sub2apiVideoAssets) ReferenceURL(_ context.Context, owner, id string) (
 
 func sub2apiTestSeedance(client *http.Client, assets VideoAssets) *Seedance {
 	return &Seedance{
-		assets: assets, modelHTTP: client, mediaHTTP: client, editHTTP: client, poll: time.Millisecond,
+		assets: assets, modelHTTP: client, mediaHTTP: client, poll: time.Millisecond,
 		validate: func(context.Context, string) error { return nil },
 	}
 }
@@ -178,20 +178,17 @@ func TestSeedanceSub2APIReferenceFourAndEditRemainSupported(t *testing.T) {
 	var payload map[string]any
 	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodGet {
+			if r.URL.Path == "/api/v3/contents/generations/tasks/cgt-dbw-1234567890abcdef" {
+				return seedanceResponse(r, 200, `{"status":"succeeded","error":null,"content":{"video_url":"https://media.example.test/edited.mp4"}}`), nil
+			}
 			return seedanceResponse(r, 200, "\x00\x00\x00\x0cftypmp42video"), nil
 		}
 		payload = nil
-		if r.URL.Path == "/v1/videos/generations" {
-			if r.Header.Get("Authorization") != "Bearer test-key" {
-				t.Fatalf("edit authorization = %q", r.Header.Get("Authorization"))
-			}
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Fatal("invalid edit payload", err)
-			}
-			return seedanceResponse(r, 200, `{"status":"succeeded","errors":[],"video_urls":["https://media.example.test/edited.mp4"]}`), nil
-		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Fatal("invalid payload", err)
+		}
+		if payload["omni_reference_task_type"] == "edit" {
+			return seedanceResponse(r, 200, `{"id":"cgt-dbw-1234567890abcdef"}`), nil
 		}
 		return seedanceResponse(r, 200, `{"id":"task-123"}`), nil
 	})}
@@ -226,20 +223,23 @@ func TestSeedanceSub2APIReferenceFourAndEditRemainSupported(t *testing.T) {
 		BeforeSend: func(context.Context) error { return nil }, Model: editModel,
 	}
 	id, err := s.Submit(context.Background(), edit)
-	if err != nil {
-		t.Fatalf("edit submit: %v", err)
+	if err != nil || id != "cgt-dbw-1234567890abcdef" {
+		t.Fatalf("edit submit: id=%q err=%v", id, err)
 	}
-	if payload["prompt"] != "替换产品" || payload["duration"] != float64(-1) || payload["ratio"] != "adaptive" || payload["resolution"] != "720p" || payload["omni_reference_task_type"] != "edit" {
+	if payload["duration"] != float64(-1) || payload["ratio"] != "adaptive" || payload["resolution"] != "720p" || payload["omni_reference_task_type"] != "edit" {
 		t.Fatalf("unexpected edit payload: %#v", payload)
+	}
+	if _, ok := payload["prompt"]; ok {
+		t.Fatalf("async edit must not send top-level prompt: %#v", payload)
 	}
 	if _, ok := payload["reference_media"]; ok {
 		t.Fatalf("unexpected edit reference_media: %#v", payload)
 	}
 	content, ok := payload["content"].([]any)
-	if !ok || len(content) != 3 || content[0].(map[string]any)["type"] != "text" || content[1].(map[string]any)["role"] != "reference_video" || content[2].(map[string]any)["role"] != "reference_image" {
+	if !ok || len(content) != 3 || content[0].(map[string]any)["type"] != "text" || content[0].(map[string]any)["text"] != "替换产品" || content[1].(map[string]any)["role"] != "reference_video" || content[2].(map[string]any)["role"] != "reference_image" {
 		t.Fatalf("unexpected edit content: %#v", payload["content"])
 	}
-	if awaited, err := s.Await(context.Background(), edit, id); err != nil || awaited != id {
+	if awaited, err := s.Await(context.Background(), edit, id); err != nil || awaited != "result-resource" {
 		t.Fatalf("edit await: %q %v", awaited, err)
 	}
 }
@@ -469,7 +469,7 @@ func TestHTTPQuoteSub2APIPureImageDurationAndSafeErrors(t *testing.T) {
 		}
 		return "", errors.New("missing")
 	}
-	handler, err := HTTPHandler(q, auth, testAssets{}, origin,
+	handler, err := HTTPHandler(q, auth, testAssets{}, origin, nil,
 		func(context.Context, string) error { return nil },
 		func(context.Context, string, string) error { return nil })
 	if err != nil {

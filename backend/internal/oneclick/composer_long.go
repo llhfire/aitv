@@ -181,16 +181,43 @@ func (c *TOSComposer) SplitEditSource(ctx context.Context, owner, job, sourceID 
 	if c == nil || !identity.MatchString(owner) || !identity.MatchString(job) || !identity.MatchString(sourceID) || len(durations) == 0 || len(durations) > maxLongSegments {
 		return nil, ErrInvalid
 	}
-	total := 0
-	for _, duration := range durations {
+	ranges := make([]EditHitSpan, len(durations))
+	start := 0
+	for i, duration := range durations {
 		if duration < segmentMinSec || duration > segmentMaxSec {
 			return nil, ErrInvalid
 		}
-		total += duration
+		ranges[i] = EditHitSpan{StartSec: start, EndSec: start + duration}
+		start += duration
 	}
-	if total > maxLongVideoSec {
+	if start > maxLongVideoSec {
 		return nil, ErrInvalid
 	}
+	return c.splitEditSourceRanges(ctx, owner, job, sourceID, ranges, true, true)
+}
+
+// SplitEditRanges deterministically cuts arbitrary whole-second ranges (for
+// example Qwen4 hit spans) from the original video into owner-scoped resources.
+func (c *TOSComposer) SplitEditRanges(ctx context.Context, owner, job, sourceID string, ranges []EditHitSpan) ([]string, error) {
+	if c == nil || !identity.MatchString(owner) || !identity.MatchString(job) || !identity.MatchString(sourceID) || len(ranges) == 0 || len(ranges) > maxLongSegments {
+		return nil, ErrInvalid
+	}
+	lastEnd := 0
+	for i, span := range ranges {
+		length := span.EndSec - span.StartSec
+		if span.StartSec < 0 || span.EndSec > maxLongVideoSec || length < segmentMinSec || length > hitEditSegmentMaxSec {
+			return nil, ErrInvalid
+		}
+		if i > 0 && span.StartSec < lastEnd {
+			return nil, ErrInvalid
+		}
+		lastEnd = span.EndSec
+	}
+	return c.splitEditSourceRanges(ctx, owner, job, sourceID, ranges, false, false)
+}
+
+func (c *TOSComposer) splitEditSourceRanges(ctx context.Context, owner, job, sourceID string, ranges []EditHitSpan, fullSource, legacyKey bool) ([]string, error) {
+	total := ranges[len(ranges)-1].EndSec
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	dir, err := os.MkdirTemp(c.root, "split-*")
@@ -203,18 +230,22 @@ func (c *TOSComposer) SplitEditSource(ctx context.Context, owner, job, sourceID 
 	if err != nil {
 		return nil, err
 	}
-	if math.Abs(info.duration-float64(total)) > 1.5 {
-		return nil, errors.New("原视频实际时长与分段计划不一致")
+	if fullSource {
+		if math.Abs(info.duration-float64(total)) > 1.5 {
+			return nil, errors.New("原视频实际时长与分段计划不一致")
+		}
+	} else if float64(total) > info.duration+0.05 {
+		return nil, errors.New("原视频实际时长与命中片段计划不一致")
 	}
 	if ratioNameForDims(info.width, info.height, 0.02) == "" {
 		return nil, errors.New("原视频画幅不支持分段")
 	}
 	width, height := evenDim(info.width), evenDim(info.height)
-	ids := make([]string, len(durations))
-	start := 0.0
-	for i, duration := range durations {
+	ids := make([]string, len(ranges))
+	for i, span := range ranges {
+		duration := span.EndSec - span.StartSec
 		outPath := filepath.Join(dir, fmt.Sprintf("segment-%02d.mp4", i))
-		args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-protocol_whitelist", "file,pipe", "-enable_drefs", "0", "-use_absolute_path", "0", "-f", "mov", "-ss", fmt.Sprintf("%.3f", start), "-i", sourcePath, "-t", strconv.Itoa(duration), "-map", "0:v:0"}
+		args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-protocol_whitelist", "file,pipe", "-enable_drefs", "0", "-use_absolute_path", "0", "-f", "mov", "-ss", fmt.Sprintf("%.3f", float64(span.StartSec)), "-i", sourcePath, "-t", strconv.Itoa(duration), "-map", "0:v:0"}
 		if info.audio {
 			args = append(args, "-map", "0:a:0", "-af", "apad")
 		}
@@ -243,7 +274,11 @@ func (c *TOSComposer) SplitEditSource(ctx context.Context, owner, job, sourceID 
 			file.Close()
 			return nil, errors.New("原视频分段大小无效")
 		}
-		sum := sha256.Sum256([]byte(fmt.Sprintf("editseg:%s:%d:%d", job, i, duration)))
+		keyInput := fmt.Sprintf("editsegrange:%s:%d:%d", job, span.StartSec, span.EndSec)
+		if legacyKey {
+			keyInput = fmt.Sprintf("editseg:%s:%d:%d", job, i, duration)
+		}
+		sum := sha256.Sum256([]byte(keyInput))
 		key := hex.EncodeToString(sum[:])
 		result, _, storeErr := c.store.StoreStream(ctx, owner, "video", fmt.Sprintf("edit-segment-%02d.mp4", i+1), "video/mp4", stat.Size(), width, height, int64(duration)*1000, file, &key)
 		file.Close()
@@ -251,7 +286,6 @@ func (c *TOSComposer) SplitEditSource(ctx context.Context, owner, job, sourceID 
 			return nil, errors.New("原视频分段保存失败")
 		}
 		ids[i] = result.ID
-		start += float64(duration)
 	}
 	return ids, nil
 }
@@ -491,4 +525,155 @@ func (c *TOSComposer) ComposeEdited(ctx context.Context, owner, job, sourceID st
 	return c.saveComposed(ctx, owner, job, output, width, height, total, 2.0)
 }
 
-var _ ReferenceComposer = (*TOSComposer)(nil)
+// ComposeEditedTimeline rebuilds the complete original timeline at exact
+// whole-second boundaries: ranges outside edited clips come from the original
+// source frames, edited clips fill their original slots, and the original
+// soundtrack is restored across the full duration.
+func (c *TOSComposer) ComposeEditedTimeline(ctx context.Context, owner, job, sourceID string, totalSec int, clips []EditedTimelineClip) (string, error) {
+	if c == nil || !identity.MatchString(owner) || !identity.MatchString(job) || !identity.MatchString(sourceID) || totalSec < segmentMinSec || totalSec > maxLongVideoSec || len(clips) == 0 || len(clips) > maxLongSegments {
+		return "", ErrInvalid
+	}
+	lastEnd := 0
+	for i, clip := range clips {
+		length := clip.EndSec - clip.StartSec
+		if !identity.MatchString(clip.ResourceID) || clip.StartSec < 0 || clip.EndSec > totalSec || length < segmentMinSec || length > hitEditSegmentMaxSec {
+			return "", ErrInvalid
+		}
+		if i > 0 && clip.StartSec < lastEnd {
+			return "", ErrInvalid
+		}
+		lastEnd = clip.EndSec
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	dir, err := os.MkdirTemp(c.root, "timeline-*")
+	if err != nil {
+		return "", errors.New("合成临时目录不可用")
+	}
+	defer os.RemoveAll(dir)
+	sourcePath := filepath.Join(dir, "source.mp4")
+	sourceInfo, err := c.loadOwnerVideo(ctx, owner, sourceID, maxEditVideoBytes, sourcePath)
+	if err != nil {
+		return "", errors.New("原视频不可用")
+	}
+	if math.Abs(sourceInfo.duration-float64(totalSec)) > 1.0 {
+		return "", errors.New("原视频实际时长与编辑计划不一致")
+	}
+	ratio := ratioNameForDims(sourceInfo.width, sourceInfo.height, 0.02)
+	if ratio == "" {
+		return "", errors.New("原视频画幅不支持合成")
+	}
+	width, height, _ := dimsForRatio(ratio)
+	if width == 0 {
+		width, height = evenDim(sourceInfo.width), evenDim(sourceInfo.height)
+	}
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-n"}
+	args = appendVideoInput(args, sourcePath)
+	clipPaths := make([]string, len(clips))
+	var totalBytes int64
+	for i, clip := range clips {
+		res, body, size, err := c.store.OpenStream(ctx, owner, clip.ResourceID, maxClipBytes)
+		if err != nil || body == nil {
+			return "", errors.New("视频素材不可用")
+		}
+		if res == nil || res.UserID != owner || res.Kind != "video" || res.Status != model.ResourceStatusReady || size <= 0 || size > maxClipBytes || res.Size != size || totalBytes+size > maxComposeBytes {
+			body.Close()
+			return "", errors.New("视频素材不可用")
+		}
+		path := filepath.Join(dir, fmt.Sprintf("clip-%02d.mp4", i))
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			body.Close()
+			return "", errors.New("无法保存临时视频")
+		}
+		n, copyErr := io.Copy(file, io.LimitReader(body, size+1))
+		closeErr := file.Close()
+		body.Close()
+		if copyErr != nil || closeErr != nil || n != size {
+			return "", errors.New("视频素材校验失败")
+		}
+		totalBytes += size
+		info, err := c.probeLong(ctx, path)
+		if err != nil || !info.video || info.duration > 31 {
+			return "", errors.New("视频片段无法读取")
+		}
+		if math.Abs(info.duration-float64(clip.EndSec-clip.StartSec)) > 2.0 {
+			return "", errors.New("编辑片段时长与原片不一致")
+		}
+		clipPaths[i] = path
+		args = appendVideoInput(args, path)
+	}
+	audioInput := 0
+	if !sourceInfo.audio {
+		audioInput = len(clips) + 1
+		args = append(args, "-f", "lavfi", "-t", strconv.Itoa(totalSec), "-i", "anullsrc=r=44100:cl=stereo")
+	}
+	type timelineItem struct {
+		original  bool
+		startSec  int
+		endSec    int
+		clipIndex int
+	}
+	var items []timelineItem
+	originalCount := 0
+	cursor := 0
+	for i, clip := range clips {
+		if cursor < clip.StartSec {
+			items = append(items, timelineItem{original: true, startSec: cursor, endSec: clip.StartSec})
+			originalCount++
+		}
+		items = append(items, timelineItem{original: false, startSec: clip.StartSec, endSec: clip.EndSec, clipIndex: i})
+		cursor = clip.EndSec
+	}
+	if cursor < totalSec {
+		items = append(items, timelineItem{original: true, startSec: cursor, endSec: totalSec})
+		originalCount++
+	}
+	var filters []string
+	if originalCount > 1 {
+		var labels strings.Builder
+		for i := 0; i < originalCount; i++ {
+			fmt.Fprintf(&labels, "[src%d]", i)
+		}
+		filters = append(filters, fmt.Sprintf("[0:v:0]split=%d%s", originalCount, labels.String()))
+	}
+	srcBranch := 0
+	var concat strings.Builder
+	for i, item := range items {
+		if item.original {
+			input := "[0:v:0]"
+			if originalCount > 1 {
+				input = fmt.Sprintf("[src%d]", srcBranch)
+			}
+			srcBranch++
+			filters = append(filters, fmt.Sprintf("%strim=start=%d:end=%d,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v%d]", input, item.startSec, item.endSec, width, height, width, height, i))
+		} else {
+			duration := item.endSec - item.startSec
+			filters = append(filters, fmt.Sprintf("[%d:v:0]trim=duration=%d,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=5,trim=duration=%d,setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v%d]", item.clipIndex+1, duration, duration, width, height, width, height, i))
+		}
+		fmt.Fprintf(&concat, "[v%d]", i)
+	}
+	totalText := strconv.Itoa(totalSec)
+	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=1:a=0[vcat]", concat.String(), len(items)))
+	filters = append(filters, fmt.Sprintf("[vcat]trim=duration=%s,setpts=PTS-STARTPTS[v]", totalText))
+	if sourceInfo.audio {
+		filters = append(filters, fmt.Sprintf("[0:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=0:%s,asetpts=N/SR/TB[a]", totalText))
+	} else {
+		filters = append(filters, fmt.Sprintf("[%d:a:0]atrim=0:%s,asetpts=N/SR/TB[a]", audioInput, totalText))
+	}
+	output := filepath.Join(dir, "result.mp4")
+	args = append(args, "-filter_complex", strings.Join(filters, ";"), "-map", "[v]", "-map", "[a]", "-t", totalText,
+		"-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-pix_fmt", "yuv420p", "-b:v", "4M", "-maxrate", "4M", "-bufsize", "8M",
+		"-flags:v", "+bitexact", "-fflags", "+bitexact", "-map_metadata", "-1",
+		"-c:a", "aac", "-b:a", "128k", "-flags:a", "+bitexact", "-movflags", "+faststart", output)
+	if err = c.runFFmpeg(ctx, args...); err != nil {
+		return "", errors.New("视频拼接失败")
+	}
+	return c.saveComposed(ctx, owner, job, output, width, height, float64(totalSec), 0.75)
+}
+
+var (
+	_ ReferenceComposer = (*TOSComposer)(nil)
+	_ EditRangeSplitter = (*TOSComposer)(nil)
+	_ TimelineComposer  = (*TOSComposer)(nil)
+)

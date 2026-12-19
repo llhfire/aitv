@@ -96,7 +96,7 @@ func TestCanvasVideoHandoffRoutesPreserveOwnerAndDocuments(t *testing.T) {
 			return "", e
 		}
 		return account.ID, nil
-	}, media, origin, nil)
+	}, media, origin, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

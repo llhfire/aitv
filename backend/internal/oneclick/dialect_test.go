@@ -87,7 +87,7 @@ func TestQuoteLinesEndpointReturnsStableNameOrder(t *testing.T) {
 	origin := "http://localhost:8896"
 	handler, err := HTTPHandler(q, func(r *http.Request) (string, error) {
 		return r.Header.Get("X-Test-Owner"), nil
-	}, testAssets{}, origin, nil)
+	}, testAssets{}, origin, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

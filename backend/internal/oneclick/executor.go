@@ -72,6 +72,9 @@ type Executor struct {
 	Prices   PricePort
 	Provider StageProvider
 	Composer CompositionPort
+	// EditPlanner must match the BudgetService planner so execution resolves
+	// the same hit-based segment plan that was quoted.
+	EditPlanner EditHitPlanner
 }
 
 type DramaCharacter struct {
@@ -543,7 +546,7 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 	var refPlan videoPlan
 	if job.Kind == "ad-reference" {
 		var planErr error
-		refPlan, planErr = resolveVideoPlan(ctx, job.Owner, job.Kind, json.RawMessage(job.Input), e.Assets)
+		refPlan, planErr = resolveVideoPlan(ctx, job.Owner, job.Kind, json.RawMessage(job.Input), e.Assets, e.EditPlanner)
 		if planErr != nil {
 			message := "任务参数或素材无效"
 			var validation *sub2APIVideoValidationError
@@ -578,6 +581,8 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 			} else {
 				output, err = e.stage(ctx, job, "reference-new", "video_generate", basePrompt, media, in.Duration, in.Ratio, "720p")
 			}
+		} else if refPlan.HitMode {
+			output, err = e.runReferenceEditHits(ctx, job, refPlan, in.ReferenceVideo, in.ProductRefs, in.AvatarRef, in.AudioRefs, in.NewVoice, in.VoiceText, in.ProductNote, in.ExtraNote)
 		} else if len(refPlan.Segments) > 0 {
 			output, err = e.runReferenceEditLong(ctx, job, refPlan, in.ReferenceVideo, in.ProductRefs, in.AvatarRef, in.AudioRefs, in.NewVoice, in.VoiceText, in.ProductNote, in.ExtraNote)
 		} else {

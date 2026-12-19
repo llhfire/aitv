@@ -181,8 +181,8 @@ export type SavedScriptOption<T> = {
     value: T;
 };
 
-async function rawRequest<T>(url: string, method: "GET" | "POST" = "GET", data?: unknown, signal?: AbortSignal): Promise<T> {
-    const response = await http.raw<T>({ url, method, data, signal });
+async function rawRequest<T>(url: string, method: "GET" | "POST" = "GET", data?: unknown, signal?: AbortSignal, timeout?: number): Promise<T> {
+    const response = await http.raw<T>({ url, method, data, signal, ...(timeout ? { timeout } : {}) });
     return response.data;
 }
 
@@ -230,8 +230,11 @@ export async function getOneClickJobHistory(id: string, signal?: AbortSignal): P
     return rawRequest<OneClickJobHistory>(`/oneclick/jobs/${encodeURIComponent(id)}/history`, "GET", undefined, signal);
 }
 
+// 首次报价会触发原视频画面分析（视觉模型抽帧识别命中片段），需要比普通请求更长的等待时间。
+const ONE_CLICK_QUOTE_TIMEOUT_MS = 180_000;
+
 export async function createOneClickQuote(kind: OneClickKind, input: unknown): Promise<OneClickQuoteBundle> {
-    return rawRequest<OneClickQuoteBundle>("/oneclick/jobs/quotes", "POST", { kind, input });
+    return rawRequest<OneClickQuoteBundle>("/oneclick/jobs/quotes", "POST", { kind, input }, undefined, ONE_CLICK_QUOTE_TIMEOUT_MS);
 }
 
 export async function getOneClickQuote(quoteId: string, signal?: AbortSignal): Promise<OneClickQuoteBundle> {

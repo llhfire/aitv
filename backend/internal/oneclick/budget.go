@@ -50,6 +50,9 @@ func (BudgetLine) TableName() string { return "creative_oneclick_budget_lines" }
 type BudgetService struct {
 	queue  *Queue
 	assets AssetGuard
+	// EditPlanner optionally enables hit-based edit planning. When nil the
+	// legacy whole-video (or time-sliced) edit plan is used.
+	EditPlanner EditHitPlanner
 }
 
 // Constructor and methods are deliberately unexported: no route may expose
@@ -61,7 +64,7 @@ func newBudgetService(q *Queue, assets AssetGuard) (*BudgetService, error) {
 	if err := q.db.AutoMigrate(&BudgetQuote{}, &BudgetLine{}); err != nil {
 		return nil, err
 	}
-	return &BudgetService{q, assets}, nil
+	return &BudgetService{queue: q, assets: assets}, nil
 }
 
 // NewBudgetService initializes budget tables in the isolated application DB.
@@ -276,7 +279,7 @@ func (s *BudgetService) quote(ctx context.Context, owner, kind string, input jso
 	if kind == "voice-only" && len(refs) != 0 {
 		return nil, nil, ErrInvalid
 	}
-	plan, err := resolveVideoPlan(ctx, owner, kind, canonical, s.assets)
+	plan, err := resolveVideoPlan(ctx, owner, kind, canonical, s.assets, s.EditPlanner)
 	if err != nil {
 		return nil, nil, err
 	}

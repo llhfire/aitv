@@ -144,6 +144,68 @@ func (e *Executor) runReferenceEditLong(ctx context.Context, job *Job, plan vide
 	return final, nil
 }
 
+func (e *Executor) runReferenceEditHits(ctx context.Context, job *Job, plan videoPlan, video string, products []string, avatar string, audios []string, newVoice bool, voiceText, productNote, extraNote string) (string, error) {
+	if len(plan.EditSegments) == 0 || plan.TotalSeconds < segmentMinSec {
+		return "", &definiteFailureError{message: "命中片段计划无效"}
+	}
+	basePrompt := combineEditPrompt(productNote, extraNote)
+	buildRefs := func(sourceID string) []string {
+		refs := []string{sourceID}
+		if avatar != "" {
+			refs = append(refs, avatar)
+		}
+		refs = append(refs, products...)
+		refs = append(refs, audios...)
+		return refs
+	}
+	if hitPlanWholeVideo(plan) {
+		note := hitEditSegmentNote(0, 1, 0, plan.TotalSeconds)
+		final, err := e.stageSource(ctx, job, "reference-edit", "video_edit", segmentPrompt(basePrompt, note), buildRefs(video), 0, "", "", "")
+		if err != nil {
+			return "", err
+		}
+		if newVoice {
+			return e.applyReferenceVoice(ctx, job, final, products, avatar, voiceText, productNote, extraNote, plan.TotalSeconds)
+		}
+		return final, nil
+	}
+	splitter, ok := e.Composer.(EditRangeSplitter)
+	if !ok {
+		return "", &definiteFailureError{message: "当前服务暂不支持原视频片段切分"}
+	}
+	timeline, ok := e.Composer.(TimelineComposer)
+	if !ok {
+		return "", &definiteFailureError{message: "当前服务暂不支持原视频时间线合成"}
+	}
+	segments := plan.EditSegments
+	segIDs, err := splitter.SplitEditRanges(ctx, job.Owner, job.ID, video, segments)
+	if err != nil || len(segIDs) != len(segments) {
+		return "", &definiteFailureError{message: "原视频命中片段切分失败，未计费步骤已退回"}
+	}
+	editedIDs, err := e.runSegmentStages(ctx, job, len(segments), func(ctx context.Context, index int) (string, error) {
+		segment := segments[index]
+		note := hitEditSegmentNote(index, len(segments), segment.StartSec, segment.EndSec)
+		return e.stageSource(ctx, job, fmt.Sprintf("reference-edit-%02d", index+1), "video_edit", segmentPrompt(basePrompt, note), buildRefs(segIDs[index]), 0, "", "", segIDs[index])
+	})
+	if err != nil {
+		return "", err
+	}
+	clips := make([]EditedTimelineClip, len(segments))
+	for i, segment := range segments {
+		clips[i] = EditedTimelineClip{StartSec: segment.StartSec, EndSec: segment.EndSec, ResourceID: editedIDs[i]}
+	}
+	final, err := e.localComposeStep(ctx, job, "reference-merge", func() (string, error) {
+		return timeline.ComposeEditedTimeline(ctx, job.Owner, job.ID, video, plan.TotalSeconds, clips)
+	})
+	if err != nil {
+		return "", err
+	}
+	if newVoice {
+		return e.applyReferenceVoice(ctx, job, final, products, avatar, voiceText, productNote, extraNote, plan.TotalSeconds)
+	}
+	return final, nil
+}
+
 // localComposeStep executes a local-only merge step. Local failures are never
 // billable, so the step is marked failed and its budget line refunded.
 func (e *Executor) localComposeStep(ctx context.Context, job *Job, name string, run func() (string, error)) (string, error) {
