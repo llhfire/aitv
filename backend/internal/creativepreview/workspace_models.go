@@ -217,6 +217,9 @@ func (s *Server) buildManagedModelConfig(ctx context.Context) (config map[string
 	if s != nil && s.store != nil {
 		if catalog, err := s.store.ListPublishedCatalogModels(ctx); err == nil {
 			for _, entry := range catalog {
+				if entry.Capability == "text" && !entry.Verified {
+					continue
+				}
 				builder.addCatalog(entry)
 			}
 		}

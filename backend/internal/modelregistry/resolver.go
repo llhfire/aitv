@@ -20,7 +20,7 @@ func (r Resolver) Resolve(ctx context.Context, stage string) (oneclick.ResolvedM
 	if err != nil {
 		return oneclick.ResolvedModel{}, err
 	}
-	return oneclick.ResolvedModel{Stage: model.Stage, Model: model.Model, Version: model.Version, Endpoint: model.Endpoint, Secret: model.Secret}, nil
+	return oneclick.ResolvedModel{Stage: model.Stage, Model: model.Model, Version: model.Version, Endpoint: model.Endpoint, Secret: model.Secret, TaskTypeConstraints: model.TaskTypeConstraints, VideoProtocol: model.VideoProtocol}, nil
 }
 
 var _ oneclick.ModelResolver = Resolver{}

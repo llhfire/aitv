@@ -144,20 +144,28 @@ func adminCatalogModelItem(row creativestudio.CatalogModel, channelName string) 
 }
 
 type adminStageBindingDTO struct {
-	Stage    string `json:"stage"`
-	Label    string `json:"label"`
-	Kind     string `json:"kind"`
-	Model    string `json:"model"`
-	Endpoint string `json:"endpoint"`
-	Verified bool   `json:"verified"`
-	HasKey   bool   `json:"hasKey"`
-	Version  int64  `json:"version"`
+	Stage               string  `json:"stage"`
+	Label               string  `json:"label"`
+	Kind                string  `json:"kind"`
+	Model               string  `json:"model"`
+	Endpoint            string  `json:"endpoint"`
+	Verified            bool    `json:"verified"`
+	HasKey              bool    `json:"hasKey"`
+	Version             int64   `json:"version"`
+	TaskTypeConstraints bool    `json:"taskTypeConstraints"`
+	VideoProtocol       *string `json:"videoProtocol"`
 }
 
 func adminStageBindingItem(row creativestudio.StageSummary) adminStageBindingDTO {
+	var videoProtocol *string
+	if row.VideoProtocol != "" {
+		value := row.VideoProtocol
+		videoProtocol = &value
+	}
 	return adminStageBindingDTO{
 		Stage: row.Stage, Label: row.Label, Kind: row.Kind, Model: row.Model,
 		Endpoint: row.Endpoint, Verified: row.Verified, HasKey: row.HasKey, Version: row.Version,
+		TaskTypeConstraints: row.TaskTypeConstraints, VideoProtocol: videoProtocol,
 	}
 }
 
@@ -320,11 +328,13 @@ func (s *Server) handleAdminDeleteCatalogModel(w http.ResponseWriter, r *http.Re
 }
 
 type adminStageBindRequest struct {
-	Stage          string `json:"stage"`
-	CatalogModelID string `json:"catalogModelId"`
-	Model          string `json:"model"`
-	Endpoint       string `json:"endpoint"`
-	Key            string `json:"key"`
+	Stage               string  `json:"stage"`
+	CatalogModelID      string  `json:"catalogModelId"`
+	Model               string  `json:"model"`
+	Endpoint            string  `json:"endpoint"`
+	Key                 string  `json:"key"`
+	TaskTypeConstraints *bool   `json:"taskTypeConstraints"`
+	VideoProtocol       *string `json:"videoProtocol"`
 }
 
 func (s *Server) adminStageBinding(ctx context.Context, actorID, stage string) (adminStageBindingDTO, error) {
@@ -351,6 +361,7 @@ func (s *Server) handleAdminBindStage(w http.ResponseWriter, r *http.Request, ac
 	} else {
 		err = s.store.SaveStageModel(r.Context(), actor.ID, s.modelKeyDir, creativestudio.StageInput{
 			Stage: payload.Stage, Model: payload.Model, Endpoint: payload.Endpoint, Key: payload.Key,
+			TaskTypeConstraints: payload.TaskTypeConstraints, VideoProtocol: payload.VideoProtocol,
 		})
 	}
 	if err != nil {

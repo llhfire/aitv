@@ -72,6 +72,7 @@ type canvasTaskRow struct {
 	ClientContextJSON string `gorm:"type:text"`
 	LogsJSON          string `gorm:"type:text"`
 	ExternalTaskID    string `gorm:"size:256"`
+	UpstreamStage     string `gorm:"size:64;default:''"`
 	Attempts          int
 	StartedAt         *time.Time
 	CompletedAt       *time.Time
@@ -865,7 +866,7 @@ func (s *Server) retryCanvasTask(w http.ResponseWriter, r *http.Request, userID,
 	}
 	now := time.Now().UTC()
 	res := s.tasks.db.WithContext(r.Context()).Model(&canvasTaskRow{}).Where("id = ? AND user_id = ? AND status IN ?", id, userID, []string{"failed", "cancelled"}).
-		Updates(map[string]any{"status": "queued", "stage": "queued", "progress": 0, "attempts": gorm.Expr("attempts + 1"), "external_task_id": "", "error": "", "error_code": "", "result_json": "", "outputs_json": "[]", "result_state": "", "text_draft": "", "outcome_json": "", "started_at": now, "completed_at": nil, "updated_at": now})
+		Updates(map[string]any{"status": "queued", "stage": "queued", "progress": 0, "attempts": gorm.Expr("attempts + 1"), "external_task_id": "", "upstream_stage": "", "error": "", "error_code": "", "result_json": "", "outputs_json": "[]", "result_state": "", "text_draft": "", "outcome_json": "", "started_at": now, "completed_at": nil, "updated_at": now})
 	if res.Error != nil {
 		previewError(w, http.StatusInternalServerError, "task_retry_failed", "任务重试失败")
 		return
