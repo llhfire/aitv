@@ -98,6 +98,70 @@ func newLongBudgetFixture(t *testing.T, credits int64, duration float64) (*Budge
 	return svc, q
 }
 
+func TestEditSegmentTargetOverride(t *testing.T) {
+	ctx := context.Background()
+	raw := json.RawMessage(`{"referenceMode":"edit","referenceVideo":"video","productNote":"只替换产品"}`)
+
+	// Default behavior is unchanged: 29s stays a single edit call.
+	svc, _ := newLongBudgetFixture(t, 200, 29)
+	quote, lines, err := svc.Quote(ctx, "user-a", "ad-reference", raw)
+	if err != nil || quote.Total != 10 || len(lines) != 1 || lines[0].Name != "reference-edit" {
+		t.Fatalf("default 29s quote: %v %v %v", quote, lines, err)
+	}
+
+	t.Setenv("CREATIVE_EDIT_SEGMENT_SECONDS", "10")
+	svc, _ = newLongBudgetFixture(t, 200, 29)
+	quote, lines, err = svc.Quote(ctx, "user-a", "ad-reference", raw)
+	if err != nil || quote.Total != 40 || len(lines) != 4 {
+		t.Fatalf("29s <=10s quote: %v %v %v", quote, lines, err)
+	}
+	wantNames := []string{"reference-edit-01", "reference-edit-02", "reference-edit-03", "reference-merge"}
+	for i, want := range wantNames {
+		if lines[i].Name != want {
+			t.Fatalf("line %d = %s want %s", i, lines[i].Name, want)
+		}
+	}
+	if got := splitEditVideoSegments(29); fmt.Sprint(got) != fmt.Sprint([]int{10, 10, 9}) {
+		t.Fatalf("29s segments = %v", got)
+	}
+	if got := splitEditVideoSegments(31); fmt.Sprint(got) != fmt.Sprint([]int{8, 8, 8, 7}) {
+		t.Fatalf("31s segments with 10s target = %v", got)
+	}
+	if got := splitEditVideoSegments(180); fmt.Sprint(got) != fmt.Sprint(splitVideoSegments(180)) {
+		t.Fatalf("180s should fall back to default split, got %v", got)
+	}
+	if got := splitEditVideoSegments(8); got != nil {
+		t.Fatalf("8s should not split, got %v", got)
+	}
+
+	// Quote, worker check and execution must share the same segment plan.
+	job, err := svc.Confirm(ctx, "user-a", quote.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := svc.queue
+	claimed, err := q.ClaimQuoted(ctx, time.Minute)
+	if err != nil || claimed == nil || claimed.ID != job.ID {
+		t.Fatal("claim", err)
+	}
+	provider := &testProvider{}
+	composer := &longComposeFake{}
+	executor := &Executor{Queue: q, Budget: svc, Models: frozenFixtureModels{}, Assets: durationAssets{testAssets: testAssets{}, duration: 29}, Prices: testPrices{}, Credits: &testCredits{}, Provider: provider, Composer: composer}
+	worker := &Worker{Executor: executor}
+	if err = worker.CheckQuote(ctx, "user-a", quote.ID); err != nil {
+		t.Fatalf("check quote: %v", err)
+	}
+	if err = executor.RunClaimed(ctx, claimed); err != nil {
+		t.Fatalf("run failed: %v", err)
+	}
+	if fmt.Sprint(composer.lastSplitDurations) != fmt.Sprint([]int{10, 10, 9}) {
+		t.Fatalf("split durations = %v", composer.lastSplitDurations)
+	}
+	if fmt.Sprint(composer.lastEditIDs) != fmt.Sprint([]string{"resource-reference-edit-01", "resource-reference-edit-02", "resource-reference-edit-03"}) {
+		t.Fatalf("merged ids = %v", composer.lastEditIDs)
+	}
+}
+
 func TestLongVideoPlansAndQuotes(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -329,17 +393,77 @@ func TestTOSComposerLongVideoSplitAndEditedMerge(t *testing.T) {
 	}
 }
 
+func TestTOSComposerSplitsSubThirtySecondEditPlan(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	if _, err = exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not installed")
+	}
+	temp := t.TempDir()
+	if err = os.Chmod(temp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(temp, "source.mp4")
+	cmd := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
+		"-f", "lavfi", "-i", "testsrc=size=160x160:rate=10:duration=29",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=29",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-shortest", source)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg encoding unavailable: %v %s", err, out)
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newLongComposeStore()
+	store.data["source"] = longStored{data: data, width: 160, height: 160, durationMs: 29000}
+	composer, err := NewTOSComposer(store, temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	ids, err := composer.SplitEditSource(ctx, "user-a", "job-short", "source", []int{10, 10, 9})
+	if err != nil || len(ids) != 3 {
+		t.Fatalf("29s split failed: %v %v", ids, err)
+	}
+	for i, want := range []int{10, 10, 9} {
+		path := filepath.Join(temp, fmt.Sprintf("probe-short-%d.mp4", i))
+		if err = os.WriteFile(path, store.data[ids[i]].data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		info, probeErr := composer.probeLong(ctx, path)
+		if probeErr != nil || !info.video || !info.audio || math.Abs(info.duration-float64(want)) > 0.75 {
+			t.Fatalf("segment %d probe invalid: %+v %v", i, info, probeErr)
+		}
+	}
+	merged, err := composer.ComposeEdited(ctx, "user-a", "job-short", "source", ids)
+	if err != nil || merged == "" {
+		t.Fatalf("29s merge failed: %v %v", merged, err)
+	}
+	mergedPath := filepath.Join(temp, "merged-short.mp4")
+	if err = os.WriteFile(mergedPath, store.data[merged].data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := composer.probeLong(ctx, mergedPath)
+	if err != nil || !info.video || !info.audio || math.Abs(info.duration-29) > 0.6 || info.width != 720 || info.height != 720 {
+		t.Fatalf("merged 29s probe invalid: %+v %v", info, err)
+	}
+}
+
 type longComposeFake struct {
-	mu           sync.Mutex
-	splitCalls   int
-	genCalls     int
-	editCalls    int
-	splitResult  []string
-	mergeResult  string
-	lastGenRatio string
-	lastGenIDs   []string
-	lastEditIDs  []string
-	lastSource   string
+	mu                 sync.Mutex
+	splitCalls         int
+	genCalls           int
+	editCalls          int
+	lastSplitDurations []int
+	splitResult        []string
+	mergeResult        string
+	lastGenRatio       string
+	lastGenIDs         []string
+	lastEditIDs        []string
+	lastSource         string
 }
 
 func (f *longComposeFake) Compose(context.Context, string, string, []string, string) (string, error) {
@@ -350,6 +474,7 @@ func (f *longComposeFake) SplitEditSource(_ context.Context, _, _, _ string, dur
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.splitCalls++
+	f.lastSplitDurations = append([]int{}, durations...)
 	if len(f.splitResult) == len(durations) {
 		return append([]string{}, f.splitResult...), nil
 	}

@@ -77,6 +77,13 @@
 
 > 说明：旧记录中「`creative-preview` 仅能回环监听、无法公网部署」已过期。当前 `cmd/creative-preview` 已支持 `-prod`（非回环 HTTPS `-origin`、安全 Cookie、拒绝回环模型/Fake-IP 开关）与 `-database-url` PostgreSQL 模式，并新增 `/api/health/live`、`/api/health/ready` 探针；`deploy/Dockerfile.api`、`deploy/creative-preview-entrypoint.sh` 与 `deploy/docker-compose.prod.yml` 已切换为 `cmd/creative-preview` 入口并打包 `web/dist` 与 `agent-host`。本地 `docker compose ... config` 与入口脚本语法检查通过，但 Docker daemon 未运行，尚未执行镜像构建或容器启动；正式切换到 Compose 模板前仍须按 [operations.md](operations.md) 与 [`deploy/README.md`](../../deploy/README.md) 完成容器构建与联调验证。
 
+### 1.4 参考原片 29 秒分段并行编辑实测（2026-12-19 生产验证）
+
+- **改动与门禁**：`CREATIVE_EDIT_SEGMENT_SECONDS`（4–15 整秒）可选开启更短编辑分段；29 秒原片按 10 秒目标均分为 `[10,10,9]`，报价、worker 校验、切分与执行共用 `splitEditVideoSegments`/`plannedStepsFor`，默认行为（仅 >30 秒分段）不变；`SplitEditSource` 在显式分段计划下允许 ≤30 秒原片。新增 `TestEditSegmentTargetOverride` 与 `TestTOSComposerSplitsSubThirtySecondEditPlan`（真实 ffmpeg 切分/合并 29 秒片源），并补充 `http-api.mdx`/`features.mdx` 说明。本地通过：`go test ./internal/oneclick -count=1`、`go test ./internal/creativepreview -run 'TestOneClick|TestOneclick' -count=1`、`node scripts/structure-budget.mjs`、`node scripts/deadcode-budget.mjs`、`./scripts/audit-public-docs.sh`、`git diff --check`。
+- **生产部署与执行**：目标环境备份原 unit、旧二进制与四个 SQLite 快照（`quick_check` 正常）后，以新发布目录部署包含该改动的 `cmd/creative-preview`，测试期间在 unit 中临时设置 `CREATIVE_EDIT_SEGMENT_SECONDS=10`。通过生产登录会话调用报价/确认接口：29 秒原片（720×1280、30fps，含原声）加 1 张产品图，报价为 `reference-edit-01`、`reference-edit-02`、`reference-edit-03`（各 20 积分）与 `reference-merge`（0 积分），合计 60 积分。首次提交在 3 段并行中的第 1 段等待约 7 分 21 秒后收到上游 HTTP 502，按既有规则落为 `needs_attention`（2 段已完成并结算 40 积分，第 1 段 20 积分保持 `inflight`，不自动重提或改账，待运营核对上游）。随后以保留原片字幕的提示重新报价并提交第二次任务，3 段于同一秒内并行提交，约 5 分 07 秒全部成功，本地合并约 40 秒完成，任务状态 `completed`，合计扣费 60 积分，成片已保存为当前管理员账号的素材并通过生产资源接口回读。
+- **成片核验（相对原片）**：总时长 **29.000 秒**、分辨率 **720×1280**、**30fps**、音频为原片 AAC 44.1kHz 立体声 29.000 秒（与原片音量一致，反相混合残差约 -43.5 dB，确认原片音轨已恢复）；切分边界位于约 10.03 秒/20.07 秒，观感为硬切，无黑帧或明显拼接故障。产品替换覆盖了礼盒及大面积红色包装镜头，新的红色“好想你·健康好礼”包装样式贯穿成片。**局限**：检测到的镜头切换约 7 处（原片约 16 处），前约 13 秒镜头顺序、人物动作和原有字幕大体保留，但 14–27 秒原片的快速产品特写蒙太奇被合并为重复的阿胶糕/礼盒特写，节奏未完全 1:1；字幕由模型重绘，个别文字与位置有轻微差异；整片缩放后 SSIM 约 0.469。说明 >30 秒分段/短分段方案可保证总时长、原声、并行执行与产品替换，但镜头级节奏仍受上游同步编辑模型能力限制，后续若追求更严格复刻需在提示词中给出逐镜头时间点或评估更细粒度分段与模型能力。
+- **生产收尾**：确认生产无 `queued`/`running` 活跃任务后，移除临时 `CREATIVE_EDIT_SEGMENT_SECONDS` 环境变量并重启服务，保留包含可选能力的新发布目录；`systemctl is-active` 为 `active`，`/api/health/live`、`/api/health/ready` 为 200；随后通过生产报价接口复核 29 秒原片默认恢复为单段 `reference-edit` 20 积分。尚未处理首次 HTTP 502 任务的 20 积分 `inflight` 人工核对；该 `needs_attention` 任务保留在管理员的创作工坊列表中。
+
 ## 2. 可重复检查命令（无付费）
 
 ### 2.1 后端（Go 1.26）

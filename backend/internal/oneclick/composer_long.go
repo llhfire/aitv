@@ -188,7 +188,7 @@ func (c *TOSComposer) SplitEditSource(ctx context.Context, owner, job, sourceID 
 		}
 		total += duration
 	}
-	if total <= longVideoBoundary || total > maxLongVideoSec {
+	if total > maxLongVideoSec {
 		return nil, ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)

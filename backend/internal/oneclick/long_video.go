@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,12 +76,58 @@ func splitVideoSegments(total int) []int {
 	return out
 }
 
-func isLongVideoDuration(duration int) bool {
-	return duration > longVideoBoundary && duration <= maxLongVideoSec
+// splitEditVideoSegments returns the edit-mode segment plan. By default only
+// sources above 30 seconds are split. CREATIVE_EDIT_SEGMENT_SECONDS (4-15)
+// optionally forces shorter deterministic segments for any source longer than
+// that target, so a 29-second edit can run as parallel <=10-second segments.
+func splitEditVideoSegments(total int) []int {
+	if total <= 0 {
+		return nil
+	}
+	if target := editSegmentTargetSeconds(); target > 0 && total > target {
+		count := (total + target - 1) / target
+		if count > maxLongSegments {
+			count = maxLongSegments
+		}
+		if count >= 2 {
+			segments := make([]int, count)
+			base, rem := total/count, total%count
+			valid := true
+			for i := range segments {
+				size := base
+				if i < rem {
+					size++
+				}
+				if size < segmentMinSec || size > target {
+					valid = false
+				}
+				segments[i] = size
+			}
+			if valid {
+				return segments
+			}
+		}
+	}
+	if total > longVideoBoundary && total <= maxLongVideoSec {
+		return splitVideoSegments(total)
+	}
+	return nil
 }
 
-func isLongVideoDurationForFloat(duration float64) bool {
-	return duration > float64(longVideoBoundary)+editDurationEpsilon && duration <= float64(maxLongVideoSec)+editDurationEpsilon
+func editSegmentTargetSeconds() int {
+	raw := strings.TrimSpace(os.Getenv("CREATIVE_EDIT_SEGMENT_SECONDS"))
+	if raw == "" {
+		return 0
+	}
+	target, err := strconv.Atoi(raw)
+	if err != nil || target < segmentMinSec || target > segmentMaxSec {
+		return 0
+	}
+	return target
+}
+
+func isLongVideoDuration(duration int) bool {
+	return duration > longVideoBoundary && duration <= maxLongVideoSec
 }
 
 func probeEditDuration(ctx context.Context, owner string, assets AssetGuard, sourceID string, images, audios []string) (float64, error) {
@@ -150,9 +198,9 @@ func resolveVideoPlan(ctx context.Context, owner, kind string, raw json.RawMessa
 	plan.Lines = lines
 	plan.Mode = "edit"
 	plan.EditDuration = editDuration
-	if isLongVideoDurationForFloat(editDuration) {
+	if segments := splitEditVideoSegments(int(math.Round(editDuration))); len(segments) > 1 {
 		plan.TotalSeconds = int(math.Round(editDuration))
-		plan.Segments = splitVideoSegments(plan.TotalSeconds)
+		plan.Segments = segments
 	}
 	return plan, nil
 }

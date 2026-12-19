@@ -106,6 +106,11 @@
 - **创作工坊列表封面**（`0273b2a4`）：`web/src/pages/creative/studio-list-page.tsx` 的列表卡片封面从固定高度裁切改为 `aspect-video` 容器 + `object-contain`，9:16 等竖屏成片在卡片内完整等比展示。
 - **进行中任务生成阶段动画与轮询**（`0ad9d2d7`）：新增 `web/src/components/creative/creative-job-generating-status.tsx`，按视频/配音任务展示轮换的等待阶段文字（分析素材、构思分镜、生成关键场景、生成人物/动作、合成成片等）、动态省略点与滑动进度条；文案明确为等待示意。`CreativeJobStatusPanel` 进行中提示与列表卡片占位复用该组件，并尊重 `prefers-reduced-motion`。`web/src/components/creative/creative-studio-constants.ts` 新增单一常量 `ONECLICK_ACTIVE_POLL_INTERVAL_MS = 30_000`，列表、详情与共享工作区 hook 统一按 30 秒轮询活跃任务。已在本机隔离预览完成浏览器视觉与约 30 秒实际轮询验证，并完成前端增量部署。
 
+## 参考原片短分段并行编辑（2026-12-19 测试并部署）
+
+- **可配置短分段编辑**：`backend/internal/oneclick/long_video.go` 新增 `splitEditVideoSegments` 与 `editSegmentTargetSeconds`，读取可选环境变量 `CREATIVE_EDIT_SEGMENT_SECONDS`（4–15 整秒，默认未设置）；目标生效且原片时长大于目标时分段为尽量均匀的整秒段（如 29 秒按 10 秒目标分为 `[10,10,9]`，31 秒分为 `[8,8,8,7]`，超限或不足 4 秒的段回退默认策略）；默认仅在原片 >30 秒时分段，≤30 秒不拆分。`budget.go` 的 `plannedStepsFor`、`resolveVideoPlan`、切分与并行执行共享同一分段计划，`composer_long.go` 的 `SplitEditSource` 允许显式分段计划下的 ≤30 秒原片。`long_video_test.go` 新增 `TestEditSegmentTargetOverride` 与 `TestTOSComposerSplitsSubThirtySecondEditPlan`；`docs/content/docs/backend/http-api.mdx` 与 `overview/features.mdx` 同步说明。
+- **生产验证与结果**：在目标环境部署包含该改动的发布目录，测试期间临时设置 `CREATIVE_EDIT_SEGMENT_SECONDS=10`，以真实 29 秒原片 + 产品图完成了一次 3 段并行编辑 + 本地合并（60 积分）：成片总时长保持 29.000 秒、720×1280/30fps、原片音轨恢复；产品包装替换成功。首次尝试第 1 段在约 7 分 21 秒收到上游 HTTP 502 落为 `needs_attention`（2 段完成、40 积分已结算，第 1 段 20 积分 `inflight` 待核对），第二次成功。质量边界：前约 13 秒镜头/字幕/人物动作较接近原片，14–27 秒原片快速产品特写蒙太奇被模型收敛为重复礼盒/阿胶糕特写，检测到约 7 个镜头切换（原片约 16 个），节奏未完全 1:1；详见 [validation.md](validation.md) 1.4。测试结束后已移除生产临时环境变量并重启核对默认 29 秒报价恢复为单段 20 积分；新发布目录仍保留可选环境变量能力。
+
 ## 当前整体能力边界（交接速览）
 
 1. **多租户创意 SaaS 路由只在 `cmd/creative-preview` 中组装**；主仓官方本地应用（`cmd/desktop`、`cmd/server`、`cmd/beeftv`）是不同组合路径。`deploy/` Compose 已切换为 `cmd/creative-preview` 模板但尚未完成本地 Docker 构建与容器联调；目标环境线上通过独立发布包运行 `cmd/creative-preview`，阶段五与阶段六已部署（见 [validation.md](validation.md) 1.3），后续再部署须核对目标环境实际版本。

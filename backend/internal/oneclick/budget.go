@@ -201,8 +201,7 @@ func plannedStepsFor(kind string, raw json.RawMessage, editDuration float64) ([]
 		if editDuration > float64(maxLongVideoSec)+editDurationEpsilon || math.IsNaN(editDuration) || math.IsInf(editDuration, 0) {
 			return nil, ErrInvalid
 		}
-		if isLongVideoDurationForFloat(editDuration) {
-			segments := splitVideoSegments(int(math.Round(editDuration)))
+		if segments := splitEditVideoSegments(int(math.Round(editDuration))); len(segments) > 1 {
 			for i, duration := range segments {
 				if duration < segmentMinSec || duration > segmentMaxSec {
 					return nil, ErrInvalid
