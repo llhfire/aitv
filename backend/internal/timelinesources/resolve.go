@@ -171,7 +171,9 @@ func Resolve(userID string, doc map[string]any, project *editing.Project, ports 
 					}
 					resourceID = resolved
 				}
-			} else if opts.RequireCanvasDocumentMembership || !direct {
+			} else if !direct {
+				// 直连媒体不落画布节点，历史片段常带时间线合成的 nodeId；
+				// 是否允许其资源仍由下方画布文档成员与素材归属校验决定。
 				return nil, &Error{Kind: KindPermissionDenied, Reason: "node_not_in_canvas", Message: "时间线节点不属于当前画布"}
 			}
 		} else if !direct {

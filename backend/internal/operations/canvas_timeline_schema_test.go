@@ -34,4 +34,30 @@ func TestCanvasTimelineUpdateModelSchemaHasNoRootCombinator(t *testing.T) {
 			t.Fatalf("mode %s missing from schema", key)
 		}
 	}
+	timeline, _ := properties["timeline"].(map[string]any)
+	timelineProps, _ := timeline["properties"].(map[string]any)
+	clips, _ := timelineProps["clips"].(map[string]any)
+	clipItems, _ := clips["items"].(map[string]any)
+	clipProps, _ := clipItems["properties"].(map[string]any)
+	directMedia, ok := clipProps["directMedia"].(map[string]any)
+	if !ok {
+		t.Fatalf("clip directMedia missing from schema: %s", descriptor.Params)
+	}
+	directProps, _ := directMedia["properties"].(map[string]any)
+	for _, key := range []string{"id", "assetId", "kind", "storageKey"} {
+		if _, exists := directProps[key]; !exists {
+			t.Fatalf("directMedia property %s missing from schema", key)
+		}
+	}
+	required := map[string]bool{}
+	if rawRequired, ok := directMedia["required"].([]any); ok {
+		for _, item := range rawRequired {
+			if key, ok := item.(string); ok {
+				required[key] = true
+			}
+		}
+	}
+	if !required["kind"] || !required["storageKey"] {
+		t.Fatalf("directMedia schema must require kind and storageKey: %v", directMedia["required"])
+	}
 }

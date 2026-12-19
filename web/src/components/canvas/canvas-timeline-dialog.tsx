@@ -8,19 +8,15 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { useCreatorModeStore } from "@/stores/use-creator-mode-store";
 import {
-    appendNodeClipToTimeline,
     buildTimelineFromNodes,
     collectTimelineSubtitleSyncNodeIds,
     extractNodeSubtitleEntriesFromTimeline,
     isNodeInTimeline,
-    syncTimelineSubtitleClips,
     timelineHasNonSubtitleEdits,
 } from "@/lib/timeline/timeline-build";
 import { clampClipTransitionIn, effectiveClipSpeed, findAdjacentVisualNeighbors } from "@/lib/timeline/timeline-canonical-plan";
-import { findNearestAvailablePlacement } from "@/lib/timeline/timeline-placement";
 import {
     MANUAL_SUBTITLE_NODE_ID,
-    applyMediaClipNumberPatch,
     closeTrackGaps,
     deleteClipsFromProject,
     findActiveClipAtPlayhead,
@@ -28,9 +24,8 @@ import {
     resolveFrameStepMs,
     rippleTrimClipEnd,
     rippleTrimClipStart,
-    snapVisualClipAndCrossfade,
 } from "@/lib/timeline/timeline-ripple";
-import { DEFAULT_AUDIO_TRACK_ID, DEFAULT_VIDEO_TRACK_ID, getVisualTracks, normalizeTimelineProject } from "@/lib/timeline/timeline-tracks";
+import { normalizeTimelineProject } from "@/lib/timeline/timeline-tracks";
 import { MIN_CLIP_DURATION_MS, getFitTimelineZoom, getTimelineTrackWidth, resolveNodeTimelineClipTitle, splitSubtitleClip, zoomIn, zoomOut } from "@/lib/timeline/timeline-view";
 import { getVisibleMediaClips } from "@/lib/timeline/timeline-to-ffmpeg";
 import type { CanvasNodeData } from "@/types/canvas";
@@ -43,16 +38,19 @@ import { CanvasTimelineInspector, type TimelineInlineFeedback } from "./canvas-t
 import { CanvasTimelinePluginToolbarActions, CanvasTimelineProjectExportAction } from "./canvas-timeline-plugin-slots";
 import { CanvasTimelinePreview } from "./canvas-timeline-preview";
 import { CanvasTimelineToolbar, CanvasTimelineTrackArea } from "./canvas-timeline-tracks";
+import { TimelineTrackVideoUploadInput, useTimelineTrackVideoUpload } from "./use-timeline-track-video-upload";
 import { useTimelineAutoSubtitle } from "./use-timeline-auto-subtitle";
 import { useTimelineClipDrag } from "./use-timeline-clip-drag";
+import { useTimelineClipEditing } from "./use-timeline-clip-editing";
+import { useTimelineDialogHydration } from "./use-timeline-dialog-hydration";
 import { useTimelineDraftHistory } from "./use-timeline-draft-history";
+import { useTimelineMediaInsertion } from "./use-timeline-media-insertion";
 import { useTimelineExportActions, type AssembledResourceNodeInput } from "./use-timeline-export-actions";
 import { useTimelineKeyboard } from "./use-timeline-keyboard";
 
 export type { AssembledResourceNodeInput };
 
 const BASE_PX_PER_SECOND = 96;
-const DEFAULT_IMAGE_CLIP_DURATION_MS = 3_000;
 
 export type ExternalTimelineSeekRequest = {
     seq: number;
@@ -212,47 +210,21 @@ export function CanvasTimelineDialog({
     const scrollRef = useRef<HTMLDivElement>(null);
     const trackAreaRef = useRef<HTMLDivElement>(null);
     const uploadInputRef = useRef<HTMLInputElement>(null);
-    const initializedRef = useRef(false);
-    const [draftHydrated, setDraftHydrated] = useState(false);
-
-    useEffect(() => {
-        if (!open) {
-            initializedRef.current = false;
-            authoredSubtitleNodeIdsRef.current.clear();
-            subtitleStyleEditedRef.current = false;
-            setDraftHydrated(false);
-            setAutoFocusSubtitleClipId(null);
-            dismissFeedback();
-            return;
-        }
-        if (initializedRef.current) return;
-        initializedRef.current = true;
-        authoredSubtitleNodeIdsRef.current.clear();
-        subtitleStyleEditedRef.current = false;
-        // When opening the timeline from a specific canvas node on a project with
-        // no saved timeline yet, start clean and include only that node instead of
-        // pulling every unrelated media/stem node from the canvas.
-        const base = timeline
-            ? normalizeTimelineProject(timeline)
-            : buildTimelineFromNodes(node ? [] : nodes);
-        const synced = timeline ? syncTimelineSubtitleClips(base, nodes) : base;
-        const appended = node ? appendNodeClipToTimeline(synced, node) : null;
-        const next = appended ? appended.timeline : synced;
-        resetDraft(next);
-        setZoomLevel(1);
-        setPreviewPlaying(false);
-        const triggerClip = node?.id
-            ? next.clips.find((clip) => clip.nodeId === node.id && clip.kind !== "subtitle")
-            : null;
-        if (triggerClip) {
-            seekPlayheadTo(triggerClip.startMs);
-            selectClips([triggerClip.id], triggerClip.id);
-        } else {
-            seekPlayheadTo(0);
-            selectClips([], null);
-        }
-        setDraftHydrated(true);
-    }, [open, node?.id, nodes, timeline, resetDraft, seekPlayheadTo, selectClips]);
+    const draftHydrated = useTimelineDialogHydration({
+        open,
+        node,
+        nodes,
+        timeline,
+        authoredSubtitleNodeIdsRef,
+        subtitleStyleEditedRef,
+        resetDraft,
+        seekPlayheadTo,
+        selectClips,
+        dismissFeedback,
+        setZoomLevel,
+        setPreviewPlaying,
+        setAutoFocusSubtitleClipId,
+    });
 
     const pxPerMs = (BASE_PX_PER_SECOND / 1_000) * zoomLevel;
     const durationMs = Math.max(1_000, draft.durationMs);
@@ -286,38 +258,30 @@ export function CanvasTimelineDialog({
         return () => observer.disconnect();
     }, [open]);
 
-    const updateClip = (clipId: string, patch: Partial<TimelineClip>, transient = false) => {
-        const apply = transient ? replaceDraft : commitDraft;
-        apply((current) => {
-            const target = current.clips.find((clip) => clip.id === clipId);
-            if (target?.kind === "subtitle" && target.nodeId) {
-                authoredSubtitleNodeIdsRef.current.add(target.nodeId);
-            }
-            return {
-                ...current,
-                clips: current.clips.map((clip) => (clip.id === clipId ? { ...clip, ...patch } : clip)),
-            };
-        });
-    };
-
-    const updateSelectedMediaNumbers = (patch: Partial<TimelineClip>) => {
-        if (!selectedClipId) return;
-        gestureSnapshotRef.current = null;
-        if (patch.durationMs === undefined && patch.startMs === undefined && patch.transitionIn === undefined) {
-            updateClip(selectedClipId, patch, false);
-            return;
-        }
-        commitDraft((current) => applyMediaClipNumberPatch(current, selectedClipId, patch, { ripple: rippleEnabled }));
-    };
+    const {
+        updateClip,
+        updateSelectedMediaNumbers,
+        previewSelectedMediaNumbers,
+        commitMediaNumberGesture,
+        handleSnapAndCrossfade,
+        toggleTrackMute,
+        toggleTrackVisibility,
+        updateOutputOptions,
+        updateSubtitleStyle,
+    } = useTimelineClipEditing({
+        draft,
+        selectedClipId,
+        rippleEnabled,
+        message,
+        commitDraft,
+        replaceDraft,
+        recordSnapshot,
+        authoredSubtitleNodeIdsRef,
+        subtitleStyleEditedRef,
+        gestureSnapshotRef,
+    });
 
     const clearAutoFocusSubtitle = useCallback(() => setAutoFocusSubtitleClipId(null), []);
-
-    const handleSnapAndCrossfade = useCallback((clipId: string) => {
-        const previewNext = snapVisualClipAndCrossfade(draft, clipId, { ripple: rippleEnabled });
-        const enabledCrossfade = previewNext.clips.find((clip) => clip.id === clipId)?.transitionIn?.type === "crossfade";
-        commitDraft((current) => snapVisualClipAndCrossfade(current, clipId, { ripple: rippleEnabled }));
-        message.success(enabledCrossfade ? "已贴紧前一片段并启用叠化转场" : "已贴紧前一片段（片段过短，暂无法启用叠化）");
-    }, [commitDraft, draft, message, rippleEnabled]);
 
     const addManualSubtitleClip = useCallback((atMs?: number) => {
         const targetStart = Math.max(0, Math.round(atMs ?? playheadMs));
@@ -330,55 +294,6 @@ export function CanvasTimelineDialog({
         seekPlayheadTo(Math.max(0, placedStartMs));
         message.success("已添加字幕，请在下方直接输入文字");
     }, [commitDraft, draft, message, playheadMs, seekPlayheadTo, selectClips]);
-
-    const previewSelectedMediaNumbers = (patch: Partial<TimelineClip>) => {
-        if (!selectedClipId) return;
-        if (!gestureSnapshotRef.current) gestureSnapshotRef.current = draft;
-        updateClip(selectedClipId, patch, true);
-    };
-
-    const commitMediaNumberGesture = () => {
-        if (gestureSnapshotRef.current) {
-            recordSnapshot(gestureSnapshotRef.current);
-            gestureSnapshotRef.current = null;
-        }
-    };
-
-    const toggleTrackMute = (trackId: string) => {
-        commitDraft((current) => ({
-            ...current,
-            tracks: current.tracks.map((track) => (track.id === trackId ? { ...track, muted: !track.muted } : track)),
-        }));
-    };
-
-    const toggleTrackVisibility = (trackId: string) => {
-        commitDraft((current) => ({
-            ...current,
-            tracks: current.tracks.map((track) => (track.id === trackId ? { ...track, visible: track.visible === false ? true : false } : track)),
-        }));
-    };
-
-    const updateOutputOptions = (nextOutput: TimelineProject["output"]) => {
-        if (JSON.stringify(nextOutput?.subtitleStyle ?? null) !== JSON.stringify(draft.output?.subtitleStyle ?? null)) {
-            subtitleStyleEditedRef.current = true;
-        }
-        commitDraft((current) => ({
-            ...current,
-            output: nextOutput,
-        }));
-    };
-
-    const updateSubtitleStyle = useCallback((patch: Partial<TimelineSubtitleOutputStyle>) => {
-        subtitleStyleEditedRef.current = true;
-        commitDraft((current) => ({
-            ...current,
-            output: {
-                ...(current.output || {}),
-                burnSubtitles: true,
-                subtitleStyle: { ...(current.output?.subtitleStyle || {}), ...patch },
-            },
-        }));
-    }, [commitDraft]);
 
     const { dragGuide, handleClipPointerDown, handleClipPointerMove, handleClipPointerUp } = useTimelineClipDrag({
         open,
@@ -490,120 +405,6 @@ export function CanvasTimelineDialog({
         onDone: (count) => message.success(`已自动识别并添加 ${count} 条字幕`),
     });
 
-    const resolveTargetTrackFrom = (tracks: TimelineProject["tracks"], kind: "video" | "audio" | "image") => {
-        if (kind === "audio") {
-            const trackId = tracks.find((track) => track.kind === "audio")?.id ?? DEFAULT_AUDIO_TRACK_ID;
-            return tracks.find((track) => track.id === trackId);
-        }
-        const visualTracks = getVisualTracks(tracks);
-        return visualTracks[0] ?? tracks.find((track) => track.id === DEFAULT_VIDEO_TRACK_ID);
-    };
-
-    const resolvePlacementStartMsFrom = (clips: TimelineClip[], trackId: string, clipDurationMs: number) => {
-        const placement = findNearestAvailablePlacement({ targetStartMs: playheadMs, durationMs: clipDurationMs, trackId, clips });
-        return placement.fits
-            ? placement.startMs
-            : clips.filter((item) => item.trackId === trackId).reduce((max, item) => Math.max(max, item.startMs + item.durationMs), 0);
-    };
-
-    const addNodeToTimeline = (targetNode: CanvasNodeData) => {
-        const kind = targetNode.type === "video" ? "video" : targetNode.type === "audio" ? "audio" : targetNode.type === "image" ? "image" : null;
-        if (!kind) return;
-        const targetTrack = resolveTargetTrackFrom(draft.tracks, kind);
-        if (!targetTrack || targetTrack.locked) {
-            message.warning(kind === "audio" ? "音频轨已锁定或不存在" : "画面轨已锁定或不存在");
-            return;
-        }
-        const fallbackDuration = kind === "image" ? DEFAULT_IMAGE_CLIP_DURATION_MS : 4_000;
-        const clipDurationMs = targetNode.metadata?.durationMs && targetNode.metadata.durationMs > 0 ? Math.round(targetNode.metadata.durationMs) : fallbackDuration;
-        const clipId = `clip-${targetNode.id}-${Date.now()}`;
-        const clipTitle = resolveNodeTimelineClipTitle(targetNode);
-        commitDraft((current) => {
-            const track = resolveTargetTrackFrom(current.tracks, kind);
-            if (!track || track.locked) return current;
-            const startMs = resolvePlacementStartMsFrom(current.clips, track.id, clipDurationMs);
-            const clip: TimelineClip = {
-                id: clipId,
-                kind,
-                nodeId: targetNode.id,
-                trackId: track.id,
-                startMs,
-                durationMs: clipDurationMs,
-                title: clipTitle,
-                ...(kind === "image" ? {} : { sourceStartMs: 0, sourceDurationMs: clipDurationMs, volume: 1, fadeInMs: 0, fadeOutMs: 0 }),
-            };
-            return { ...current, clips: [...current.clips, clip] };
-        });
-        selectClips([clipId], clipId);
-        message.success(`已添加「${clipTitle}」到时间线`);
-    };
-
-    useEffect(() => {
-        if (!addNodeToTimelineRef) return;
-        addNodeToTimelineRef.current = addNodeToTimeline;
-        return () => { addNodeToTimelineRef.current = null; };
-    }, [addNodeToTimeline, addNodeToTimelineRef]);
-
-    const addDirectMediasToTimeline = (medias: TimelineDirectMedia[]) => {
-        if (!medias.length) return;
-        const supported: Array<{ media: TimelineDirectMedia; kind: "video" | "audio" | "image" }> = [];
-        for (const media of medias) {
-            const kind = media.kind === "video" ? "video" : media.kind === "audio" ? "audio" : media.kind === "image" ? "image" : null;
-            if (!kind) {
-                message.info("文本素材暂不支持直接入轨");
-                continue;
-            }
-            const targetTrack = resolveTargetTrackFrom(draft.tracks, kind);
-            if (!targetTrack || targetTrack.locked) {
-                message.warning(kind === "audio" ? "音频轨已锁定或不存在" : "画面轨已锁定或不存在");
-                continue;
-            }
-            supported.push({ media, kind });
-        }
-        if (!supported.length) return;
-        const now = Date.now();
-        const lastItem = supported[supported.length - 1];
-        const lastClipId = `clip-media-${lastItem.media.id}-${now}-${supported.length - 1}`;
-        const lastTitle = lastItem.media.title || (lastItem.kind === "video" ? "视频片段" : lastItem.kind === "image" ? "图片片段" : "音频片段");
-        commitDraft((current) => {
-            const nextClips = [...current.clips];
-            let added = 0;
-            supported.forEach(({ media, kind }, index) => {
-                const track = resolveTargetTrackFrom(current.tracks, kind);
-                if (!track || track.locked) return;
-                const fallbackDuration = kind === "image" ? DEFAULT_IMAGE_CLIP_DURATION_MS : 4_000;
-                const clipDurationMs = media.durationMs && media.durationMs > 0 ? Math.round(media.durationMs) : fallbackDuration;
-                const startMs = resolvePlacementStartMsFrom(nextClips, track.id, clipDurationMs);
-                const clipId = `clip-media-${media.id}-${now}-${index}`;
-                const clipTitle = media.title || (kind === "video" ? "视频片段" : kind === "image" ? "图片片段" : "音频片段");
-                nextClips.push({
-                    id: clipId,
-                    kind,
-                    nodeId: `timeline-media-${media.id}-${now}-${index}`,
-                    trackId: track.id,
-                    startMs,
-                    durationMs: clipDurationMs,
-                    title: clipTitle,
-                    directMedia: media,
-                    ...(kind === "image" ? {} : { sourceStartMs: 0, sourceDurationMs: clipDurationMs, volume: 1, fadeInMs: 0, fadeOutMs: 0 }),
-                });
-                added += 1;
-            });
-            return added > 0 ? { ...current, clips: nextClips } : current;
-        });
-        selectClips([lastClipId], lastClipId);
-        if (supported.length === 1 && lastTitle) message.success(`已添加「${lastTitle}」到时间线`);
-        else if (supported.length > 1) message.success(`已添加 ${supported.length} 个素材到时间线`);
-    };
-
-    const addDirectMediaToTimeline = (media: TimelineDirectMedia) => addDirectMediasToTimeline([media]);
-
-    useEffect(() => {
-        if (!addMediaToTimelineRef) return;
-        addMediaToTimelineRef.current = addDirectMediaToTimeline;
-        return () => { addMediaToTimelineRef.current = null; };
-    }, [addDirectMediaToTimeline, addMediaToTimelineRef]);
-
     const splitClipAtPlayhead = useCallback(() => {
         const clip = findActiveClipAtPlayhead(draft.clips, playheadMs, selectedClipIds);
         if (!clip) {
@@ -673,12 +474,20 @@ export function CanvasTimelineDialog({
         onWheelZoom: handleWheelZoom,
     });
 
-    const handleLocalUpload = async (files: FileList | null) => {
-        const list = files ? Array.from(files) : [];
-        if (!list.length) return;
-        const medias = await onUploadLocalFiles(list);
-        addDirectMediasToTimeline(medias);
-    };
+    const {
+        addNodeToTimeline,
+        handleLocalUpload,
+    } = useTimelineMediaInsertion({
+        draft,
+        playheadMs,
+        onUploadLocalFiles,
+        commitDraft,
+        selectClips,
+        message,
+        addNodeToTimelineRef,
+        addMediaToTimelineRef,
+    });
+    const trackVideoUpload = useTimelineTrackVideoUpload({ open, projectId, nodeId: node?.id ?? null, draft, uploadFiles: onUploadLocalFiles, commitDraft, selectClips, message });
 
     const handleClose = () => {
         if (saving || isFinalizingExport()) return;
@@ -911,7 +720,12 @@ export function CanvasTimelineDialog({
                         onAddManualSubtitle={(atMs) => addManualSubtitleClip(atMs)}
                         onUploadFiles={(files) => void handleLocalUpload(files)}
                         onTriggerUpload={() => uploadInputRef.current?.click()}
+                        pendingVideoUpload={trackVideoUpload.pending}
+                        onVideoTrackBlankClick={trackVideoUpload.selectTrackAt}
+                        onTriggerVideoUpload={trackVideoUpload.openPicker}
+                        onCancelVideoUpload={trackVideoUpload.clear}
                     />
+                    <TimelineTrackVideoUploadInput controller={trackVideoUpload} />
                 </div>
 
                 <CanvasTimelineInspector

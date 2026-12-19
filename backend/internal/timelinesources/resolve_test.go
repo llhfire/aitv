@@ -187,3 +187,51 @@ func TestResolveAcceptsApplicationOggAsAudio(t *testing.T) {
 		t.Fatalf("Compile() error = %v", err)
 	}
 }
+
+func TestResolveAcceptsSavedDirectMediaWithSyntheticTimelineNodeID(t *testing.T) {
+	doc := map[string]any{
+		"nodes": []any{},
+		"timeline": map[string]any{
+			"clips": []any{
+				map[string]any{
+					"id": "upload-1", "kind": "video", "nodeId": "timeline-media-video-1",
+					"directMedia": map[string]any{
+						"id": "video-1", "assetId": "asset-video", "kind": "video", "storageKey": "resource:res-video",
+					},
+				},
+			},
+		},
+	}
+	lookup := stubLookup{
+		resources: map[string]*model.Resource{
+			"owner:res-video": {ID: "res-video", MimeType: "video/mp4", DurationMs: 4000, Status: model.ResourceStatusReady},
+		},
+		assets: map[string]*model.Asset{
+			"owner:asset-video": {ID: "asset-video", UserID: "owner", PayloadJSON: `{"storageKey":"resource:res-video"}`},
+		},
+	}
+	project := editing.Project{
+		Version:    2,
+		DurationMs: 4000,
+		Tracks:     []editing.Track{{ID: "v", Kind: editing.KindVideo}},
+		Clips: []editing.Clip{{
+			ID: "upload-1", Kind: editing.KindVideo, NodeID: "timeline-media-video-1",
+			TrackID: "v", StartMs: 0, DurationMs: 4000, Volume: 1,
+			DirectMedia: &editing.DirectMedia{ID: "video-1", AssetID: "asset-video", Kind: editing.KindVideo, StorageKey: "resource:res-video"},
+		}},
+	}
+	sources, err := Resolve("owner", doc, &project, Ports{Resources: lookup, Assets: lookup}, Options{
+		RequireCanvasDocumentMembership: true,
+		RequireAssetLink:                true,
+	})
+	if err != nil {
+		t.Fatalf("Resolve() rejected saved directMedia clip: %v", err)
+	}
+	media := project.Clips[0].DirectMedia
+	if media == nil || media.ID != "res-video" || media.AssetID != "asset-video" || media.Kind != editing.KindVideo || media.StorageKey != "resource:res-video" {
+		t.Fatalf("directMedia = %+v, want canonical resource:res-video", media)
+	}
+	if _, err := editing.Compile(project, sources, editing.Options{}); err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+}

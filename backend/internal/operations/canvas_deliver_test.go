@@ -263,3 +263,24 @@ func opErrFrom(t *testing.T, err error) *Error {
 	}
 	return failure
 }
+
+func TestTimelineDeliverAcceptsSavedDirectMediaUploadWithoutCanvasNode(t *testing.T) {
+	const directMediaDoc = `{"id":"canvas","revision":4,"nodes":[],"connections":[],"timeline":{"version":2,"durationMs":2000,"tracks":[{"id":"v","kind":"video"}],"clips":[{"id":"upload-1","kind":"video","nodeId":"timeline-media-video-1","trackId":"v","startMs":0,"durationMs":2000,"directMedia":{"id":"video-1","assetId":"asset","kind":"video","storageKey":"resource:media"}}]}}`
+	p := &deliverProbe{doc: json.RawMessage(directMediaDoc)}
+	value, err := opCanvasTimelineDeliver(&Context{UserID: "owner", Domain: p, OperationID: "deliver-direct"},
+		json.RawMessage(`{"canvasId":"canvas","expectedRevision":4}`))
+	if err != nil {
+		t.Fatalf("deliver rejected saved directMedia clip: %v", err)
+	}
+	result := value.(map[string]any)
+	if result["renderTaskId"] != "render-task" || p.commits != 0 {
+		t.Fatalf("unexpected delivery result/effect: %v commits=%d", result, p.commits)
+	}
+	if len(p.render.Timeline.Clips) != 1 {
+		t.Fatalf("render timeline clips = %+v", p.render.Timeline.Clips)
+	}
+	media := p.render.Timeline.Clips[0].DirectMedia
+	if media == nil || media.ID != "media" || media.AssetID != "asset" || media.StorageKey != "resource:media" {
+		t.Fatalf("render directMedia = %+v, want canonical resource:media", media)
+	}
+}
