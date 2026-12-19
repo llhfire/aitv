@@ -22,9 +22,10 @@ const (
 
 // Error describes a deterministic timeline source validation or ownership failure.
 type Error struct {
-	Kind    ErrorKind
-	Reason  string
-	Message string
+	ClipNumber int
+	Kind       ErrorKind
+	Reason     string
+	Message    string
 }
 
 func (e *Error) Error() string {
@@ -106,7 +107,7 @@ func CollectMediaResourceIDs(value any, ids map[string]bool) {
 // Resolve validates ownership and readiness for every media clip in project,
 // populates canonical clip.DirectMedia storage keys (`resource:<id>`), and
 // returns the matching []editing.SourceMeta list for editing.Compile.
-func Resolve(userID string, doc map[string]any, project *editing.Project, ports Ports, opts Options) ([]editing.SourceMeta, error) {
+func Resolve(userID string, doc map[string]any, project *editing.Project, ports Ports, opts Options) (_ []editing.SourceMeta, resultErr error) {
 	if project == nil {
 		return nil, &Error{Kind: KindInvalidArg, Reason: "invalid_timeline", Message: "时间线不能为空"}
 	}
@@ -139,7 +140,17 @@ func Resolve(userID string, doc map[string]any, project *editing.Project, ports 
 
 	sources := []editing.SourceMeta{}
 	seen := map[string]bool{}
+	// Preserve the failing clip for callers that present a named list.
+	clipNumber := 0
+	defer func() {
+		if cause, ok := resultErr.(*Error); ok {
+			detail := *cause
+			detail.ClipNumber = clipNumber
+			resultErr = &detail
+		}
+	}()
 	for index := range project.Clips {
+		clipNumber = index + 1
 		clip := project.Clips[index]
 		if clip.Kind == editing.KindSubtitle {
 			continue

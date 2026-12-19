@@ -110,6 +110,15 @@ export type TimelineRenderCreateRequest = {
     clientOperationId?: string;
 };
 
+export type TimelineArchiveTask = GenerationTask & { estimatedBytes: number };
+
+export function createTimelineArchiveTask(
+    payload: Pick<TimelineRenderCreateRequest, "projectId" | "timeline" | "clientOperationId">,
+    signal: AbortSignal,
+) {
+    return http.post<TimelineArchiveTask>("/timeline/archives", payload, { signal, timeout: 60_000 });
+}
+
 export type TimelineRenderResult = {
     resourceId: string;
     fileName?: string;

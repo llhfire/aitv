@@ -18,8 +18,10 @@ func Probe(ctx context.Context, path string) (SourceFacts, error) {
 	if err != nil {
 		return SourceFacts{}, fmt.Errorf("媒体探测依赖未安装（需要 ffprobe）")
 	}
+	// As in the encoder, only read materialized media. An uploaded playlist
+	// must not turn probing a timeline source into an outbound request.
 	cmd := exec.CommandContext(ctx, bin,
-		"-v", "error", "-show_entries", "stream=codec_type:format=duration",
+		"-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=codec_type:format=duration",
 		"-of", "json", path)
 	mediatools.HideConsole(cmd)
 	output, runErr := cmd.Output()

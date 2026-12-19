@@ -28,6 +28,7 @@ import (
 	"infinite-canvas/backend/internal/commerce"
 	"infinite-canvas/backend/internal/creativestudio"
 	"infinite-canvas/backend/internal/handler"
+	"infinite-canvas/backend/internal/operations"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -114,6 +115,8 @@ func OpenWithOptions(ctx context.Context, store *creativestudio.Store, origin, c
 		return nil, err
 	}
 	s.tasks = tasks
+	s.archiveDir = filepath.Join(canvasDir, "tmp", "timeline-archives")
+	s.resumeArchiveCleanup()
 	if opts.EnableCanvasAgent && remoteURL == "" {
 		host, port, startErr := startCanvasAgentHost(s.agentHostToken, s.internalOpsBaseURL, canvasDir, opts.AgentHostDir)
 		if startErr != nil {
@@ -221,6 +224,9 @@ func (s *Server) serveInternalOps(w http.ResponseWriter, r *http.Request) {
 	if canvas == nil {
 		previewError(w, http.StatusServiceUnavailable, "canvas_runtime_unavailable", "画布运行时尚未就绪")
 		return
+	}
+	if clean == "/api/ops/canvas.project.export" {
+		r = r.WithContext(operations.WithTimelineArchiveQueue(r.Context(), s))
 	}
 	canvas.Handler().ServeHTTP(w, r)
 }

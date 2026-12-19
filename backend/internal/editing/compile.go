@@ -238,7 +238,7 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 		for i := range plan.Subtitles {
 			plan.Subtitles[i].Text = wrapSubtitleText(plan.Subtitles[i].Text, opts.Width, opts.Height, resolvedStyle)
 		}
-		plan.SubtitleSRT = buildSubtitleSRT(plan.Subtitles)
+		plan.SubtitleSRT = BuildSubtitleSRT(plan.Subtitles)
 	} else {
 		plan.Subtitles = nil
 		plan.SubtitleSRT = ""
@@ -369,7 +369,7 @@ func validateSourceTiming(clip Clip, source SourceMeta, sourcesProvided bool) er
 	if !sourcesProvided || source.DurationMs <= 0 || clip.Kind == KindImage {
 		return nil
 	}
-	if clip.SourceStartMs+requiredSourceDurationMs(clip.DurationMs, clip.Speed) > source.DurationMs+DurationToleranceMs {
+	if clip.SourceStartMs+RequiredSourceDurationMs(clip.DurationMs, clip.Speed) > source.DurationMs+DurationToleranceMs {
 		return fmt.Errorf("%w：%s", ErrInsufficientDuration, clipLabel(clip))
 	}
 	return nil
@@ -389,7 +389,7 @@ func planSpeedField(speed float64) float64 {
 	return speed
 }
 
-func requiredSourceDurationMs(durationMs int64, speed float64) int64 {
+func RequiredSourceDurationMs(durationMs int64, speed float64) int64 {
 	s := EffectiveSpeed(speed)
 	if math.Abs(s-1) < 1e-6 {
 		return durationMs

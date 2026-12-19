@@ -37,6 +37,7 @@ type Server struct {
 	internalOpsServer  *http.Server
 	agentHost          *canvasAgentHost
 	tasks              *canvasTaskManager
+	archiveDir         string
 	taskUpstreamClient *http.Client
 	taskMediaClient    *http.Client
 	commerceStore      *commerce.Store

@@ -1,5 +1,4 @@
 import "./canvas-media-editors.css";
-import { App } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
@@ -34,7 +33,8 @@ import type { PluginTimelineContext } from "@/lib/plugins/plugin-types";
 
 import { CanvasTimelineAutoSubtitlePopover, CanvasTimelineShortcutsPopover } from "./canvas-timeline-auto-subtitle-popover";
 import { CanvasTimelineHeader } from "./canvas-timeline-header";
-import { CanvasTimelineInspector, type TimelineInlineFeedback } from "./canvas-timeline-inspector";
+import { useTimelineFeedback } from "./use-timeline-feedback";
+import { CanvasTimelineInspector } from "./canvas-timeline-inspector";
 import { CanvasTimelinePluginToolbarActions, CanvasTimelineProjectExportAction } from "./canvas-timeline-plugin-slots";
 import { CanvasTimelinePreview } from "./canvas-timeline-preview";
 import { CanvasTimelineToolbar, CanvasTimelineTrackArea } from "./canvas-timeline-tracks";
@@ -111,41 +111,12 @@ export function CanvasTimelineDialog({
     onCreateAssembledNodeFromResource,
     onRequestAgentEdit,
 }: CanvasTimelineDialogProps) {
-    const { message: appMessage } = App.useApp();
+    const { message, inlineFeedback, dismissFeedback } = useTimelineFeedback();
     const developerMode = useCreatorModeStore((state) => state.developerMode);
     const [advancedMode, setAdvancedMode] = useState(developerMode);
     useEffect(() => {
         if (open) setAdvancedMode(developerMode);
     }, [open, developerMode]);
-    const [inlineFeedback, setInlineFeedback] = useState<TimelineInlineFeedback | null>(null);
-    const feedbackTimerRef = useRef<number | null>(null);
-    const showFeedback = useCallback((tone: TimelineInlineFeedback["tone"], text: string) => {
-        if (feedbackTimerRef.current !== null) {
-            window.clearTimeout(feedbackTimerRef.current);
-            feedbackTimerRef.current = null;
-        }
-        setInlineFeedback({ tone, text });
-        if (tone === "info" || tone === "success") {
-            feedbackTimerRef.current = window.setTimeout(() => {
-                setInlineFeedback(null);
-                feedbackTimerRef.current = null;
-            }, 3800);
-        }
-    }, []);
-    const dismissFeedback = useCallback(() => {
-        if (feedbackTimerRef.current !== null) {
-            window.clearTimeout(feedbackTimerRef.current);
-            feedbackTimerRef.current = null;
-        }
-        setInlineFeedback(null);
-    }, []);
-    useEffect(() => dismissFeedback, [dismissFeedback]);
-    const message = useMemo(() => ({
-        info: (text: string) => { showFeedback("info", text); appMessage.info(text); },
-        success: (text: string) => { showFeedback("success", text); appMessage.success(text); },
-        warning: (text: string) => { showFeedback("warning", text); appMessage.warning(text); },
-        error: (text: string) => { showFeedback("error", text); appMessage.error(text); },
-    }), [appMessage, showFeedback]);
     const [autoFocusSubtitleClipId, setAutoFocusSubtitleClipId] = useState<string | null>(null);
     const theme = canvasThemes[useActiveTheme()];
     const {
@@ -195,6 +166,7 @@ export function CanvasTimelineDialog({
         isFinalizingExport,
         abortExport,
         handleExport,
+        archive,
         handleExportFcpxml,
         handleCreateAssembledNode,
     } = useTimelineExportActions({
@@ -763,13 +735,14 @@ export function CanvasTimelineDialog({
                     onCloseGaps={handleCloseGaps}
                     onClearSelection={() => selectClips([], null)}
                     onAbortExport={abortExport}
+                    archive={archive}
                     onExport={() => void handleExport()}
                     onExportFcpxml={() => void handleExportFcpxml()}
                     projectExportAction={(
                         <CanvasTimelineProjectExportAction
                             context={pluginTimelineContext}
-                            exporting={exporting}
-                            hasRenderableMedia={hasRenderableMedia}
+                            exporting={exporting && !archive?.packing}
+                            hasRenderableMedia={hasRenderableMedia && !archive?.packing}
                             onExportFcpxml={() => void handleExportFcpxml()}
                         />
                     )}

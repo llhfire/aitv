@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 
 	localasset "infinite-canvas/backend/internal/asset"
@@ -11,7 +10,7 @@ import (
 	"infinite-canvas/backend/internal/operations"
 )
 
-func (s *operationSession) ExportCanvasProjectArchive(ctx context.Context, userID, operationID string, document json.RawMessage) (*model.Resource, error) {
+func (s *operationSession) ExportCanvasProjectArchive(ctx context.Context, userID, operationID string, write operations.ArchiveWriter) (*model.Resource, error) {
 	if s.tx == nil {
 		return nil, operations.PreconditionFailed("export_transaction_required", "工程导出需要业务事务", nil)
 	}
@@ -26,7 +25,7 @@ func (s *operationSession) ExportCanvasProjectArchive(ctx context.Context, userI
 	return localasset.ExportArchiveWithService(ctx, resSvc, s.repo, s.service.dataDir, userID, operationID,
 		policy.Resource.GeneratedFileMB, policy.Resource.StoredFileGB, policy.Resource.DailyUploadMB,
 		func(w io.Writer) error {
-			err := canvas.WriteProjectArchive(ctx, w, document, projectArchiveSources{s: s, userID: userID})
+			err := write(ctx, w, projectArchiveSources{s: s, userID: userID})
 			if err != nil {
 				return operations.PreconditionFailed("project_export_source_unavailable", err.Error(), nil)
 			}
