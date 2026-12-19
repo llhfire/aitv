@@ -260,6 +260,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid host", http.StatusForbidden)
 		return
 	}
+	if s.serveCommerceSharePage(w, r) {
+		return
+	}
 	if s.servePages(w, r) {
 		return
 	}

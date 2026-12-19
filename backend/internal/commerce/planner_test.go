@@ -29,26 +29,45 @@ func (f *fakeCompleter) Complete(_ context.Context, systemPrompt, userPrompt str
 
 func sampleScriptPlan() ScriptPlan {
 	shots := []ScriptShot{
-		{Label: "痛点开场", DurationSec: 3, CameraNote: "近景", ActionNote: "妈妈拿着喷雾", SpokenText: "家里有娃的注意了", OverlayText: "有娃必看", SoundEffect: "叮"},
-		{Label: "痛点放大", DurationSec: 4, CameraNote: "特写", ActionNote: "展示玩具细菌", SpokenText: "玩具细菌真的很难搞", OverlayText: "细菌焦虑", SoundEffect: "紧张"},
-		{Label: "产品展示", DurationSec: 5, CameraNote: "中景", ActionNote: "喷一喷", SpokenText: "贝可食消毒喷雾免洗无毒", OverlayText: "免洗无毒", SoundEffect: "轻快"},
-		{Label: "成分证明", DurationSec: 5, CameraNote: "微距", ActionNote: "展示检测报告", SpokenText: "经口无毒无色无味", OverlayText: "权威检测", SoundEffect: "强调"},
-		{Label: "引导成交", DurationSec: 4, CameraNote: "中近景", ActionNote: "指向购物车", SpokenText: "点击下方链接立即抢购", OverlayText: "点击抢购", SoundEffect: "收尾"},
+		{Label: "痛点开场", Section: "hook", DurationSec: 3, CameraNote: "近景", ActionNote: "妈妈拿着喷雾", SpokenText: "家里有娃的注意了", OverlayText: "有娃必看", SoundEffect: "叮", SlotType: "ai_generated", AIStyle: "live_contrast", AIPrompt: "竖屏 9:16，宝宝爬行场景中卡通细菌被喷雾净化，强反差开场"},
+		{Label: "痛点放大", Section: "intro", DurationSec: 4, CameraNote: "特写", ActionNote: "展示玩具细菌", SpokenText: "玩具细菌真的很难搞", OverlayText: "细菌焦虑", SoundEffect: "紧张", SlotType: "live_action"},
+		{Label: "产品展示", Section: "proof", DurationSec: 5, CameraNote: "中景", ActionNote: "喷一喷", SpokenText: "贝可食消毒喷雾免洗无毒", OverlayText: "免洗无毒", SoundEffect: "轻快", SlotType: "product_pip"},
+		{Label: "成分证明", Section: "proof", DurationSec: 5, CameraNote: "微距", ActionNote: "展示检测报告", SpokenText: "经口无毒无色无味", OverlayText: "权威检测", SoundEffect: "强调", SlotType: "live_action"},
+		{Label: "引导成交", Section: "cta", DurationSec: 4, CameraNote: "中近景", ActionNote: "指向购物车", SpokenText: "点击下方链接立即抢购", OverlayText: "点击抢购", SoundEffect: "收尾", SlotType: "live_action"},
+	}
+	slots := []VideoSlot{
+		{ID: "slot-1", Order: 1, ShotNo: "痛点开场", Section: "hook", StartSec: 0, DurationSec: 3, SlotType: "ai_generated", Title: "AI 反差开场", Description: "AI 生成细菌净化强反差画面", SpokenText: "家里有娃的注意了", OverlayText: "有娃必看", MediaKind: "video", AIStyle: "live_contrast", AIPrompt: "竖屏 9:16，宝宝爬行场景中卡通细菌被喷雾净化，强反差开场"},
+		{ID: "slot-2", Order: 2, ShotNo: "痛点放大", Section: "intro", StartSec: 3, DurationSec: 4, SlotType: "live_action", Title: "痛点放大", Description: "达人展示玩具细菌", SpokenText: "玩具细菌真的很难搞", OverlayText: "细菌焦虑"},
+		{ID: "slot-3", Order: 3, ShotNo: "产品展示", Section: "proof", StartSec: 7, DurationSec: 5, SlotType: "product_pip", Title: "产品展示", Description: "商品图画中画展示喷一喷", SpokenText: "贝可食消毒喷雾免洗无毒", OverlayText: "免洗无毒"},
+		{ID: "slot-4", Order: 4, ShotNo: "成分证明", Section: "proof", StartSec: 12, DurationSec: 5, SlotType: "live_action", Title: "成分证明", Description: "达人展示检测报告", SpokenText: "经口无毒无色无味", OverlayText: "权威检测"},
+		{ID: "slot-5", Order: 5, ShotNo: "引导成交", Section: "cta", StartSec: 17, DurationSec: 4, SlotType: "live_action", Title: "引导成交", Description: "指向购物车引导下单", SpokenText: "点击下方链接立即抢购", OverlayText: "点击抢购"},
+	}
+	insertions := []AIInsertion{
+		{ID: "ai-1", SlotID: "slot-1", ShotNo: "痛点开场", Position: "opening_hook", PositionLabel: "开头钩子", Style: "live_contrast", StyleLabel: "真人强反差", Title: "AI 反差开场", Reason: "3 秒抓住宝妈停留", Prompt: "竖屏 9:16，宝宝爬行场景中卡通细菌被喷雾净化，强反差开场", MediaKind: "video", DurationSec: 3},
 	}
 	versions := make([]ScriptVersion, 0, 5)
 	angles := []string{"痛点开场", "强反差测评", "成分可视化", "场景代入", "强促销转化"}
 	for index, angle := range angles {
 		versions = append(versions, ScriptVersion{
-			ID:          "",
-			Name:        angle + "版",
-			Angle:       angle,
-			Summary:     angle + "策略摘要",
-			DurationSec: 21,
-			Shots:       shots,
+			ID:           "",
+			Name:         angle + "版",
+			Angle:        angle,
+			Summary:      angle + "策略摘要",
+			DurationSec:  21,
+			OralScript:   "家里有娃的注意了，玩具细菌真的很难搞。贝可食消毒喷雾免洗无毒，经口无毒无色无味，点击下方链接立即抢购。",
+			Shots:        shots,
+			VideoSlots:   slots,
+			AIInsertions: insertions,
 		})
 		_ = index
 	}
 	return ScriptPlan{
+		BriefDigest: BriefDigest{
+			ProductName:           "贝可食消毒喷雾",
+			RequiredSellingPoints: []string{"经口无毒", "无色无味"},
+			MustShootShots:        []string{"展示检测报告"},
+			ComplianceRules:       []string{"避免绝对化用语"},
+		},
 		StrategySummary: "以宝妈痛点切入，结合成分证明与促销转化",
 		ShootPrep: ShootPrep{
 			Scenes:        []string{"家庭客厅"},

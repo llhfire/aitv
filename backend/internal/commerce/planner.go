@@ -29,8 +29,8 @@ var hookStyleLabels = map[string]string{
 	"promo_hook":    "强促销钩子",
 }
 
-const plannerSystemPrompt = `你是资深抖音电商短视频编导与投流素材策划。你只输出一个严格的 JSON 对象，不要输出 Markdown 代码块、解释或多余文字。
-JSON 必须包含 profile 与 scriptPlan 两个字段，字段名使用 camelCase：
+const plannerSystemPrompt = `你是资深抖音电商短视频编导与投流素材策划、达人拍摄执行策划。你擅长把品牌方的「对外-达人拍摄要求」brief 转化为可直接拍摄的达人口播文案脚本与达人拍摄视频执行脚本。你只输出一个严格的 JSON 对象，不要输出 Markdown 代码块、解释或多余文字。
+JSON 结构（字段名严格使用 camelCase，不得省略字段）：
 {
   "profile": {
     "targetAudience": ["目标人群"],
@@ -41,6 +41,18 @@ JSON 必须包含 profile 与 scriptPlan 两个字段，字段名使用 camelCas
     "forbiddenWords": ["禁用/敏感词"]
   },
   "scriptPlan": {
+    "briefDigest": {
+      "brandName": "品牌名",
+      "productName": "商品名",
+      "productLink": "商品链接（输入提供时填写）",
+      "requiredSellingPoints": ["必提卖点（保留 brief 原文关键限定词，逐条列出）"],
+      "optionalSellingPoints": ["选提卖点"],
+      "mustShootShots": ["必拍镜头（逐条列出）"],
+      "directions": ["拍摄方向 / 内容方向（逐条列出）"],
+      "publishNotes": ["发布、话题、挂车、评论区等要求"],
+      "formatSpecs": ["输出规格：画幅、时长、分辨率、帧率等"],
+      "complianceRules": ["卡审点 / 规避点 / 禁用词 / 合规提醒"]
+    },
     "strategySummary": "整体策略摘要",
     "shootPrep": {
       "scenes": ["拍摄场景"],
@@ -54,30 +66,73 @@ JSON 必须包含 profile 与 scriptPlan 两个字段，字段名使用 camelCas
     "versions": [
       {
         "id": "v1",
-        "name": "策略名称",
+        "name": "方案名称",
         "angle": "切入角度",
-        "summary": "版本摘要",
+        "summary": "方案摘要",
         "durationSec": 35,
+        "oralScript": "脚本一：完整达人口播文案脚本。第一人称自然口语，按镜头顺序写完整；用（动作：…）（画面：…）（花字：…）在括号内标注拍摄提示；不要写标题、分点符号或 Markdown。",
         "shots": [
           {
-            "label": "镜头标签",
+            "label": "镜头1｜开场钩子",
+            "section": "hook",
             "durationSec": 3,
-            "cameraNote": "景别与运镜",
-            "actionNote": "动作与画面",
-            "spokenText": "口播文案",
-            "overlayText": "花字/字幕重点",
-            "soundEffect": "音效或配乐提示"
+            "cameraNote": "景别、运镜与机位",
+            "actionNote": "达人动作、产品展示、场景与道具",
+            "spokenText": "本镜口播台词",
+            "overlayText": "花字 / 字幕重点",
+            "soundEffect": "音效或配乐提示",
+            "slotType": "live_action",
+            "aiStyle": "",
+            "aiPrompt": ""
+          }
+        ],
+        "videoSlots": [
+          {
+            "id": "slot-1",
+            "order": 1,
+            "shotNo": "与 shots[].label 完全对应",
+            "section": "hook",
+            "startSec": 0,
+            "durationSec": 3,
+            "slotType": "live_action",
+            "title": "槽位标题：这一段时间轴放什么视频",
+            "description": "具体说明这一段放达人实拍视频 / 商品图画中画 / AI 生成视频，以及画面内容",
+            "spokenText": "该槽位口播（与分镜一致）",
+            "overlayText": "该槽位花字",
+            "mediaKind": "",
+            "aiStyle": "",
+            "aiPrompt": ""
+          }
+        ],
+        "aiInsertions": [
+          {
+            "id": "ai-1",
+            "slotId": "slot-1",
+            "shotNo": "与 shots[].label 完全对应",
+            "position": "opening_hook",
+            "positionLabel": "开头钩子",
+            "style": "live_contrast",
+            "styleLabel": "真人强反差",
+            "title": "AI 植入标题",
+            "reason": "为什么在这里植入 AI 内容、承担什么转化任务",
+            "prompt": "与对应 AI 槽位一致、可直接用于文生视频或图生视频的中文提示词",
+            "mediaKind": "video",
+            "durationSec": 3
           }
         ]
       }
     ]
   }
 }
-要求：
-1. versions 必须给出 5 套差异化策略版本（至少包含痛点开场、强反差测评、成分/原理可视化、场景代入、强促销转化等不同角度）。
-2. 每套版本 4–8 个镜头，首镜必须抓人，尾镜必须明确引导成交；口播自然口语化。
-3. 严格遵守广告合规，不使用“最”“第一”“根治”“治愈”等绝对化或医疗承诺用语。
-4. 所有内容使用中文，时长单位为秒。`
+反推创作方法（必须逐条执行）：
+1. 先解析 brief：识别「卡审点汇总 / 规避点」「基础信息对齐」「核心卖点（必提卖点 / 选提卖点）」「拍摄要求及内容方向」「必拍镜头」「拍摄方向」「产品可视化要求」「素材跑量示例 / 方向」「注意事项 / 输出规格 / 话题」等章节。briefDigest 必须逐条保留原文关键限定，不得把选提卖点写成必提，不得编造 brief 和商品信息中不存在的认证、功效、价格、赠品或时效。
+2. 脚本一 oralScript：像真实达人面对镜头说话，第一人称、短句、口语化、有情绪和场景感。开头 3 秒必须用痛点、反差、结果、价格机制或身份场景抓住停留；中段把必提卖点和必拍镜头自然转译成可拍画面与口播；结尾明确价格 / 优惠机制与行动指令。括号只写动作、画面或花字提示。
+3. 脚本二：shots 是分镜安排，逐镜写清镜号、时长、台词、景别运镜、动作画面、花字与音效；videoSlots 是与分镜一一对应的时间轴槽位列表，按时间顺序从 0 秒连续排满整条视频，标明每一段放什么视频（真人实拍 live_action / 商品图画中画 product_pip / AI 生成 ai_generated）；aiInsertions 标明 AI 元素植入的位置、风格、理由与提示词。
+4. AI 元素植入：每套方案至少 1 个 ai_generated 槽位与 1 条 aiInsertions，优先放在开头钩子、卖点可视化、卖点证明或促销钩子。每个 AI 槽位必须有对应分镜和 AIInsertion，并给出可直接生成的 prompt；AI 槽位必须真正出现在 videoSlots 时间轴中。历史跑量做法可参考：开头用 AI 强反差 / 动漫 / 3D 可视化抓停留，中段用 3D 原理或微观可视化解释卖点，结尾用促销动效强化价格机制。
+5. 多方案差异化：versions 必须给出 5 套真正不同的策略（例如痛点共鸣版、强反差实测版、成分 / 原理可视化版、场景代入 / 剧情版、价格机制强促销版）。每套的开头钩子、叙事结构、必拍镜头组合、AI 植入位置与口播金句都要不同，不能只换标题。
+6. 合规：避开 brief 的卡审点、规避点和禁用词；不使用“最”“第一”“根治”“治愈”“百分百”等绝对化或医疗承诺；不贬低竞品；价格、赠品、时效必须与商品信息或 brief 一致；AI prompt 不包含真实品牌商标或违规医疗功效表述。
+7. 每套 4–8 个镜头，总时长 25–60 秒；videoSlots 数量、顺序与时长要和 shots 对齐；时长单位为秒；所有内容使用中文；字段缺失时用空字符串或空数组，不要省略字段。
+8. 输出必须是一个完整 JSON 对象，不要输出任何解释或 Markdown。`
 
 func compactGoodsForPrompt(goods GoodsInfo) string {
 	summary := map[string]any{
@@ -115,14 +170,14 @@ func GenerateProjectPlan(ctx context.Context, llm TextCompleter, goods GoodsInfo
 		return ProductBriefProfile{}, ScriptPlan{}, ErrLLMUnavailable
 	}
 	brief := NormalizeBriefText(briefText)
-	if runes := []rune(brief); len(runes) > 6000 {
-		brief = string(runes[:6000])
+	if runes := []rune(brief); len(runes) > 12000 {
+		brief = string(runes[:12000])
 	}
 	profileJSON, _ := json.Marshal(profile)
 	userPrompt := strings.Join([]string{
-		"请基于以下商品信息、创作简报与已有画像，输出完整的商品画像与 5 套短视频策略脚本。",
+		"请基于以下商品信息、对外-达人拍摄要求 brief 与已有画像，先解析 brief，再输出 5 套短视频方案；每套必须包含达人口播文案脚本（oralScript）与达人拍摄视频执行脚本（shots 分镜、videoSlots 时间轴槽位、aiInsertions AI 元素植入）。",
 		"商品信息：" + compactGoodsForPrompt(goods),
-		"创作简报：" + brief,
+		"对外-达人拍摄要求 / 创作简报：" + brief,
 		"已有画像：" + string(profileJSON),
 	}, "\n")
 	raw, err := llm.Complete(ctx, plannerSystemPrompt, userPrompt)
@@ -185,7 +240,18 @@ func mergeProfile(fallback, generated ProductBriefProfile) ProductBriefProfile {
 	return out
 }
 
+// NormalizeScriptPlan repairs derived fields (sections, timeline starts, slot
+// and AI insertion cross-links, oral script fallback) without changing the
+// creative content the user or model supplied.
+func NormalizeScriptPlan(plan *ScriptPlan) {
+	if plan == nil {
+		return
+	}
+	normalizeScriptPlan(plan)
+}
+
 func normalizeScriptPlan(plan *ScriptPlan) {
+	plan.BriefDigest = normalizeBriefDigest(plan.BriefDigest)
 	plan.StrategySummary = strings.TrimSpace(plan.StrategySummary)
 	plan.ComplianceTips = cleanStringList(plan.ComplianceTips)
 	for index := range plan.Versions {
@@ -196,23 +262,64 @@ func normalizeScriptPlan(plan *ScriptPlan) {
 		if strings.TrimSpace(version.ID) == "" {
 			version.ID = fmt.Sprintf("version-%d", index+1)
 		}
-		total := 0
-		for shotIndex := range version.Shots {
-			shot := &version.Shots[shotIndex]
-			shot.Label = strings.TrimSpace(shot.Label)
-			shot.CameraNote = strings.TrimSpace(shot.CameraNote)
-			shot.ActionNote = strings.TrimSpace(shot.ActionNote)
-			shot.SpokenText = strings.TrimSpace(shot.SpokenText)
-			shot.OverlayText = strings.TrimSpace(shot.OverlayText)
-			shot.SoundEffect = strings.TrimSpace(shot.SoundEffect)
-			if shot.Label == "" {
-				shot.Label = fmt.Sprintf("镜头 %d", shotIndex+1)
-			}
-			total += shot.DurationSec
+		normalizeScriptVersion(version)
+	}
+}
+
+func normalizeBriefDigest(digest BriefDigest) BriefDigest {
+	digest.BrandName = strings.TrimSpace(digest.BrandName)
+	digest.ProductName = strings.TrimSpace(digest.ProductName)
+	digest.ProductLink = strings.TrimSpace(digest.ProductLink)
+	digest.RequiredSellingPoints = cleanStringList(digest.RequiredSellingPoints)
+	digest.OptionalSellingPoints = cleanStringList(digest.OptionalSellingPoints)
+	digest.MustShootShots = cleanStringList(digest.MustShootShots)
+	digest.Directions = cleanStringList(digest.Directions)
+	digest.PublishNotes = cleanStringList(digest.PublishNotes)
+	digest.FormatSpecs = cleanStringList(digest.FormatSpecs)
+	digest.ComplianceRules = cleanStringList(digest.ComplianceRules)
+	return digest
+}
+
+func normalizeScriptVersion(version *ScriptVersion) {
+	version.OralScript = strings.TrimSpace(version.OralScript)
+	explicitSlots := len(version.VideoSlots) > 0
+	totalShots := 0
+	for shotIndex := range version.Shots {
+		shot := &version.Shots[shotIndex]
+		shot.Label = strings.TrimSpace(shot.Label)
+		shot.CameraNote = strings.TrimSpace(shot.CameraNote)
+		shot.ActionNote = strings.TrimSpace(shot.ActionNote)
+		shot.SpokenText = strings.TrimSpace(shot.SpokenText)
+		shot.OverlayText = strings.TrimSpace(shot.OverlayText)
+		shot.SoundEffect = strings.TrimSpace(shot.SoundEffect)
+		shot.SlotType = normalizeSlotType(shot.SlotType)
+		shot.AIStyle = strings.ToLower(strings.TrimSpace(shot.AIStyle))
+		shot.AIPrompt = strings.TrimSpace(shot.AIPrompt)
+		if shot.Label == "" {
+			shot.Label = fmt.Sprintf("镜头 %d", shotIndex+1)
 		}
-		if version.DurationSec <= 0 {
-			version.DurationSec = total
-		}
+		shot.Section = normalizeScriptSection(shot.Section, shotIndex, len(version.Shots))
+		totalShots += shot.DurationSec
+	}
+	if explicitSlots {
+		normalizeVideoSlotList(version)
+	} else {
+		version.VideoSlots = deriveVideoSlots(version.Shots)
+	}
+	alignShotsAndSlots(version, explicitSlots)
+	reconcileAIInsertions(version)
+	syncShotFieldsFromSlots(version, explicitSlots)
+	if version.OralScript == "" {
+		version.OralScript = deriveOralScript(version)
+	}
+	slotTotal := 0
+	for _, slot := range version.VideoSlots {
+		slotTotal += slot.DurationSec
+	}
+	if slotTotal > 0 {
+		version.DurationSec = slotTotal
+	} else if version.DurationSec <= 0 {
+		version.DurationSec = totalShots
 	}
 }
 
@@ -247,6 +354,12 @@ func validatePlan(profile ProductBriefProfile, plan ScriptPlan) error {
 			if shot.Label == "" || (shot.SpokenText == "" && shot.ActionNote == "") {
 				return fmt.Errorf("第 %d 套脚本第 %d 镜缺少标签或内容", index+1, shotIndex+1)
 			}
+			if shot.SlotType == "ai_generated" && strings.TrimSpace(shot.AIPrompt) == "" {
+				return fmt.Errorf("第 %d 套脚本第 %d 镜缺少 AI 生成提示词", index+1, shotIndex+1)
+			}
+		}
+		if err := validateVersionSlots(index, version); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -267,13 +380,19 @@ func cleanStringList(values []string) []string {
 }
 
 // BuildStoryboardFromScript converts one script version into storyboard shots
-// ordered by shot number and assigns hook/intro/proof/cta sections by position.
+// ordered by shot number. Explicit sections and slot types from the execution
+// script are honored; legacy plans fall back to positional sections and
+// product-pip proof shots. AI-generated slots are prefilled with a ready-to-use
+// hook suggestion built from the planned AI insertion.
 func BuildStoryboardFromScript(version ScriptVersion, goods *GoodsInfo) []StoryboardShot {
 	shots := make([]StoryboardShot, 0, len(version.Shots))
 	total := len(version.Shots)
 	hasProductImage := goods != nil && (len(goods.Images) > 0 || strings.TrimSpace(goods.MainImage) != "")
 	for index, source := range version.Shots {
-		section := sectionForShotIndex(index, total)
+		section := strings.ToLower(strings.TrimSpace(source.Section))
+		if !validScriptSections[section] {
+			section = sectionForShotIndex(index, total)
+		}
 		label := strings.TrimSpace(source.Label)
 		if label == "" {
 			label = fmt.Sprintf("镜头 %d", index+1)
@@ -282,9 +401,18 @@ func BuildStoryboardFromScript(version ScriptVersion, goods *GoodsInfo) []Storyb
 		if duration <= 0 {
 			duration = 3
 		}
-		slotType := "live_action"
-		if section == "proof" && hasProductImage {
-			slotType = "product_pip"
+		slotType := normalizeSlotType(source.SlotType)
+		if slotType == "" {
+			slotType = "live_action"
+			if section == "proof" && hasProductImage {
+				slotType = "product_pip"
+			}
+		}
+		suggestions := []HookSuggestion{}
+		if slotType == "ai_generated" {
+			if suggestion, ok := buildPresetAISuggestion(version, source, index, label, duration); ok {
+				suggestions = append(suggestions, suggestion)
+			}
 		}
 		shots = append(shots, StoryboardShot{
 			ID:            fmt.Sprintf("shot-%d", index+1),
@@ -298,11 +426,89 @@ func BuildStoryboardFromScript(version ScriptVersion, goods *GoodsInfo) []Storyb
 			OverlayText:   strings.TrimSpace(source.OverlayText),
 			SoundEffect:   strings.TrimSpace(source.SoundEffect),
 			SlotType:      slotType,
-			AISuggestions: []HookSuggestion{},
+			AISuggestions: suggestions,
 			Candidates:    []SlotAssetCandidate{},
 		})
 	}
 	return shots
+}
+
+func buildPresetAISuggestion(version ScriptVersion, shot ScriptShot, index int, label string, duration int) (HookSuggestion, bool) {
+	var insertion *AIInsertion
+	slotID := ""
+	if index < len(version.VideoSlots) {
+		slot := version.VideoSlots[index]
+		if strings.TrimSpace(slot.ShotNo) == "" || strings.TrimSpace(slot.ShotNo) == label {
+			slotID = slot.ID
+		}
+	}
+	for insertionIndex := range version.AIInsertions {
+		candidate := &version.AIInsertions[insertionIndex]
+		if slotID != "" && candidate.SlotID == slotID {
+			insertion = candidate
+			break
+		}
+		if strings.TrimSpace(candidate.ShotNo) != "" && strings.TrimSpace(candidate.ShotNo) == label {
+			insertion = candidate
+			break
+		}
+	}
+	if insertion == nil && len(version.AIInsertions) == 1 {
+		insertion = &version.AIInsertions[0]
+	}
+	prompt := strings.TrimSpace(shot.AIPrompt)
+	style := strings.ToLower(strings.TrimSpace(shot.AIStyle))
+	title := label
+	reason := "来自脚本方案的 AI 元素植入规划"
+	mediaKind := "video"
+	durationSec := duration
+	if insertion != nil {
+		if prompt == "" {
+			prompt = strings.TrimSpace(insertion.Prompt)
+		}
+		if style == "" {
+			style = strings.ToLower(strings.TrimSpace(insertion.Style))
+		}
+		if strings.TrimSpace(insertion.Title) != "" {
+			title = strings.TrimSpace(insertion.Title)
+		}
+		if strings.TrimSpace(insertion.Reason) != "" {
+			reason = strings.TrimSpace(insertion.Reason)
+		}
+		if validMediaKinds[insertion.MediaKind] {
+			mediaKind = insertion.MediaKind
+		}
+		if insertion.DurationSec > 0 {
+			durationSec = insertion.DurationSec
+		}
+	}
+	if prompt == "" {
+		return HookSuggestion{}, false
+	}
+	if style == "" {
+		style = defaultAIStyleForSection(shot.Section)
+	}
+	if durationSec <= 0 {
+		durationSec = 3
+	}
+	styleLabel := aiStyleLabel(style)
+	if insertion != nil {
+		styleLabel = normalizeStyleLabel(style, insertion.StyleLabel)
+	}
+	id := fmt.Sprintf("preset-%d", index+1)
+	if insertion != nil && strings.TrimSpace(insertion.ID) != "" {
+		id = "preset-" + strings.TrimSpace(insertion.ID)
+	}
+	return HookSuggestion{
+		ID:          id,
+		Style:       style,
+		StyleLabel:  styleLabel,
+		Title:       title,
+		Reason:      reason,
+		MediaKind:   mediaKind,
+		Prompt:      prompt,
+		DurationSec: durationSec,
+	}, true
 }
 
 func sectionForShotIndex(index, total int) string {

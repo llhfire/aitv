@@ -1,6 +1,7 @@
 import {
     analyzeCommerceRawVideos,
     createCommerceProject,
+    createCommerceShare,
     deleteCommerceProject,
     fetchCommerceFeishuDoc,
     generateCommercePlan,
@@ -9,6 +10,7 @@ import {
     listCommerceProjects,
     parseCommerceGoods,
     renderCommerceVideos,
+    revokeCommerceShare,
     saveCommerceEDL,
     saveCommerceStoryboard,
     selectCommerceScriptVersion,
@@ -19,8 +21,10 @@ import {
     type CommerceGenerateSlotPayload,
     type CommerceProject,
     type CommerceRenderPayload,
+    type CommerceScriptPlan,
     type CommerceUpdateProjectPayload,
 } from "@/services/api/creative-commerce";
+import { apiBaseURL } from "@/services/api/request";
 
 function requiredText(value: string | undefined | null, message: string): string {
     const text = (value ?? "").trim();
@@ -51,7 +55,7 @@ export function deleteCommerceProjectById(projectId: string, signal?: AbortSigna
 }
 
 export function parseGoodsForProject(projectId: string, shareText: string, signal?: AbortSignal): Promise<CommerceProject> {
-    const text = requiredText(shareText, "请粘贴抖音分享文案、短链接或商品 ID");
+    const text = requiredText(shareText, "请粘贴抖音分享文案、视频/商品链接或商品 ID");
     return parseCommerceGoods(projectId, { shareText: text }, signal);
 }
 
@@ -76,6 +80,40 @@ export function generatePlanForProject(projectId: string, extraRequirements: str
 export function selectScriptVersionForProject(projectId: string, versionId: string, signal?: AbortSignal): Promise<CommerceProject> {
     const id = requiredText(versionId, "请先选择一个脚本版本");
     return selectCommerceScriptVersion(projectId, { versionId: id }, signal);
+}
+
+export function saveScriptPlanForProject(
+    projectId: string,
+    scriptPlan: CommerceScriptPlan,
+    signal?: AbortSignal,
+): Promise<CommerceProject> {
+    return updateCommerceProject(requiredText(projectId, "缺少带货项目 ID"), { scriptPlan }, signal);
+}
+
+export function createShareLinkForProject(projectId: string, signal?: AbortSignal): Promise<CommerceProject> {
+    return createCommerceShare(requiredText(projectId, "缺少带货项目 ID"), signal);
+}
+
+export function revokeShareLinkForProject(projectId: string, signal?: AbortSignal): Promise<CommerceProject> {
+    return revokeCommerceShare(requiredText(projectId, "缺少带货项目 ID"), signal);
+}
+
+/** 分享页由后端提供；开发环境通过 Vite 代理同源访问。 */
+export function buildCommerceShareUrl(token: string): string {
+    const clean = requiredText(token, "分享令牌为空");
+    const path = `/s/commerce/${encodeURIComponent(clean)}`;
+    let origin = "";
+    if (/^https?:\/\//i.test(apiBaseURL)) {
+        try {
+            origin = new URL(apiBaseURL).origin;
+        } catch {
+            origin = "";
+        }
+    }
+    if (!origin && typeof window !== "undefined" && window.location?.origin) {
+        origin = window.location.origin;
+    }
+    return origin ? `${origin}${path}` : path;
 }
 
 export function saveStoryboardForProject(projectId: string, storyboard: CommerceProject["storyboard"], signal?: AbortSignal) {

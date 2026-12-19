@@ -40,6 +40,14 @@ func (s *Server) serveCommerce(w http.ResponseWriter, r *http.Request) bool {
 	if path != "/api/commerce" && !strings.HasPrefix(path, commercePrefix) {
 		return false
 	}
+	if strings.HasPrefix(path, commercePrefix+"share/") {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			previewError(w, http.StatusMethodNotAllowed, "method_not_allowed", "请求方法不支持")
+			return true
+		}
+		s.commercePublicShare(w, r)
+		return true
+	}
 	account, ok := s.authorizePreviewAccount(w, r)
 	if !ok {
 		return true
@@ -111,9 +119,17 @@ func (s *Server) serveCommerce(w http.ResponseWriter, r *http.Request) bool {
 	}
 	switch action {
 	case "parse-goods", "fetch-feishu", "generate-plan", "select-version", "storyboard",
-		"suggest-hooks", "generate-slot", "sync-slots", "analyze-raw", "edl", "render":
+		"suggest-hooks", "generate-slot", "sync-slots", "analyze-raw", "edl", "render", "share":
 	default:
 		previewError(w, http.StatusNotFound, "not_found", "接口不存在")
+		return true
+	}
+	if action == "share" {
+		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+			previewError(w, http.StatusMethodNotAllowed, "method_not_allowed", "请求方法不支持")
+			return true
+		}
+		s.commerceShareProject(w, r, account.ID, projectID)
 		return true
 	}
 	if r.Method != allowedMethod {
@@ -487,6 +503,7 @@ func (s *Server) commerceUpdateProject(w http.ResponseWriter, r *http.Request, o
 				return
 			}
 			project.ScriptPlan = commerceScriptPlanFromDTO(dto)
+			commerce.NormalizeScriptPlan(&project.ScriptPlan)
 		case "selectedVersionId":
 			var selectedVersionID string
 			if !unmarshalCommerceField(w, value, &selectedVersionID) {
@@ -700,6 +717,12 @@ func (s *Server) fetchCommerceGoods(ctx context.Context, w http.ResponseWriter, 
 			previewError(w, http.StatusRequestTimeout, "request_cancelled", "请求已取消")
 		case errors.Is(err, context.DeadlineExceeded):
 			previewError(w, http.StatusGatewayTimeout, "goods_fetch_timeout", "商品信息解析超时，请稍后重试")
+		case errors.Is(err, commerce.ErrDouyinAuth):
+			previewError(w, http.StatusServiceUnavailable, "goods_auth_failed", "商品数据接口授权失败，请管理员前往 /admin/models 检查 JustOneAPI 密钥与权限")
+		case errors.Is(err, commerce.ErrDouyinQuota):
+			previewError(w, http.StatusServiceUnavailable, "goods_quota_exhausted", "商品数据接口额度不足，请联系管理员检查 JustOneAPI 余额或预算")
+		case errors.Is(err, commerce.ErrDouyinRateLimit):
+			previewError(w, http.StatusTooManyRequests, "goods_rate_limited", "商品数据接口请求过于频繁，请稍后重试")
 		default:
 			previewError(w, http.StatusBadGateway, "goods_fetch_failed", "商品信息解析失败，请稍后重试或检查外部数据接口配置")
 		}
