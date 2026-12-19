@@ -1,5 +1,4 @@
 import {
-    Archive,
     Clapperboard,
     ClipboardList,
     Film,
@@ -64,7 +63,6 @@ export function buildWorkspaceNavGroups(
                     items: [
                         { id: "library", title: "素材库", icon: Images, to: "/library" },
                         { id: "tasks", title: "任务中心", icon: ClipboardList, to: "/tasks" },
-                        { id: "archive", title: "旧作品", icon: Archive, to: "/archive" },
                         ...(isAdmin ? [{ id: "admin", title: "运营后台", icon: ShieldCheck, to: "/admin" }] : []),
                     ],
                 },
