@@ -52,7 +52,7 @@ function JobCard({ job, busy, onArchive, archived = false }: { job: OneClickJob;
         <article className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-surface transition-colors hover:border-primary/50" data-state={statusTone(job)}>
             <Link
                 to={detailPath}
-                className="relative block h-36 overflow-hidden bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={`查看任务 ${job.title || "未命名任务"}`}
             >
                 {coverId && !isAudio ? (
@@ -61,7 +61,7 @@ function JobCard({ job, busy, onArchive, archived = false }: { job: OneClickJob;
                         muted
                         playsInline
                         preload="metadata"
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-contain"
                         aria-hidden
                     />
                 ) : (
