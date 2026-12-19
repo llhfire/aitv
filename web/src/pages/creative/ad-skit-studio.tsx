@@ -1,6 +1,7 @@
 import { Button } from "antd";
 import { CheckCircle2, FileText, Sparkles, Video } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useLocation } from "react-router";
 
 import { CreativeJobStatusPanel } from "@/components/creative/creative-job-status-panel";
 import { CreativeMediaPicker } from "@/components/creative/creative-media-picker";
@@ -15,6 +16,7 @@ import {
     errorMessageOf,
     getOneClickJobDetail,
     normalizeSkitPlan,
+    type OneClickInputSummary,
     type OneClickJobDetail,
     type SavedScriptOption,
     type SkitPlan,
@@ -58,6 +60,7 @@ function isBlankSkitDraft(draft: AdSkitDraft): boolean {
 }
 
 export default function AdSkitStudioPage() {
+    const location = useLocation();
     const [step, setStep] = useState<SkitStep>(1);
     const [topic, setTopic] = useState("");
     const [style, setStyle] = useState<string>(DEFAULT_STYLE);
@@ -95,8 +98,19 @@ export default function AdSkitStudioPage() {
 
     useEffect(() => {
         if (!owner) return;
-        const draft = loadStudioDraft<Partial<AdSkitDraft>>(owner, STUDIO_ID);
         setSelectedScriptJobId("");
+        const prefill = (location.state as { prefill?: OneClickInputSummary } | null)?.prefill;
+        if (prefill && (prefill.text?.trim() || prefill.planIdea?.trim() || prefill.style?.trim())) {
+            setStep(1);
+            setTopic((prefill.text?.trim() || prefill.planIdea?.trim() || "").slice(240));
+            setStyle(prefill.style?.trim() || DEFAULT_STYLE);
+            setProductRefs([]);
+            setPlan(null);
+            setHydratedOwner(owner);
+            workspace.setNotice("已填入复制任务中的文字参数，请重新选择素材后提交。");
+            return;
+        }
+        const draft = loadStudioDraft<Partial<AdSkitDraft>>(owner, STUDIO_ID);
         if (draft) {
             setStep(draft.step === 2 ? 2 : 1);
             setTopic(typeof draft.topic === "string" ? draft.topic : "");
@@ -250,6 +264,7 @@ export default function AdSkitStudioPage() {
                         清空草稿
                     </Button>
                 }
+                listHref="/studio/skit"
                 stepsBar={stepsBar}
                 left={
                     <div className="space-y-5">
@@ -504,6 +519,7 @@ export default function AdSkitStudioPage() {
                         onRecover={(jobId) => void workspace.runJobAction(jobId, "recover")}
                         onHide={(jobId) => void workspace.runJobAction(jobId, "hide")}
                         onRestore={(jobId) => void workspace.runJobAction(jobId, "restore")}
+                        onResume={(jobId) => void workspace.runJobAction(jobId, "resume")}
                         renderExtraResult={(detail) => {
                             const parsed = normalizeSkitPlan(detail.result?.script);
                             if (!parsed) return null;

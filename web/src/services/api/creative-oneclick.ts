@@ -1,4 +1,4 @@
-import { http } from "@/services/api/request";
+import { compactApiParams, http, serializeApiParams } from "@/services/api/request";
 
 export type OneClickKind = "marketing-studio" | "drama-studio" | "ad-reference" | "ad-skit" | "voice-only";
 export type CoreStudioKind = "marketing-studio" | "drama-studio" | "ad-skit" | "ad-reference";
@@ -8,6 +8,13 @@ export type OneClickJob = {
     kind: OneClickKind;
     status: string;
     stage?: string;
+    title?: string;
+    summary?: string;
+    mode?: string;
+    durationSec?: number;
+    ratio?: string;
+    creditTotal?: number;
+    coverResourceId?: string;
     createdAt: string;
     updatedAt: string;
     error?: string;
@@ -81,9 +88,69 @@ export type OneClickJobResult = {
     shotResourceIds?: string[];
 };
 
+export type OneClickInputSummary = {
+    mode?: string;
+    ratio?: string;
+    duration?: number;
+    resolution?: string;
+    productNote?: string;
+    extraNote?: string;
+    videoPrompt?: string;
+    promptOverride?: string;
+    productImagePrompt?: string;
+    planIdea?: string;
+    text?: string;
+    style?: string;
+    voiceText?: string;
+    newVoice?: boolean;
+    scriptTitle?: string;
+    operation?: string;
+    target?: string;
+    productRefCount?: number;
+    avatarRefCount?: number;
+    referenceVideoCount?: number;
+    audioRefCount?: number;
+    editImageCount?: number;
+    hasEditVideo?: boolean;
+};
+
+export type OneClickResumeLine = {
+    name?: string;
+    stage: string;
+    price: number;
+    model?: string;
+};
+
+export type OneClickJobResume = {
+    available: boolean;
+    total: number;
+    lines?: OneClickResumeLine[];
+};
+
 export type OneClickJobDetail = {
     job: OneClickJob;
     result?: OneClickJobResult | null;
+    inputSummary?: OneClickInputSummary;
+    resume?: OneClickJobResume;
+};
+
+export type OneClickJobListResult = {
+    jobs: OneClickJob[];
+    total: number;
+    page: number;
+    pageSize: number;
+    hasNext: boolean;
+};
+
+export type OneClickJobListQuery = {
+    hidden?: boolean;
+    kind?: OneClickKind;
+    status?: string;
+    q?: string;
+    archived?: boolean;
+    page?: number;
+    pageSize?: number;
+    signal?: AbortSignal;
 };
 
 export type OneClickHistoryEvent = {
@@ -124,10 +191,35 @@ export async function getOneClickCapabilities(signal?: AbortSignal): Promise<Rec
     return data.available ?? {};
 }
 
+export async function listOneClickJobsPage(options: OneClickJobListQuery = {}): Promise<OneClickJobListResult> {
+    const params = serializeApiParams(
+        compactApiParams({
+            kind: options.kind,
+            status: options.status,
+            q: options.q?.trim() || undefined,
+            archived: options.archived ? 1 : undefined,
+            page: options.page,
+            pageSize: options.pageSize,
+        }),
+    ).toString();
+    const base = options.hidden ? "/oneclick/jobs/hidden" : "/oneclick/jobs";
+    const data = await rawRequest<Partial<OneClickJobListResult>>(`${base}${params ? `?${params}` : ""}`, "GET", undefined, options.signal);
+    const jobs = data.jobs ?? [];
+    const page = data.page ?? options.page ?? 1;
+    const pageSize = data.pageSize ?? options.pageSize ?? Math.max(1, jobs.length);
+    const total = data.total ?? jobs.length;
+    return {
+        jobs,
+        total,
+        page,
+        pageSize,
+        hasNext: data.hasNext ?? (page - 1) * pageSize + jobs.length < total,
+    };
+}
+
 export async function listOneClickJobs(options?: { hidden?: boolean; signal?: AbortSignal }): Promise<OneClickJob[]> {
-    const path = options?.hidden ? "/oneclick/jobs/hidden" : "/oneclick/jobs";
-    const data = await rawRequest<{ jobs?: OneClickJob[] }>(path, "GET", undefined, options?.signal);
-    return data.jobs ?? [];
+    const result = await listOneClickJobsPage({ hidden: options?.hidden, signal: options?.signal });
+    return result.jobs;
 }
 
 export async function getOneClickJobDetail(id: string, signal?: AbortSignal): Promise<OneClickJobDetail> {
@@ -152,6 +244,10 @@ export async function confirmOneClickQuote(quoteId: string): Promise<{ job: OneC
 
 export async function recoverOneClickJob(jobId: string): Promise<{ status: string }> {
     return rawRequest<{ status: string }>(`/oneclick/jobs/${encodeURIComponent(jobId)}/recover`, "POST");
+}
+
+export async function resumeOneClickJob(jobId: string): Promise<{ job: OneClickJob }> {
+    return rawRequest<{ job: OneClickJob }>(`/oneclick/jobs/${encodeURIComponent(jobId)}/resume`, "POST");
 }
 
 export async function hideOneClickJob(jobId: string): Promise<{ hidden: boolean }> {

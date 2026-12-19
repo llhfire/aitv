@@ -15,6 +15,7 @@ import {
     type OneClickJobHistory,
 } from "@/services/api/creative-oneclick";
 import { resourceFileUrl } from "@/services/api/resources";
+import { formatJobMode } from "./creative-job-meta";
 import {
     formatStepName,
     formatStudioTime,
@@ -45,6 +46,11 @@ export function CreativeJobStatusPanel({
     onRecover,
     onHide,
     onRestore,
+    onResume,
+    showList = true,
+    showVisibilityToggle = true,
+    headerActions,
+    renderDetails,
     renderExtraResult,
 }: {
     title?: string;
@@ -61,28 +67,38 @@ export function CreativeJobStatusPanel({
     onRecover: (jobId: string) => void;
     onHide: (jobId: string) => void;
     onRestore: (jobId: string) => void;
+    onResume?: (jobId: string) => void;
+    showList?: boolean;
+    showVisibilityToggle?: boolean;
+    headerActions?: ReactNode;
+    renderDetails?: (detail: OneClickJobDetail) => ReactNode;
     renderExtraResult?: (detail: OneClickJobDetail) => ReactNode;
 }) {
     const [recoverJobId, setRecoverJobId] = useState("");
+    const [resumeJobId, setResumeJobId] = useState("");
     const videoId = detail?.result?.videoResourceId || "";
     const audioId = detail?.result?.audioResourceId || "";
+    const hasKnownSubmission = Boolean(history?.steps?.some((step) => step.submissionRecordedAt));
 
     return (
         <section className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-[var(--fs-body-lg)] font-semibold text-foreground">{title}</h2>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    {headerActions}
                     <Button size="small" icon={<RefreshCw className="size-3.5" />} onClick={onRefresh}>
                         刷新
                     </Button>
-                    <Button
-                        size="small"
-                        aria-pressed={showHidden}
-                        icon={showHidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-                        onClick={onToggleHidden}
-                    >
-                        {showHidden ? "返回正常任务" : "已隐藏"}
-                    </Button>
+                    {showVisibilityToggle ? (
+                        <Button
+                            size="small"
+                            aria-pressed={showHidden}
+                            icon={showHidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                            onClick={onToggleHidden}
+                        >
+                            {showHidden ? "返回正常任务" : "已隐藏"}
+                        </Button>
+                    ) : null}
                 </div>
             </div>
 
@@ -98,12 +114,19 @@ export function CreativeJobStatusPanel({
                                     {ONECLICK_STATUS_LABELS[detail.job.status] || detail.job.status}
                                 </StatusBadge>
                             </div>
+                            {detail.job.title ? (
+                                <p className="mt-1 text-[var(--fs-body)] font-medium text-foreground">{detail.job.title}</p>
+                            ) : null}
                             <p className="mt-1 text-[var(--fs-caption)] tabular-nums text-muted-foreground">
                                 创建于 {formatStudioTime(detail.job.createdAt)}
+                                {detail.job.mode ? ` · ${formatJobMode(detail.job.kind, detail.job.mode)}` : ""}
+                                {detail.job.durationSec ? ` · ${detail.job.durationSec} 秒` : ""}
+                                {detail.job.ratio ? ` · ${detail.job.ratio}` : ""}
+                                {detail.job.creditTotal ? ` · 已结算 ${detail.job.creditTotal} 积分` : ""}
                                 {detail.job.stage ? ` · 当前阶段：${formatStepName(detail.job.stage)}` : ""}
                             </p>
                         </div>
-                        {detail.job.status === "needs_attention" ? (
+                        {detail.job.status === "needs_attention" && hasKnownSubmission ? (
                             <Button
                                 size="small"
                                 type="primary"
@@ -122,11 +145,49 @@ export function CreativeJobStatusPanel({
                         </Callout>
                     ) : null}
 
-                    {detail.job.error ? (
-                        <Callout tone={detail.job.status === "needs_attention" ? "warning" : "error"} title="执行提示">
+                    {detail.job.status === "needs_attention" ? (
+                        <Callout tone="warning" title="结果待核对，请勿重复提交">
+                            {detail.job.error && detail.job.error !== "结果待核对，请勿重复提交" ? (
+                                <p>{detail.job.error}</p>
+                            ) : null}
+                            <p>
+                                待核对的是上游是否已受理本次请求、生成成片或产生扣费，不是检查你填写的素材或参数。系统没有收到上游明确的成功或失败结果，因此暂停后续步骤并保留已预占积分。
+                            </p>
+                            <p className="mt-1">
+                                {hasKnownSubmission
+                                    ? "可点击「尝试取回并继续」只恢复原任务进度；确认结果前不要重新提交，以免重复扣费。"
+                                    : "该任务没有可自动恢复的上游任务号，请联系运营人员核对上游记录，确认未生成且未扣费后再重新提交。"}
+                            </p>
+                        </Callout>
+                    ) : detail.job.error ? (
+                        <Callout tone="error" title="执行提示">
                             {detail.job.error}
                         </Callout>
                     ) : null}
+
+                    {detail.job.status === "failed" && detail.resume?.available && onResume ? (
+                        <Callout tone="info" title="可按未完成步骤补跑">
+                            <p>原任务只有部分步骤完成，已完成步骤不会重复提交或重复扣费，仅补跑下列步骤：</p>
+                            {detail.resume.lines?.length ? (
+                                <ul className="mt-1.5 space-y-1">
+                                    {detail.resume.lines.map((line, index) => (
+                                        <li key={`${line.name || line.stage}-${index}`} className="flex items-center justify-between gap-2 tabular-nums">
+                                            <span>{line.name ? formatStepName(line.name) : formatStepName(line.stage)}</span>
+                                            <span>{line.price} 积分</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            ) : null}
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-medium tabular-nums">本次预计最多补扣 {detail.resume.total} 积分</span>
+                                <Button size="small" type="primary" disabled={busy} onClick={() => setResumeJobId(detail.job.id)}>
+                                    补跑未完成步骤
+                                </Button>
+                            </div>
+                        </Callout>
+                    ) : null}
+
+                    {renderDetails ? renderDetails(detail) : null}
 
                     {videoId ? (
                         <div className="space-y-3">
@@ -218,6 +279,7 @@ export function CreativeJobStatusPanel({
                 </div>
             ) : null}
 
+            {showList ? (
             <div>
                 <h3 className="mb-2 text-[var(--fs-caption)] font-medium text-muted-foreground">
                     {showHidden ? "已隐藏任务" : "最近记录"}（{jobs.length}）
@@ -282,6 +344,37 @@ export function CreativeJobStatusPanel({
                     />
                 )}
             </div>
+            ) : null}
+
+            <AppModal
+                open={Boolean(resumeJobId)}
+                title="补跑未完成步骤"
+                onCancel={() => !busy && setResumeJobId("")}
+                footer={
+                    <div className="flex justify-end gap-2">
+                        <Button disabled={busy} onClick={() => setResumeJobId("")}>
+                            取消
+                        </Button>
+                        <Button
+                            type="primary"
+                            loading={busy}
+                            onClick={() => {
+                                const targetId = resumeJobId;
+                                setResumeJobId("");
+                                if (targetId) onResume?.(targetId);
+                            }}
+                        >
+                            确认补跑
+                        </Button>
+                    </div>
+                }
+            >
+                <p className="text-[var(--fs-body)] leading-relaxed text-muted-foreground">
+                    {detail?.resume?.lines?.length
+                        ? `将只重新提交未完成的 ${detail.resume.lines.length} 个步骤，预计最多补扣 ${detail.resume.total} 积分；已完成并结算的分段会直接复用。`
+                        : `将只重新提交未完成的步骤，预计最多补扣 ${detail?.resume?.total ?? 0} 积分；已完成并结算的分段会直接复用。`}
+                </p>
+            </AppModal>
 
             <AppModal
                 open={Boolean(recoverJobId)}

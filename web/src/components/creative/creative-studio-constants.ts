@@ -14,7 +14,7 @@ export const ONECLICK_STATUS_LABELS: Record<string, string> = {
     completed: "已完成",
     ready: "已完成",
     failed: "失败",
-    needs_attention: "待核对",
+    needs_attention: "结果待核对",
     submitted: "已记录提交结果",
     upstream_failed: "上游失败，待核对",
     recovery_requested: "已请求取回",
@@ -77,7 +77,7 @@ export const CORE_STUDIOS: StudioRouteMeta[] = [
         path: "/studio/reference",
         title: "参考广告创作",
         shortTitle: "参考广告创作",
-        description: "参考爆款视频的节奏与镜头语言生成新片，或按受限条件在原视频中替换人物与商品。",
+        description: "参考爆款视频的节奏与镜头语言生成新片，或在原视频中局部修改主体、人物、物体与场景。",
     },
 ];
 
@@ -135,6 +135,15 @@ export function formatStepName(name: string): string {
     if (name === "script-rewrite") return "剧本修订";
     if (name === "reference-new") return "参考生成新片";
     if (name === "reference-edit") return "编辑原视频";
+    if (name === "reference-merge") return "合并成片";
+    if (name.startsWith("reference-new-")) {
+        const index = Number(name.slice("reference-new-".length));
+        return Number.isInteger(index) && index > 0 ? `参考生成新片（第 ${index} 段）` : name;
+    }
+    if (name.startsWith("reference-edit-")) {
+        const index = Number(name.slice("reference-edit-".length));
+        return Number.isInteger(index) && index > 0 ? `编辑原视频（第 ${index} 段）` : name;
+    }
     if (name === "reference-script") return "撰写口播词";
     if (name === "reference-voice") return "生成新配音";
     if (name === "reference-lipsync") return "口型对齐";

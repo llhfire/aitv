@@ -11,6 +11,7 @@ import {
     listOneClickJobs,
     recoverOneClickJob,
     restoreOneClickJob,
+    resumeOneClickJob,
     type OneClickJob,
     type OneClickJobDetail,
     type OneClickJobHistory,
@@ -168,10 +169,15 @@ export function useCreativeStudioWorkspace(options: {
     }, [filterKind, loadDetail, loadJobs, showHidden]);
 
     const runJobAction = useCallback(
-        async (jobId: string, action: "recover" | "hide" | "restore") => {
+        async (jobId: string, action: "recover" | "hide" | "restore" | "resume") => {
             setActionBusy(true);
             try {
-                if (action === "recover") {
+                if (action === "resume") {
+                    await resumeOneClickJob(jobId);
+                    setNotice("已按未完成步骤提交补跑，已完成分段不会重复扣费。");
+                    await loadJobs(showHidden);
+                    await loadDetail(jobId);
+                } else if (action === "recover") {
                     await recoverOneClickJob(jobId);
                     setNotice("已请求取回并继续处理，请关注任务进度。");
                     await loadJobs(showHidden);

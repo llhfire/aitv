@@ -12,6 +12,7 @@ export function CreativeStudioShell({
     notice,
     onDismissNotice,
     headerActions,
+    listHref,
     stepsBar,
     left,
     right,
@@ -23,6 +24,7 @@ export function CreativeStudioShell({
     notice?: string;
     onDismissNotice?: () => void;
     headerActions?: ReactNode;
+    listHref?: string;
     stepsBar?: ReactNode;
     left: ReactNode;
     right: ReactNode;
@@ -34,6 +36,14 @@ export function CreativeStudioShell({
                 description={description}
                 actions={
                     <div className="flex flex-wrap items-center gap-2">
+                        {listHref ? (
+                            <Link
+                                to={listHref}
+                                className="inline-flex items-center rounded-lg border border-border bg-surface px-3 py-1.5 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover"
+                            >
+                                返回任务列表
+                            </Link>
+                        ) : null}
                         {headerActions}
                         <Link
                             to="/tasks"

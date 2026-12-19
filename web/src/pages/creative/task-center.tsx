@@ -108,6 +108,7 @@ export default function CreativeTaskCenterPage() {
                         onRecover={(jobId) => void workspace.runJobAction(jobId, "recover")}
                         onHide={(jobId) => void workspace.runJobAction(jobId, "hide")}
                         onRestore={(jobId) => void workspace.runJobAction(jobId, "restore")}
+                        onResume={(jobId) => void workspace.runJobAction(jobId, "resume")}
                     />
                 ) : (
                     <CanvasHistoryTasks />
