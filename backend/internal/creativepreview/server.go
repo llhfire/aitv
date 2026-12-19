@@ -15,6 +15,7 @@ import (
 	"infinite-canvas/backend/internal/bootstrap"
 	"infinite-canvas/backend/internal/commerce"
 	"infinite-canvas/backend/internal/creativestudio"
+	"infinite-canvas/backend/internal/oneclick"
 )
 
 var canvasID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -30,6 +31,7 @@ type Server struct {
 	legacy             *legacyCatalog
 	modelKeyDir        string
 	oneclick           http.Handler
+	oneclickQueue      *oneclick.Queue
 	agentHostToken     string
 	internalOpsBaseURL string
 	internalOpsServer  *http.Server
@@ -80,6 +82,16 @@ func (s *Server) MountOneClick(handler http.Handler) error {
 		return errors.New("后台任务服务不可用")
 	}
 	s.oneclick = handler
+	return nil
+}
+
+// MountOneClickQueue exposes the task queue used by operator recovery and
+// refund actions so admin handlers reuse the queue's own validation rules.
+func (s *Server) MountOneClickQueue(queue *oneclick.Queue) error {
+	if queue == nil {
+		return errors.New("后台任务队列不可用")
+	}
+	s.oneclickQueue = queue
 	return nil
 }
 

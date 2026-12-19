@@ -192,6 +192,7 @@ func run(cfg previewConfig) error {
 		}
 	}
 	var worker *oneclick.Worker
+	var oneclickQueue *oneclick.Queue
 	if cfg.tosEnv != "" {
 		tosCfg, err := tosassets.LoadPrivateConfig(cfg.tosEnv)
 		if err != nil {
@@ -237,11 +238,14 @@ func run(cfg previewConfig) error {
 		}
 		if cfg.oneClick {
 			var handler http.Handler
-			worker, handler, err = setupOneClick(db, store, objects, root, origin)
+			worker, handler, oneclickQueue, err = setupOneClick(db, store, objects, root, origin)
 			if err != nil {
 				return err
 			}
 			if err := app.MountOneClick(handler); err != nil {
+				return err
+			}
+			if err := app.MountOneClickQueue(oneclickQueue); err != nil {
 				return err
 			}
 		}

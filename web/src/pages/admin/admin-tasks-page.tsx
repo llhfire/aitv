@@ -5,6 +5,7 @@ import {
     Hourglass,
     RotateCw,
     Search,
+    ShieldAlert,
     TriangleAlert,
     XCircle,
 } from "lucide-react";
@@ -13,7 +14,6 @@ import { useEffect, useState } from "react";
 import { Switch } from "@/components/ui/base/switch";
 import { Callout } from "@/components/ui/product/callout";
 import type {
-    AdminTaskAction,
     AdminTaskItem,
     AdminTaskSource,
     AdminTasksSummary,
@@ -47,21 +47,29 @@ import {
     formatTaskSource,
     formatTaskStatus,
     isActiveTask,
+    taskCancelRefundCredits,
     taskOverdueTone,
     taskStatusTone,
 } from "./admin-utils";
 
-type TaskStatusFilter = "active" | "all" | "succeeded" | "failed" | "cancelled";
-
-const ACTION_LABELS: Record<AdminTaskAction, string> = {
-    recover: "续取",
-    cancel: "取消并退积分",
-    retry: "重试",
-};
+type TaskStatusFilter = "todo" | "active" | "needs_attention" | "all" | "succeeded" | "failed" | "cancelled";
 
 export function TaskSummaryCards({ summary }: { summary?: AdminTasksSummary | null }) {
     return (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+            <AdminStatCard
+                label="待核对（Needs Attention）"
+                value={summary ? formatNumber(summary.needsAttention) : "—"}
+                detail={
+                    summary
+                        ? summary.needsAttention > 0
+                            ? `预留 ${formatNumber(summary.attentionReservedCredits)} 积分 · 待核对步骤占用 ${formatNumber(summary.attentionInflightCredits)} 积分`
+                            : "暂无待核对任务"
+                        : "加载中"
+                }
+                icon={ShieldAlert}
+                tone="warning"
+            />
             <AdminStatCard
                 label="进行中（Running）"
                 value={summary ? formatNumber(summary.running) : "—"}
@@ -169,6 +177,12 @@ export function AdminTasksTable({
                 return (
                     <div className="min-w-[120px]">
                         <AdminStatusBadge tone={taskStatusTone(task.status)}>{formatTaskStatus(task.status)}</AdminStatusBadge>
+                        {task.reservedCredits > 0 ? (
+                            <p className="mt-1 text-[var(--fs-caption)] leading-[18px] tabular-nums text-muted-foreground">
+                                预留 {formatNumber(task.reservedCredits)} · 已消耗 {formatNumber(task.committedCredits)}
+                                {task.inflightCredits > 0 ? ` · 待核对 ${formatNumber(task.inflightCredits)}` : ""}
+                            </p>
+                        ) : null}
                         {isActiveTask(task.status) ? (
                             <div className="mt-1.5 flex items-center gap-2">
                                 <div
@@ -243,7 +257,16 @@ export function AdminTasksTable({
             header: "错误信息摘要",
             cell: (task) =>
                 task.error ? (
-                    <span className="block max-w-[220px] whitespace-normal text-[var(--fs-caption)] leading-[18px] text-status-error [overflow-wrap:anywhere]">
+                    <span
+                        className={`block max-w-[220px] whitespace-normal text-[var(--fs-caption)] leading-[18px] [overflow-wrap:anywhere] ${
+                            task.status === "needs_attention" ? "" : "text-status-error"
+                        }`}
+                        style={
+                            task.status === "needs_attention"
+                                ? { color: "color-mix(in srgb, var(--status-warning) 62%, var(--foreground))" }
+                                : undefined
+                        }
+                    >
                         {task.error}
                     </span>
                 ) : (
@@ -268,7 +291,7 @@ export function AdminTasksTable({
                                 disabled={Boolean(busyTaskId) && !busy}
                                 onClick={() => onRecover?.(task)}
                             >
-                                续取任务
+                                {task.source === "oneclick" && task.status === "needs_attention" ? "尝试取回" : "续取任务"}
                             </Button>
                         ) : null}
                         {task.canCancel ? (
@@ -278,7 +301,7 @@ export function AdminTasksTable({
                                 disabled={Boolean(busyTaskId)}
                                 onClick={() => onCancel?.(task)}
                             >
-                                取消并退积分
+                                {task.status === "needs_attention" ? "核对后退款" : "取消并退积分"}
                             </Button>
                         ) : null}
                         {task.canRetry ? (
@@ -331,6 +354,10 @@ function CancelTaskDialog({
         setError("");
     }, [task]);
 
+    const needsAttention = task?.status === "needs_attention";
+    const refundCredits = task ? taskCancelRefundCredits(task) : 0;
+    const showBudget = Boolean(task && task.source === "oneclick" && task.reservedCredits > 0);
+
     async function handleSubmit() {
         if (!task || busy) return;
         setError("");
@@ -342,7 +369,10 @@ function CancelTaskDialog({
         setBusy(true);
         try {
             await adminTaskAction(task.source, task.id, "cancel", trimmedReason, freshRequestSignal());
-            onDone({ tone: "success", text: `任务 ${task.id} 已取消并退回积分。` });
+            onDone({
+                tone: "success",
+                text: refundCredits > 0 ? `任务 ${task.id} 已取消，退回 ${formatNumber(refundCredits)} 积分。` : `任务 ${task.id} 已取消。`,
+            });
             onClose();
         } catch (caught) {
             setError(adminErrorMessage(caught, "取消任务失败，请稍后重试。"));
@@ -354,22 +384,56 @@ function CancelTaskDialog({
     return (
         <AdminModal
             open={Boolean(task)}
-            title="取消任务并退积分"
+            title={needsAttention ? "核对后取消任务并退积分" : "取消任务并退积分"}
             onClose={onClose}
             onConfirm={() => void handleSubmit()}
-            confirmText="确认取消并退积分"
+            confirmText={needsAttention ? "确认核对并退款" : "确认取消并退积分"}
             danger
             busy={busy}
             width={480}
         >
-            <Callout tone="warning" title="不可撤销操作">
-                取消后将立即终止该任务执行并退回已扣积分；请确认已完成排查后再操作。
+            <Callout tone="warning" title={needsAttention ? "待核对任务不可自动重提" : "不可撤销操作"}>
+                {needsAttention
+                    ? "该任务处于待核对状态，可能包含上游结果不确定的步骤。请先核对上游任务；确认不再取回后，系统将终止任务并退回未消耗的预留积分，已结算阶段不会退回。"
+                    : "取消后将立即终止该任务执行并退回已扣积分；请确认已完成排查后再操作。"}
             </Callout>
             {task ? (
                 <p className="text-[var(--fs-caption)] leading-[18px] text-muted-foreground">
                     任务 <span className="font-mono text-foreground">{task.id}</span> · {formatTaskSource(task.source)} ·{" "}
                     {formatTaskStatus(task.status)}
                 </p>
+            ) : null}
+            {showBudget && task ? (
+                <div className="rounded-lg border border-border bg-surface-secondary p-3 text-[var(--fs-caption)] leading-[18px]">
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
+                        <div>
+                            <dt className="text-muted-foreground">预留积分</dt>
+                            <dd className="mt-0.5 tabular-nums text-foreground">{formatNumber(task.reservedCredits)}</dd>
+                        </div>
+                        <div>
+                            <dt className="text-muted-foreground">已结算消耗</dt>
+                            <dd className="mt-0.5 tabular-nums text-foreground">{formatNumber(task.committedCredits)}</dd>
+                        </div>
+                        <div>
+                            <dt className="text-muted-foreground">待核对占用</dt>
+                            <dd className="mt-0.5 tabular-nums text-foreground">{formatNumber(task.inflightCredits)}</dd>
+                        </div>
+                        <div>
+                            <dt className="text-muted-foreground">本次退回</dt>
+                            <dd className="mt-0.5 font-medium tabular-nums text-foreground">{formatNumber(refundCredits)}</dd>
+                        </div>
+                    </dl>
+                    {task.inflightCredits > 0 && !needsAttention ? (
+                        <p className="mt-2 text-muted-foreground">
+                            有 {formatNumber(task.inflightCredits)} 积分的上游步骤仍在执行，此时提交取消会被拒绝；请等待步骤结束，或待任务进入待核对状态后再处理。
+                        </p>
+                    ) : null}
+                    {task.inflightCredits > 0 && needsAttention ? (
+                        <p className="mt-2 text-muted-foreground">
+                            退回金额包含 {formatNumber(task.inflightCredits)} 积分上游状态待核对步骤；确认退款后不再保留该步骤的追回额度。
+                        </p>
+                    ) : null}
+                </div>
             ) : null}
             <AdminField label="取消原因（必填）" htmlFor="admin-task-cancel-reason">
                 <Input.TextArea
@@ -389,7 +453,7 @@ function CancelTaskDialog({
 }
 
 export default function AdminTasksPage() {
-    const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("active");
+    const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("todo");
     const [source, setSource] = useState<"" | AdminTaskSource>("");
     const [queryDraft, setQueryDraft] = useState("");
     const [query, setQuery] = useState("");
@@ -450,7 +514,13 @@ export default function AdminTasksPage() {
         setRecoveringId(task.id);
         try {
             await adminTaskAction(task.source, task.id, "recover", undefined, freshRequestSignal());
-            setNotice({ tone: "success", text: `任务 ${task.id} 已执行续取。` });
+            setNotice({
+                tone: "success",
+                text:
+                    task.source === "oneclick"
+                        ? `任务 ${task.id} 已重新排队，正在按已记录的上游结果尝试取回。`
+                        : `任务 ${task.id} 已执行续取。`,
+            });
             result.reload();
         } catch (caught) {
             setNotice({ tone: "error", text: adminErrorMessage(caught, "任务续取失败，请稍后重试。") });
@@ -476,19 +546,32 @@ export default function AdminTasksPage() {
     return (
         <AdminPage
             title="任务监控"
-            description="统一监控来自画布生成、一键创作与达人带货的实时任务，支持人工续取、取消退积分与重试。"
+            description="统一监控来自画布生成、一键创作与达人带货的实时任务，支持待核对任务安全取回、核对后退款与人工重试。"
         >
             <AdminNotice notice={notice} onClose={() => setNotice(null)} />
 
             <TaskSummaryCards summary={summary} />
 
-            <AdminSection title="任务列表" description={`共 ${total} 个任务${statusFilter === "active" ? "（当前仅看进行中）" : ""}`}>
+            <AdminSection
+                title="任务列表"
+                description={`共 ${total} 个任务${
+                    statusFilter === "todo"
+                        ? "（当前仅看待处理）"
+                        : statusFilter === "active"
+                          ? "（当前仅看进行中）"
+                          : statusFilter === "needs_attention"
+                            ? "（当前仅看待核对）"
+                            : ""
+                }`}
+            >
                 <div className="flex flex-wrap items-center gap-2">
                     <Select
                         value={statusFilter}
                         aria-label="任务状态筛选"
-                        className="w-[170px]"
+                        className="w-[220px]"
                         options={[
+                            { value: "todo", label: "待处理（含待核对）" },
+                            { value: "needs_attention", label: "待核对（needs_attention）" },
                             { value: "active", label: "仅看进行中（active）" },
                             { value: "all", label: "全部状态" },
                             { value: "succeeded", label: "成功" },

@@ -20,7 +20,7 @@ export type RegistrationMode = "invite_only" | "open" | "admin_only";
 export type AdminAccountType = "personal" | "enterprise";
 export type AdminOrgRole = "org_owner" | "org_manager" | "org_member";
 export type AdminTaskSource = "canvas" | "oneclick" | "commerce";
-export type AdminTaskStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export type AdminTaskStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "needs_attention";
 export type AdminTaskAction = "recover" | "cancel" | "retry";
 export type AdminAnalyticsRange = "today" | "7d" | "30d";
 export type AdminScenarioCategory = "canvas" | "oneclick" | "toolbox" | "commerce";
@@ -390,6 +390,11 @@ export type AdminTaskItem = {
     canRecover: boolean;
     canCancel: boolean;
     canRetry: boolean;
+    /** 仅一键创作任务在仍持有预留报价时非零，展示预留/已消耗/待核对积分。 */
+    reservedCredits: number;
+    committedCredits: number;
+    refundableCredits: number;
+    inflightCredits: number;
     createdAt: string;
     updatedAt: string;
 };
@@ -400,6 +405,9 @@ export type AdminTasksSummary = {
     timedOut: number;
     failedToday: number;
     totalActive: number;
+    needsAttention: number;
+    attentionReservedCredits: number;
+    attentionInflightCredits: number;
 };
 
 export type AdminTaskListParams = {

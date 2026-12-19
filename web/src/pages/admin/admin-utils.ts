@@ -35,6 +35,7 @@ export const ADMIN_TASK_STATUS_LABELS: Record<AdminTaskStatus, string> = {
     succeeded: "已完成",
     failed: "失败",
     cancelled: "已取消",
+    needs_attention: "待核对",
 };
 
 export const ADMIN_SCENARIO_CATEGORIES: AdminScenarioCategory[] = ["canvas", "oneclick", "toolbox", "commerce"];
@@ -270,11 +271,22 @@ export function taskStatusTone(status: AdminTaskStatus): "success" | "warning" |
             return "warning";
         case "failed":
             return "error";
+        case "needs_attention":
+            return "warning";
         case "cancelled":
             return "neutral";
         default:
             return "neutral";
     }
+}
+
+/** 与后端取消退款口径一致：进行中任务只退可直接退回部分，终态（含待核对）含待核对占用。 */
+export function taskCancelRefundCredits(
+    task: Pick<AdminTaskItem, "status" | "refundableCredits" | "inflightCredits">,
+): number {
+    const refundable = Number.isFinite(task.refundableCredits) ? task.refundableCredits : 0;
+    const inflight = Number.isFinite(task.inflightCredits) ? task.inflightCredits : 0;
+    return isActiveTask(task.status) ? refundable : refundable + inflight;
 }
 
 export function inviteCodeStatus(

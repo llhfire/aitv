@@ -53,7 +53,7 @@ func TestPreviewWorkerDoesNotAcceptJobsWithoutVerifiedModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker, handler, err := setupOneClick(db, accounts, objects, root, "http://workbench.localhost:8900")
+	worker, handler, _, err := setupOneClick(db, accounts, objects, root, "http://workbench.localhost:8900")
 	if err != nil {
 		t.Fatal(err)
 	}

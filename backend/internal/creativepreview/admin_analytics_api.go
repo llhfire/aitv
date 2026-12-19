@@ -320,7 +320,7 @@ func (s *Server) buildAdminAnalytics(ctx context.Context, actor *creativestudio.
 			trend[idx].TasksTotal++
 			if item.Status == "succeeded" {
 				trend[idx].TasksSucceeded++
-			} else if item.Status == "failed" {
+			} else if item.Status == "failed" || item.Status == "needs_attention" {
 				trend[idx].TasksFailed++
 			}
 		}
@@ -354,7 +354,7 @@ func (s *Server) buildAdminAnalytics(ctx context.Context, actor *creativestudio.
 			modelBucket.Succeeded++
 			terminalCount++
 			durationSum += item.DurationSec
-		case "failed":
+		case "failed", "needs_attention":
 			failed++
 			modelBucket.Failed++
 			terminalCount++
