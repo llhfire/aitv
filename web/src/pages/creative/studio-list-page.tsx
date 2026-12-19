@@ -3,8 +3,9 @@ import { Film, Loader2, Music, Plus, RotateCcw, Search, Trash2 } from "lucide-re
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 
+import { CreativeJobGeneratingStatus } from "@/components/creative/creative-job-generating-status";
 import { formatJobMode, formatJobSpec } from "@/components/creative/creative-job-meta";
-import { CORE_STUDIOS, ONECLICK_STATUS_LABELS } from "@/components/creative/creative-studio-constants";
+import { CORE_STUDIOS, ONECLICK_ACTIVE_POLL_INTERVAL_MS, ONECLICK_STATUS_LABELS } from "@/components/creative/creative-studio-constants";
 import { PageHeader, PaginationBar, WorkspacePage } from "@/components/layout/workspace-page";
 import { StatusBadge } from "@/components/ui/base/badges";
 import { Callout } from "@/components/ui/product/callout";
@@ -45,6 +46,7 @@ function JobCard({ job, busy, onArchive, archived = false }: { job: OneClickJob;
     const detailPath = `${CORE_STUDIOS.find((item) => item.kind === job.kind)?.path || "/tasks"}/${encodeURIComponent(job.id)}`;
     const coverId = job.coverResourceId || "";
     const isAudio = job.kind === "voice-only";
+    const isActive = isActiveOneClickStatus(job.status);
     const modeLabel = formatJobMode(job.kind, job.mode);
     const spec = formatJobSpec(job);
     const canArchive = !archived && (job.status === "completed" || job.status === "failed");
@@ -64,6 +66,8 @@ function JobCard({ job, busy, onArchive, archived = false }: { job: OneClickJob;
                         className="h-full w-full object-contain"
                         aria-hidden
                     />
+                ) : isActive ? (
+                    <CreativeJobGeneratingStatus kind={job.kind} compact />
                 ) : (
                     <span className="flex h-full w-full items-center justify-center text-muted-foreground">
                         {coverId ? <Music className="size-8" aria-hidden /> : <Film className="size-8" aria-hidden />}
@@ -206,7 +210,7 @@ export default function StudioListPage({ kind }: { kind: CoreStudioKind }) {
         if (filter === "archived" || !hasActive) return;
         const timer = window.setInterval(() => {
             void fetchJobs({ silent: true });
-        }, 3000);
+        }, ONECLICK_ACTIVE_POLL_INTERVAL_MS);
         return () => window.clearInterval(timer);
     }, [fetchJobs, filter, hasActive]);
 

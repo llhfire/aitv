@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { CreativeJobGeneratingStatus } from "../src/components/creative/creative-job-generating-status";
 import { CreativeJobStatusPanel } from "../src/components/creative/creative-job-status-panel";
 import type { OneClickJob, OneClickJobDetail, OneClickJobHistory } from "../src/services/api/creative-oneclick";
 
@@ -58,4 +59,42 @@ test("recorded upstream submission keeps recovery available", () => {
     expect(html).toContain("尝试取回并继续");
     expect(html).toContain("只恢复原任务进度");
     expect(html).not.toContain("没有可自动恢复的上游任务号");
+});
+
+test("active job shows illustrative generation phase and 30-second health check copy", () => {
+    const activeJob: OneClickJob = { ...job, id: "job-active", status: "running", error: "" };
+    const detail: OneClickJobDetail = { job: activeJob };
+    const noop = () => {};
+    const html = renderToStaticMarkup(
+        <CreativeJobStatusPanel
+            jobs={[activeJob]}
+            selectedJobId={activeJob.id}
+            detail={detail}
+            history={null}
+            showHidden={false}
+            busy={false}
+            onSelectJob={noop}
+            onRefresh={noop}
+            onToggleHidden={noop}
+            onRecover={noop}
+            onHide={noop}
+            onRestore={noop}
+        />,
+    );
+    expect(html).toContain("任务正在后台生成");
+    expect(html).toContain("正在分析素材与创作需求");
+    expect(html).toContain("生成阶段为等待示意");
+    expect(html).toContain("每 30 秒自动检查一次任务状态");
+    expect(html).not.toContain("每 3 秒");
+});
+
+test("voice-only generating status uses audio waiting phases and compact mode is decorative", () => {
+    const audioHtml = renderToStaticMarkup(<CreativeJobGeneratingStatus kind="voice-only" />);
+    expect(audioHtml).toContain("正在分析文案与配音要求");
+    expect(audioHtml).toContain("配音任务正在生成中");
+
+    const compactHtml = renderToStaticMarkup(<CreativeJobGeneratingStatus kind="ad-reference" compact />);
+    expect(compactHtml).toContain("正在分析素材与创作需求");
+    expect(compactHtml).toContain('aria-hidden="true"');
+    expect(compactHtml).not.toContain('role="status"');
 });

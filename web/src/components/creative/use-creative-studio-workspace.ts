@@ -18,6 +18,7 @@ import {
     type OneClickKind,
 } from "@/services/api/creative-oneclick";
 import { creativeWorkspaceIdentity, getWorkspaceBootstrap } from "@/services/api/workspace";
+import { ONECLICK_ACTIVE_POLL_INTERVAL_MS } from "./creative-studio-constants";
 import type { CreativeMediaResource } from "./creative-media-picker";
 
 export function useCreativeStudioWorkspace(options: {
@@ -168,7 +169,7 @@ export function useCreativeStudioWorkspace(options: {
                     // 轮询瞬态失败不打断用户当前编辑
                 }
             })();
-        }, 3000);
+        }, ONECLICK_ACTIVE_POLL_INTERVAL_MS);
         return () => window.clearInterval(timer);
     }, [filterKind, hasActiveJob, loadDetail, owner, selectedJobId, showHidden]);
 

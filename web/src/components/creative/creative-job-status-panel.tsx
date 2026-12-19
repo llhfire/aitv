@@ -17,6 +17,7 @@ import {
 } from "@/services/api/creative-oneclick";
 import { resourceDownloadUrl, resourceFileUrl } from "@/services/api/resources";
 import { formatJobMode } from "./creative-job-meta";
+import { CreativeJobGeneratingStatus } from "./creative-job-generating-status";
 import {
     formatStepName,
     formatStudioTime,
@@ -142,8 +143,8 @@ export function CreativeJobStatusPanel({
                     </div>
 
                     {isActiveOneClickStatus(detail.job.status) ? (
-                        <Callout tone="info" title="任务正在后台执行">
-                            系统每 3 秒自动刷新进度；完成后会自动更新产物预览，你也可以随时在任务中心查看。
+                        <Callout tone="info" title="任务正在后台生成">
+                            <CreativeJobGeneratingStatus kind={detail.job.kind} />
                         </Callout>
                     ) : null}
 

@@ -1,5 +1,8 @@
 import type { CoreStudioKind, OneClickKind } from "@/services/api/creative-oneclick";
 
+/** 进行中任务向服务端校验状态的最短轮询间隔。 */
+export const ONECLICK_ACTIVE_POLL_INTERVAL_MS = 30_000;
+
 export const ONECLICK_KIND_NAMES: Record<OneClickKind, string> = {
     "marketing-studio": "产品口播广告",
     "drama-studio": "短剧创作",

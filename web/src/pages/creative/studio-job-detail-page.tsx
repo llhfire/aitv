@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from "react-router";
 
 import { CreativeJobStatusPanel } from "@/components/creative/creative-job-status-panel";
 import { hasCopyableSummary, inputSummaryRows } from "@/components/creative/creative-job-meta";
-import { CORE_STUDIOS, formatStudioTime } from "@/components/creative/creative-studio-constants";
+import { CORE_STUDIOS, formatStudioTime, ONECLICK_ACTIVE_POLL_INTERVAL_MS } from "@/components/creative/creative-studio-constants";
 import { PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
 import { Callout } from "@/components/ui/product/callout";
 import {
@@ -70,7 +70,7 @@ export default function StudioJobDetailPage({ kind }: { kind: CoreStudioKind }) 
         if (!isActiveOneClickStatus(jobStatus)) return;
         const timer = window.setInterval(() => {
             void load({ silent: true });
-        }, 3000);
+        }, ONECLICK_ACTIVE_POLL_INTERVAL_MS);
         return () => window.clearInterval(timer);
     }, [jobStatus, load]);
 
