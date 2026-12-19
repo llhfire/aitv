@@ -76,22 +76,28 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 			writeJSON(w, map[string]any{"available": result})
 			return
 		}
-		if path == "" && r.Method == http.MethodGet {
-			jobs, err := q.List(r.Context(), owner, 100)
-			if err != nil {
-				http.Error(w, "任务不可用", 500)
+		if (path == "" || path == "/hidden") && r.Method == http.MethodGet {
+			filter, page, pageSize, filterErr := parseJobListFilter(r.URL.Query(), owner, path == "/hidden")
+			if filterErr != nil {
+				http.Error(w, "筛选或分页参数无效", http.StatusBadRequest)
 				return
 			}
-			writeJSON(w, map[string]any{"jobs": jobs})
-			return
-		}
-		if path == "/hidden" && r.Method == http.MethodGet {
-			jobs, err := q.Hidden(r.Context(), owner, 100)
+			jobs, total, err := q.ListFiltered(r.Context(), filter)
 			if err != nil {
-				http.Error(w, "已隐藏任务暂不可用", http.StatusInternalServerError)
+				if path == "/hidden" {
+					http.Error(w, "已隐藏任务暂不可用", http.StatusInternalServerError)
+				} else {
+					http.Error(w, "任务不可用", http.StatusInternalServerError)
+				}
 				return
 			}
-			writeJSON(w, map[string]any{"jobs": jobs})
+			writeJSON(w, map[string]any{
+				"jobs":     buildJobViews(r.Context(), q, owner, jobs),
+				"total":    total,
+				"page":     page,
+				"pageSize": pageSize,
+				"hasNext":  int64(filter.Offset+len(jobs)) < total,
+			})
 			return
 		}
 		if r.Method == http.MethodPost && (strings.HasSuffix(path, "/hide") || strings.HasSuffix(path, "/restore")) {
@@ -164,6 +170,52 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusAccepted)
 			writeJSON(w, map[string]any{"status": "queued"})
+			return
+		}
+		if strings.HasSuffix(path, "/resume") && r.Method == http.MethodPost {
+			if r.Header.Get("Origin") != origin {
+				http.Error(w, "请求来源无效", http.StatusForbidden)
+				return
+			}
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/resume")
+			if !identity.MatchString(id) {
+				http.NotFound(w, r)
+				return
+			}
+			job, err := q.Get(r.Context(), owner, id)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			if available == nil || budget == nil || available(r.Context(), job.Kind) != nil {
+				http.Error(w, "制作服务暂不可用", http.StatusServiceUnavailable)
+				return
+			}
+			resumed, err := budget.Resume(r.Context(), owner, job.ID)
+			if err != nil {
+				var validation *sub2APIVideoValidationError
+				switch {
+				case errors.As(err, &validation):
+					http.Error(w, "无法补跑："+validation.Error(), http.StatusBadRequest)
+				case errors.Is(err, creativestudio.ErrInsufficientCredits):
+					http.Error(w, "积分不足，请联系运营人员", http.StatusPaymentRequired)
+				case errors.Is(err, ErrNotFound):
+					http.NotFound(w, r)
+				case errors.Is(err, ErrSubmissionUncertain):
+					http.Error(w, "上游结果仍待核对，请先尝试取回或联系运营人员", http.StatusConflict)
+				case errors.Is(err, ErrConflict):
+					http.Error(w, "当前任务没有可补跑的步骤，或已存在进行中的结算", http.StatusConflict)
+				case errors.Is(err, ErrInvalid):
+					http.Error(w, "任务参数或素材已变化，无法补跑", http.StatusBadRequest)
+				default:
+					http.Error(w, "补跑请求暂不可用", http.StatusInternalServerError)
+				}
+				return
+			}
+			views := buildJobViews(r.Context(), q, owner, []Job{*resumed})
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusAccepted)
+			writeJSON(w, map[string]any{"job": views[0]})
 			return
 		}
 		if (path == "" || path == "/quotes" || strings.HasPrefix(path, "/quotes/")) && r.Method == http.MethodPost {
@@ -251,6 +303,11 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 			}
 			quote, lines, err := budget.Quote(r.Context(), owner, input.Kind, input.Input)
 			if err != nil {
+				var validation *sub2APIVideoValidationError
+				if errors.As(err, &validation) {
+					http.Error(w, "无法生成报价："+validation.Error(), http.StatusBadRequest)
+					return
+				}
 				http.Error(w, "无法生成报价，请检查素材、参数与模型配置", http.StatusBadRequest)
 				return
 			}
@@ -295,7 +352,19 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 			if job.Status == "completed" && json.Valid([]byte(job.Output)) {
 				_ = json.Unmarshal([]byte(job.Output), &result)
 			}
-			writeJSON(w, map[string]any{"job": job, "result": result})
+			resume := ResumePreview{}
+			if job.Kind == "ad-reference" && job.Status == "failed" && budget != nil {
+				if preview, previewErr := budget.ResumePreview(r.Context(), owner, job.ID); previewErr == nil {
+					resume = preview
+				}
+			}
+			views := buildJobViews(r.Context(), q, owner, []Job{*job})
+			writeJSON(w, map[string]any{
+				"job":          views[0],
+				"result":       result,
+				"inputSummary": safeInputSummary(job.Kind, job.Input),
+				"resume":       resume,
+			})
 			return
 		}
 		http.NotFound(w, r)
@@ -315,13 +384,15 @@ func inputReferences(raw json.RawMessage) ([]string, error) {
 		ExistingImage   string        `json:"existingImage"`
 		ReferenceVideo  string        `json:"referenceVideo"`
 		ReferenceVideos []string      `json:"referenceVideos"`
+		AudioRefs       []string      `json:"audioRefs"`
 		Existing        DramaExisting `json:"existing"`
 	}
-	if json.Unmarshal(raw, &v) != nil || len(v.ProductRefs) > 4 || len(v.ReferenceVideos) > 5 || len(v.Existing.Characters) > 12 || len(v.Existing.Shots) > 24 {
+	if json.Unmarshal(raw, &v) != nil || len(v.ProductRefs) > 4 || len(v.ReferenceVideos) > 5 || len(v.AudioRefs) > 4 || len(v.Existing.Characters) > 12 || len(v.Existing.Shots) > 24 {
 		return nil, ErrInvalid
 	}
 	refs := append([]string{}, v.ProductRefs...)
 	refs = append(refs, v.ReferenceVideos...)
+	refs = append(refs, v.AudioRefs...)
 	for _, x := range []string{v.AvatarRef, v.ExistingImage, v.ReferenceVideo, v.Existing.Scene} {
 		if x != "" {
 			refs = append(refs, x)

@@ -19,7 +19,10 @@ var ErrDefiniteFailure = errors.New("confirmed_nonbillable_failure")
 var ErrSubmissionUncertain = errors.New("submission_needs_reconciliation")
 var errDiagnosticPersistence = errors.New("upstream_diagnostic_persistence_failed")
 
-type upstreamStageFailure struct{ stage, code string }
+type upstreamStageFailure struct {
+	stage, code string
+	sync        bool
+}
 
 func (*upstreamStageFailure) Error() string { return "upstream task failed; reconciliation required" }
 func (*upstreamStageFailure) Unwrap() error { return ErrSubmissionUncertain }
@@ -43,7 +46,9 @@ type StageRequest struct {
 	Ratio, Resolution                        string
 	Input                                    json.RawMessage
 	SystemPrompt                             string
-	BeforeSend                               func(context.Context) error
+	// SourceVideo overrides input.referenceVideo for internally split edit segments.
+	SourceVideo string
+	BeforeSend  func(context.Context) error
 }
 
 // Submit must return as soon as an upstream task ID is available. Await must
@@ -153,6 +158,10 @@ func (e *Executor) prepare(ctx context.Context, job *Job, name string, model Res
 	return &step, nil
 }
 func (e *Executor) stage(ctx context.Context, job *Job, name, stage, prompt string, refs []string, duration int, ratio, resolution string) (string, error) {
+	return e.stageSource(ctx, job, name, stage, prompt, refs, duration, ratio, resolution, "")
+}
+
+func (e *Executor) stageSource(ctx context.Context, job *Job, name, stage, prompt string, refs []string, duration int, ratio, resolution, sourceVideo string) (string, error) {
 	var active int64
 	if err := e.Queue.db.WithContext(ctx).Model(&Job{}).Where("id = ? AND owner = ? AND status = ? AND lease_token = ? AND lease_until > ?", job.ID, job.Owner, "running", job.LeaseToken, e.Queue.now()).Count(&active).Error; err != nil || active != 1 {
 		return "", ErrSubmissionUncertain
@@ -194,7 +203,7 @@ func (e *Executor) stage(ctx context.Context, job *Job, name, stage, prompt stri
 		}
 		return "", fmt.Errorf("%w: model unavailable", ErrDefiniteFailure)
 	}
-	req := StageRequest{JobID: job.ID, Owner: job.Owner, Kind: job.Kind, Step: name, IdempotencyKey: job.ID + ":" + name, Model: model, Prompt: prompt, References: refs, Duration: duration, Ratio: ratio, Resolution: resolution, Input: json.RawMessage(job.Input), SystemPrompt: scriptSystemPromptForJob(stage, json.RawMessage(job.Input))}
+	req := StageRequest{JobID: job.ID, Owner: job.Owner, Kind: job.Kind, Step: name, IdempotencyKey: job.ID + ":" + name, Model: model, Prompt: prompt, References: refs, Duration: duration, Ratio: ratio, Resolution: resolution, Input: json.RawMessage(job.Input), SystemPrompt: scriptSystemPromptForJob(stage, json.RawMessage(job.Input)), SourceVideo: sourceVideo}
 	req.BeforeSend = func(ctx context.Context) error { return e.beforeModelSend(ctx, job, name, stage, model) }
 	var frozen BudgetLine
 	if e.Budget != nil {
@@ -212,6 +221,9 @@ func (e *Executor) stage(ctx context.Context, job *Job, name, stage, prompt stri
 	} else if lookupErr == nil {
 		return "", ErrSubmissionUncertain
 	} else {
+		if err := prepareVideoStage(&req); err != nil {
+			return "", err
+		}
 		var amount int64
 		var priceErr error
 		if e.Budget != nil {
@@ -252,6 +264,10 @@ func (e *Executor) stage(ctx context.Context, job *Job, name, stage, prompt stri
 		}
 		externalID, err = e.Provider.Submit(ctx, req)
 		if err != nil {
+			var failure *upstreamFailure
+			if errors.As(err, &failure) {
+				return "", &upstreamStageFailure{stage: name, code: failure.code, sync: failure.sync}
+			}
 			if errors.Is(err, ErrDefiniteFailure) {
 				if e.markStageFailed(ctx, job, name) != nil || e.refundStep(ctx, job, name) != nil {
 					return "", ErrSubmissionUncertain
@@ -284,7 +300,7 @@ func (e *Executor) stage(ctx context.Context, job *Job, name, stage, prompt stri
 	if err != nil {
 		var failure *upstreamFailure
 		if errors.As(err, &failure) {
-			return "", &upstreamStageFailure{stage: name, code: failure.code}
+			return "", &upstreamStageFailure{stage: name, code: failure.code, sync: failure.sync}
 		}
 		if errors.Is(err, ErrDefiniteFailure) {
 			if e.markStageFailed(ctx, job, name) != nil || e.refundStep(ctx, job, name) != nil {
@@ -399,7 +415,7 @@ func (e *Executor) RunClaimed(ctx context.Context, job *Job) error {
 		}
 		if current.Status == "completed" || current.Status == "failed" {
 			var quote BudgetQuote
-			if findErr := e.Queue.db.Where("job_id = ? AND owner = ?", job.ID, job.Owner).Take(&quote).Error; findErr != nil {
+			if findErr := e.Queue.db.Where("job_id = ? AND owner = ? AND status = ?", job.ID, job.Owner, "reserved").Take(&quote).Error; findErr != nil {
 				return errors.Join(err, findErr)
 			}
 			if releaseErr := e.Budget.release(context.WithoutCancel(ctx), job.Owner, quote.ID); releaseErr != nil {
@@ -439,6 +455,7 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 		ReferenceVideo  string        `json:"referenceVideo"`
 		ReferenceVideos []string      `json:"referenceVideos"`
 		ReferenceMode   string        `json:"referenceMode"`
+		AudioRefs       []string      `json:"audioRefs"`
 		NewVoice        bool          `json:"newVoice"`
 		VoiceText       string        `json:"voiceText"`
 		ProductNote     string        `json:"productNote"`
@@ -458,6 +475,7 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 	}
 	refs := append([]string{}, in.ProductRefs...)
 	refs = append(refs, in.ReferenceVideos...)
+	refs = append(refs, in.AudioRefs...)
 	if in.AvatarRef != "" {
 		refs = append(refs, in.AvatarRef)
 	}
@@ -509,8 +527,10 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 	if job.Kind == "marketing-studio" && in.VideoPrompt == "" {
 		return e.failBeforeCharge(ctx, job)
 	}
-	if job.Kind == "ad-reference" && in.ReferenceMode != "reference" && (in.ReferenceVideo == "" || (len(in.ProductRefs) == 0 && in.AvatarRef == "" && !in.NewVoice)) {
-		return e.failBeforeCharge(ctx, job)
+	if job.Kind == "ad-reference" && in.ReferenceMode != "reference" {
+		if in.ReferenceVideo == "" || len(in.ReferenceVideos) != 0 || len(in.ProductRefs) > 4 || len(in.AudioRefs) > 4 || (in.AvatarRef != "" && len(in.ProductRefs) > 3) || combineEditPrompt(in.ProductNote, in.ExtraNote) == "" || len(combineEditPrompt(in.ProductNote, in.ExtraNote)) > 12000 {
+			return e.failBeforeCharge(ctx, job)
+		}
 	}
 	if job.Kind == "drama-studio" && !isScript {
 		if !validDrama(in.Script, in.Operation, in.Target) {
@@ -518,6 +538,19 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 		}
 		if (in.Operation == "" || in.Operation == "all" || in.Operation == "compose") && e.Composer == nil {
 			return e.failBeforeCharge(ctx, job)
+		}
+	}
+	var refPlan videoPlan
+	if job.Kind == "ad-reference" {
+		var planErr error
+		refPlan, planErr = resolveVideoPlan(ctx, job.Owner, job.Kind, json.RawMessage(job.Input), e.Assets)
+		if planErr != nil {
+			message := "任务参数或素材无效"
+			var validation *sub2APIVideoValidationError
+			if errors.As(planErr, &validation) && strings.TrimSpace(validation.Error()) != "" {
+				message = validation.Error()
+			}
+			return e.failBeforeChargeMessage(ctx, job, message)
 		}
 	}
 	var output string
@@ -529,10 +562,7 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 	} else if job.Kind == "drama-studio" {
 		dramaResult, err = e.runDrama(ctx, job, in.Script, in.Existing, in.ProductRefs, in.Operation, in.Target, in.Ratio, in.Resolution)
 	} else if job.Kind == "ad-reference" {
-		if in.ReferenceMode == "reference" {
-			if _, e2 := plannedSteps(job.Kind, json.RawMessage(job.Input)); e2 != nil {
-				return e.failBeforeCharge(ctx, job)
-			}
+		if refPlan.Mode == "reference" {
 			videos := append([]string{}, in.ReferenceVideos...)
 			if in.ReferenceVideo != "" {
 				videos = append([]string{in.ReferenceVideo}, videos...)
@@ -542,9 +572,16 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 				media = append(media, in.AvatarRef)
 			}
 			media = append(media, in.ProductRefs...)
-			output, err = e.stage(ctx, job, "reference-new", "video_generate", in.ProductNote+"\n"+in.ExtraNote, media, in.Duration, in.Ratio, "720p")
+			basePrompt := in.ProductNote + "\n" + in.ExtraNote
+			if len(refPlan.Segments) > 0 {
+				output, err = e.runLongReference(ctx, job, refPlan, basePrompt, media, in.Ratio)
+			} else {
+				output, err = e.stage(ctx, job, "reference-new", "video_generate", basePrompt, media, in.Duration, in.Ratio, "720p")
+			}
+		} else if len(refPlan.Segments) > 0 {
+			output, err = e.runReferenceEditLong(ctx, job, refPlan, in.ReferenceVideo, in.ProductRefs, in.AvatarRef, in.AudioRefs, in.NewVoice, in.VoiceText, in.ProductNote, in.ExtraNote)
 		} else {
-			output, err = e.runReference(ctx, job, in.ReferenceVideo, in.ProductRefs, in.AvatarRef, in.NewVoice, in.VoiceText, in.ProductNote, in.ExtraNote, in.Duration)
+			output, err = e.runReference(ctx, job, in.ReferenceVideo, in.ProductRefs, in.AvatarRef, in.AudioRefs, in.NewVoice, in.VoiceText, in.ProductNote, in.ExtraNote, in.Duration)
 		}
 	} else {
 		output, err = e.run(ctx, job, in.Plan.ProductImagePrompt, in.Plan.VideoPrompt, in.Plan.Ratio, in.ProductRefs, in.AvatarRef, in.ExistingImage, in.PromptOverride, in.VideoPrompt, in.Duration, in.Resolution)
@@ -555,7 +592,12 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 			return err
 		}
 		if errors.Is(err, ErrDefiniteFailure) {
-			_ = e.Queue.Fail(ctx, job.ID, job.LeaseToken, "生成步骤失败，未计费步骤已退回")
+			message := "生成步骤失败，未计费步骤已退回"
+			var definite *definiteFailureError
+			if errors.As(err, &definite) && strings.TrimSpace(definite.message) != "" {
+				message = definite.message
+			}
+			_ = e.Queue.Fail(ctx, job.ID, job.LeaseToken, message)
 			return err
 		}
 		var failure *upstreamStageFailure
@@ -564,7 +606,7 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 				return errors.Join(ErrSubmissionUncertain, errDiagnosticPersistence)
 			}
 		} else {
-			_ = e.Queue.transition(ctx, job.ID, job.LeaseToken, map[string]any{"status": "needs_attention", "error": "结果待核对，请勿重复提交", "lease_token": "", "lease_until": nil})
+			_ = e.Queue.transition(ctx, job.ID, job.LeaseToken, map[string]any{"status": "needs_attention", "error": uncertainJobMessage(err), "lease_token": "", "lease_until": nil})
 		}
 		return ErrSubmissionUncertain
 	}
@@ -580,8 +622,37 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 	}
 	return e.Queue.Complete(ctx, job.ID, job.LeaseToken, body)
 }
+
+// uncertainJobMessage keeps reconciliation guidance stable while surfacing
+// only server-owned diagnostic detail (fixed categories and safe status/codes).
+func uncertainJobMessage(err error) string {
+	message := "结果待核对，请勿重复提交"
+	var uncertain *submissionUncertainError
+	if !errors.As(err, &uncertain) {
+		return message
+	}
+	detail := strings.TrimSpace(uncertain.detail)
+	statusOK := uncertain.status >= 100 && uncertain.status <= 599
+	switch {
+	case statusOK && detail != "":
+		return fmt.Sprintf("结果待核对（模型服务 HTTP %d，%s），请勿重复提交", uncertain.status, detail)
+	case statusOK:
+		return fmt.Sprintf("结果待核对（模型服务 HTTP %d），请勿重复提交", uncertain.status)
+	case detail != "":
+		return fmt.Sprintf("结果待核对（%s），请勿重复提交", detail)
+	}
+	return message
+}
+
 func (e *Executor) failBeforeCharge(ctx context.Context, job *Job) error {
-	_ = e.Queue.Fail(ctx, job.ID, job.LeaseToken, "任务参数或素材无效")
+	return e.failBeforeChargeMessage(ctx, job, "任务参数或素材无效")
+}
+func (e *Executor) failBeforeChargeMessage(ctx context.Context, job *Job, message string) error {
+	message = strings.TrimSpace(message)
+	if message == "" {
+		message = "任务参数或素材无效"
+	}
+	_ = e.Queue.Fail(ctx, job.ID, job.LeaseToken, message)
 	return ErrInvalid
 }
 func (e *Executor) run(ctx context.Context, job *Job, imagePrompt, skitVideo, ratio string, products []string, avatar, existing, override, videoPrompt string, duration int, resolution string) (string, error) {
@@ -612,51 +683,23 @@ func (e *Executor) run(ctx context.Context, job *Job, imagePrompt, skitVideo, ra
 		}
 		first = image
 	}
-	if duration < 4 || duration > 15 {
-		duration = 8
-	}
 	return e.stage(ctx, job, "video", "video_generate", videoPrompt, []string{first}, duration, ratio, resolution)
 }
 
 // runReference edits the original video once and optionally adds new speech.
-func (e *Executor) runReference(ctx context.Context, job *Job, video string, products []string, avatar string, newVoice bool, voiceText, productNote, extraNote string, duration int) (string, error) {
-	final := video
-	if avatar != "" || len(products) > 0 {
-		refs := []string{video}
-		if avatar != "" {
-			refs = append(refs, avatar)
-		}
-		refs = append(refs, products...)
-		edited, err := e.stage(ctx, job, "reference-edit", "video_edit", productNote+"\n"+extraNote, refs, duration, "", "")
-		if err != nil {
-			return "", err
-		}
-		final = edited
+func (e *Executor) runReference(ctx context.Context, job *Job, video string, products []string, avatar string, audios []string, newVoice bool, voiceText, productNote, extraNote string, duration int) (string, error) {
+	refs := []string{video}
+	if avatar != "" {
+		refs = append(refs, avatar)
+	}
+	refs = append(refs, products...)
+	refs = append(refs, audios...)
+	final, err := e.stage(ctx, job, "reference-edit", "video_edit", combineEditPrompt(productNote, extraNote), refs, duration, "", "")
+	if err != nil {
+		return "", err
 	}
 	if newVoice {
-		text := strings.TrimSpace(voiceText)
-		if len([]rune(text)) < 4 {
-			refs := append([]string{}, products...)
-			if avatar != "" {
-				refs = append(refs, avatar)
-			}
-			generated, err := e.stage(ctx, job, "reference-script", "general_text", productNote+"\n"+extraNote, refs, 0, "", "")
-			if err != nil && !errors.Is(err, ErrDefiniteFailure) {
-				return "", err
-			}
-			text = strings.TrimSpace(generated)
-		}
-		if len([]rune(text)) >= 4 {
-			audio, err := e.stage(ctx, job, "reference-voice", "voice_generate", text, nil, 0, "", "")
-			if err != nil {
-				return "", err
-			}
-			synced, err := e.stage(ctx, job, "reference-lipsync", "lip_sync", "", []string{final, audio}, duration, "", "")
-			if err != nil {
-				return "", err
-			}
-			final = synced
-		}
+		return e.applyReferenceVoice(ctx, job, final, products, avatar, voiceText, productNote, extraNote, duration)
 	}
 	return final, nil
 }
@@ -868,25 +911,11 @@ func (e *Executor) runDrama(ctx context.Context, job *Job, script DramaScript, e
 		if shots[i] != "" && operation != "shot" {
 			continue
 		}
-		refs := []string{}
-		if segment.Product {
-			refs = append(refs, products...)
+		refs, prompt, err := buildDramaShotRequest(script, segment, products, characters, scene)
+		if err != nil {
+			return nil, err
 		}
-		for _, key := range segment.Cast {
-			if characters[key] == "" {
-				return nil, ErrDefiniteFailure
-			}
-			refs = append(refs, characters[key])
-		}
-		refs = append(refs, scene)
-		if len(refs) > 9 {
-			return nil, ErrDefiniteFailure
-		}
-		prompt := strings.Join([]string{segment.Scene, segment.Action, segment.Dialogue}, "\n")
 		duration := segment.Duration
-		if duration < 4 || duration > 15 {
-			duration = 8
-		}
 		pending = append(pending, shotRequest{i, prompt, refs, duration})
 	}
 	// Bound provider concurrency and drain every started operation before changing

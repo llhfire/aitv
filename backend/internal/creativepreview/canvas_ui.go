@@ -90,7 +90,8 @@ func (s *Server) serveCanvasUI(w http.ResponseWriter, r *http.Request) bool {
 	p := r.URL.Path
 	parts := strings.Split(p, "/")
 	adminPage := p == "/admin" || p == "/admin/analytics" || p == "/admin/users" || p == "/admin/orgs" || p == "/admin/pricing" || p == "/admin/tasks" || p == "/admin/models" || p == "/admin/audits"
-	page := adminPage || p == "/canvas" || p == "/studio/oneclick" || p == "/studio/marketing" || p == "/studio/drama" || p == "/studio/skit" || p == "/studio/reference" || p == "/studio/tools" || p == "/studio/commerce" || (len(parts) == 4 && parts[1] == "studio" && parts[2] == "commerce" && canvasID.MatchString(parts[3])) || p == "/tasks" || p == "/library" || p == "/archive" || p == "/operations" || (len(parts) == 3 && parts[1] == "canvas" && canvasID.MatchString(parts[2]))
+	studioDetail := len(parts) == 4 && parts[1] == "studio" && (parts[2] == "marketing" || parts[2] == "drama" || parts[2] == "skit" || parts[2] == "reference") && (parts[3] == "new" || canvasID.MatchString(parts[3]))
+	page := adminPage || p == "/canvas" || p == "/studio/oneclick" || p == "/studio/marketing" || p == "/studio/drama" || p == "/studio/skit" || p == "/studio/reference" || p == "/studio/tools" || p == "/studio/commerce" || studioDetail || (len(parts) == 4 && parts[1] == "studio" && parts[2] == "commerce" && canvasID.MatchString(parts[3])) || p == "/tasks" || p == "/library" || p == "/archive" || p == "/operations" || (len(parts) == 3 && parts[1] == "canvas" && canvasID.MatchString(parts[2]))
 	if page {
 		account, err := s.store.AuthenticateRequest(r)
 		if err != nil {

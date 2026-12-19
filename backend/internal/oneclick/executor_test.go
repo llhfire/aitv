@@ -211,7 +211,7 @@ func TestReferenceEditVoiceScriptAndLipSync(t *testing.T) {
 	}
 }
 func TestReferenceUncertainEditDoesNotTriggerFallback(t *testing.T) {
-	e, job, p, c := setupExecutor(t, "ad-reference", `{"referenceVideo":"reference-video","avatarRef":"avatar-one"}`)
+	e, job, p, c := setupExecutor(t, "ad-reference", `{"referenceVideo":"reference-video","avatarRef":"avatar-one","productNote":"替换人物"}`)
 	p.fail = errors.New("network outcome unknown")
 	if err := e.RunClaimed(context.Background(), job); !errors.Is(err, ErrSubmissionUncertain) {
 		t.Fatal("uncertain error not preserved")

@@ -36,15 +36,15 @@ func TestHiddenJobsRemainRecoverableAndOwnerScoped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	jobs, err := q.List(ctx, "user-a", 100)
+	jobs, _, err := q.ListFiltered(ctx, JobListFilter{Owner: "user-a", Limit: 100})
 	if err != nil || len(jobs) != 0 {
 		t.Fatalf("visible after hiding: %v %v", jobs, err)
 	}
-	hidden, err := q.Hidden(ctx, "user-a", 100)
+	hidden, _, err := q.ListFiltered(ctx, JobListFilter{Owner: "user-a", Hidden: true, Limit: 100})
 	if err != nil || len(hidden) != 1 || hidden[0].ID != job.ID {
 		t.Fatalf("hidden list: %v %v", hidden, err)
 	}
-	foreign, err := q.Hidden(ctx, "user-b", 100)
+	foreign, _, err := q.ListFiltered(ctx, JobListFilter{Owner: "user-b", Hidden: true, Limit: 100})
 	if err != nil || len(foreign) != 0 {
 		t.Fatalf("foreign list: %v %v", foreign, err)
 	}
@@ -58,7 +58,7 @@ func TestHiddenJobsRemainRecoverableAndOwnerScoped(t *testing.T) {
 	if err = q.SetHidden(ctx, "user-a", job.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	jobs, err = q.List(ctx, "user-a", 100)
+	jobs, _, err = q.ListFiltered(ctx, JobListFilter{Owner: "user-a", Limit: 100})
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("not restored: %v %v", jobs, err)
 	}

@@ -80,9 +80,9 @@ func (s *BudgetService) Confirm(ctx context.Context, owner, id string) (*Job, er
 
 type plannedLine struct{ name, stage string }
 
-// plannedSteps is a conservative upper bound. Every line corresponds to a
-// named executor stage; optional voice stages depend on the submitted input.
-func plannedSteps(kind string, raw json.RawMessage) ([]plannedLine, error) {
+// plannedStepsFor maps the submitted input to named executor stages. editDuration
+// is the server-probed duration of an original video (0 when not applicable).
+func plannedStepsFor(kind string, raw json.RawMessage, editDuration float64) ([]plannedLine, error) {
 	var in struct {
 		Plan struct {
 			ProductImagePrompt string `json:"productImagePrompt"`
@@ -106,6 +106,7 @@ func plannedSteps(kind string, raw json.RawMessage) ([]plannedLine, error) {
 		PromptOverride  string        `json:"promptOverride"`
 		ProductNote     string        `json:"productNote"`
 		ExtraNote       string        `json:"extraNote"`
+		AudioRefs       []string      `json:"audioRefs"`
 		Script          DramaScript   `json:"script"`
 		Existing        DramaExisting `json:"existing"`
 		Operation       string        `json:"operation"`
@@ -169,8 +170,19 @@ func plannedSteps(kind string, raw json.RawMessage) ([]plannedLine, error) {
 			if in.AvatarRef != "" {
 				images++
 			}
-			if videos < 1 || videos > 5 || images > 4 || in.NewVoice || strings.TrimSpace(in.ProductNote+in.ExtraNote) == "" || len(in.ProductNote)+len(in.ExtraNote) > 12000 || (in.Duration != -1 && (in.Duration < 4 || in.Duration > 30)) || !validReferenceRatio(in.Ratio) {
+			if videos < 1 || videos > 5 || images > 4 || in.NewVoice || strings.TrimSpace(in.ProductNote+in.ExtraNote) == "" || len(in.ProductNote)+len(in.ExtraNote) > 12000 || (in.Duration != -1 && (in.Duration < 4 || in.Duration > maxLongVideoSec)) || !validReferenceRatio(in.Ratio) {
 				return nil, ErrInvalid
+			}
+			if isLongVideoDuration(in.Duration) {
+				segments := splitVideoSegments(in.Duration)
+				for i, duration := range segments {
+					if duration < segmentMinSec || duration > segmentMaxSec {
+						return nil, ErrInvalid
+					}
+					add(fmt.Sprintf("reference-new-%02d", i+1), "video_generate")
+				}
+				add("reference-merge", "local_compose")
+				break
 			}
 			add("reference-new", "video_generate")
 			break
@@ -178,17 +190,27 @@ func plannedSteps(kind string, raw json.RawMessage) ([]plannedLine, error) {
 		if in.ReferenceMode != "" && in.ReferenceMode != "edit" || len(in.ReferenceVideos) != 0 {
 			return nil, ErrInvalid
 		}
-		if in.ReferenceVideo == "" || (in.AvatarRef == "" && len(in.ProductRefs) == 0 && !in.NewVoice) {
+		imageCount := len(in.ProductRefs)
+		if in.AvatarRef != "" {
+			imageCount++
+		}
+		editPrompt := combineEditPrompt(in.ProductNote, in.ExtraNote)
+		if in.ReferenceVideo == "" || imageCount > 4 || len(in.AudioRefs) > 4 || editPrompt == "" || len(editPrompt) > 12000 {
 			return nil, ErrInvalid
 		}
-		if in.AvatarRef != "" || len(in.ProductRefs) > 0 {
-			count := len(in.ProductRefs)
-			if in.AvatarRef != "" {
-				count++
+		if editDuration > float64(maxLongVideoSec)+editDurationEpsilon || math.IsNaN(editDuration) || math.IsInf(editDuration, 0) {
+			return nil, ErrInvalid
+		}
+		if isLongVideoDurationForFloat(editDuration) {
+			segments := splitVideoSegments(int(math.Round(editDuration)))
+			for i, duration := range segments {
+				if duration < segmentMinSec || duration > segmentMaxSec {
+					return nil, ErrInvalid
+				}
+				add(fmt.Sprintf("reference-edit-%02d", i+1), "video_edit")
 			}
-			if count > 4 || strings.TrimSpace(in.ProductNote+in.ExtraNote) == "" || len(in.ProductNote)+1+len(in.ExtraNote) > 12000 {
-				return nil, ErrInvalid
-			}
+			add("reference-merge", "local_compose")
+		} else {
 			add("reference-edit", "video_edit")
 		}
 		if in.NewVoice {
@@ -255,36 +277,22 @@ func (s *BudgetService) quote(ctx context.Context, owner, kind string, input jso
 	if kind == "voice-only" && len(refs) != 0 {
 		return nil, nil, ErrInvalid
 	}
-	plan, err := plannedSteps(kind, canonical)
+	plan, err := resolveVideoPlan(ctx, owner, kind, canonical, s.assets)
 	if err != nil {
 		return nil, nil, err
 	}
 	now := s.queue.now()
 	quote := BudgetQuote{ID: uuid.NewString(), Owner: owner, Kind: kind, Input: string(canonical), Status: "offered", CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
-	lines := make([]BudgetLine, 0, len(plan))
+	lines := make([]BudgetLine, 0, len(plan.Lines))
 	err = s.queue.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var account creativestudio.Account
 		if err := tx.Where("id = ? AND disabled = ?", owner, false).Take(&account).Error; err != nil {
 			return ErrInvalid
 		}
-		for _, p := range plan {
-			var price creativestudio.StagePrice
-			if err := tx.Where("stage = ?", p.stage).Take(&price).Error; err != nil {
-				return ErrInvalid
-			}
-			if price.Amount < 0 || price.Amount > maxBudget || price.Version < 1 || quote.Total > maxBudget-price.Amount {
-				return ErrInvalid
-			}
-			line := BudgetLine{QuoteID: quote.ID, Name: p.name, Stage: p.stage, Price: price.Amount, PriceVersion: price.Version, Status: "pending"}
-			if p.stage != "local_compose" {
-				var model creativestudio.StageModel
-				if err := tx.Where("stage = ? AND verified = ?", p.stage, true).Take(&model).Error; err != nil || model.Version < 1 || model.Model == "" || model.Endpoint == "" || model.EncryptedKey == "" {
-					return ErrInvalid
-				}
-				line.Model, line.ModelVersion = model.Model, model.Version
-			}
-			quote.Total += price.Amount
-			lines = append(lines, line)
+		var buildErr error
+		lines, quote.Total, buildErr = buildBudgetLines(tx, kind, canonical, plan.Lines, quote.ID)
+		if buildErr != nil {
+			return buildErr
 		}
 		if err := tx.Create(&quote).Error; err != nil {
 			return err

@@ -31,6 +31,57 @@ func TestSeedanceFailedStatusExposesOnlySafeCode(t *testing.T) {
 	}
 }
 
+func TestSynchronousEditUncertainDetailReachesJobWithoutRefund(t *testing.T) {
+	ctx := context.Background()
+	input := `{"referenceVideo":"video","referenceMode":"edit","productNote":"替换杯子"}`
+	e, job, provider, credits := setupExecutor(t, "ad-reference", input)
+	provider.fail = &submissionUncertainError{detail: "上游请求超时"}
+	if err := e.RunClaimed(ctx, job); !errors.Is(err, ErrSubmissionUncertain) {
+		t.Fatalf("classification = %v", err)
+	}
+	saved, err := e.Queue.Get(ctx, "user-a", job.ID)
+	if err != nil || saved.Status != "needs_attention" || saved.Error != "结果待核对（上游请求超时），请勿重复提交" {
+		t.Fatalf("job = %+v err=%v", saved, err)
+	}
+	if credits.reserved != 1 || credits.refunded != 0 || credits.committed != 0 {
+		t.Fatalf("credits changed: %+v", credits)
+	}
+	var step Step
+	if err := e.Queue.db.Where("job_id = ? AND name = ?", job.ID, "reference-edit").Take(&step).Error; err != nil || step.Status != "submitting" || step.ExternalID != "" {
+		t.Fatalf("step = %+v err=%v", step, err)
+	}
+}
+
+func TestSynchronousEditUpstreamFailureRecordsSafeCodeWithoutExternalID(t *testing.T) {
+	ctx := context.Background()
+	input := `{"referenceVideo":"video","referenceMode":"edit","productNote":"替换杯子"}`
+	e, job, provider, credits := setupExecutor(t, "ad-reference", input)
+	provider.fail = &upstreamFailure{code: "completed_without_media", sync: true}
+	if err := e.RunClaimed(ctx, job); !errors.Is(err, ErrSubmissionUncertain) {
+		t.Fatalf("classification = %v", err)
+	}
+	saved, err := e.Queue.Get(ctx, "user-a", job.ID)
+	if err != nil || saved.Status != "needs_attention" || !strings.Contains(saved.Error, "上游任务返回失败") || !strings.Contains(saved.Error, "completed_without_media") {
+		t.Fatalf("job = %+v err=%v", saved, err)
+	}
+	if credits.reserved != 1 || credits.refunded != 0 || credits.committed != 0 {
+		t.Fatalf("credits changed: %+v", credits)
+	}
+	events, err := e.Queue.History(ctx, "user-a", job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, event := range events {
+		if event.Status == "upstream_failed" && strings.Contains(event.Message, "completed_without_media") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing sync upstream failure history: %+v", events)
+	}
+}
+
 func TestDiagnosticRetainsBudgetAndRepeatedRecoveryDoesNotResubmit(t *testing.T) {
 	ctx := context.Background()
 	budget, q := budgetFixture(t, 100)

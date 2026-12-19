@@ -20,7 +20,7 @@ func TestReferenceNewQuoteChargesOneVideoStepAndRejectsInvalidInputs(t *testing.
 	if balance(t, q) != 100 {
 		t.Fatal("quote charged")
 	}
-	for _, raw := range []string{`{"referenceMode":"reference","referenceVideos":["foreign-video"],"productNote":"x","duration":6,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["a","b","c","d","e","f"],"productNote":"x","duration":6,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":31,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":6,"ratio":"bad"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":6,"ratio":"9:16","newVoice":true}`} {
+	for _, raw := range []string{`{"referenceMode":"reference","referenceVideos":["foreign-video"],"productNote":"x","duration":6,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["a","b","c","d","e","f"],"productNote":"x","duration":6,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":181,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":6,"ratio":"bad"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":6,"ratio":"9:16","newVoice":true}`} {
 		if _, _, err = s.Quote(ctx, "user-a", "ad-reference", json.RawMessage(raw)); err == nil {
 			t.Fatal("invalid or foreign reference accepted")
 		}

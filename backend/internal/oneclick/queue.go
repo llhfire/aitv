@@ -38,8 +38,14 @@ type Job struct {
 	Error      string     `json:"error,omitempty" gorm:"type:text"`
 	LeaseToken string     `json:"-" gorm:"size:36"`
 	LeaseUntil *time.Time `json:"-" gorm:"index"`
-	CreatedAt  time.Time  `json:"createdAt" gorm:"index:idx_oneclick_owner_created,priority:2"`
-	UpdatedAt  time.Time  `json:"updatedAt"`
+	// Derived, owner-facing metadata stored for server-side filtering/paging.
+	Title       string    `json:"title,omitempty" gorm:"size:200;index"`
+	Summary     string    `json:"summary,omitempty" gorm:"size:400"`
+	Mode        string    `json:"mode,omitempty" gorm:"size:32"`
+	DurationSec int       `json:"durationSec,omitempty"`
+	Ratio       string    `json:"ratio,omitempty" gorm:"size:16"`
+	CreatedAt   time.Time `json:"createdAt" gorm:"index:idx_oneclick_owner_created,priority:2"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 func (Job) TableName() string { return "creative_oneclick_jobs" }
@@ -86,7 +92,30 @@ func New(db *gorm.DB) (*Queue, error) {
 	if err := MigrateAll(db); err != nil {
 		return nil, err
 	}
+	backfillJobMeta(db)
 	return &Queue{db: db, now: func() time.Time { return time.Now().UTC() }}, nil
+}
+
+// backfillJobMeta fills derived list columns for rows created before the
+// columns existed. It is bounded and skips rows that already carry a title.
+func backfillJobMeta(db *gorm.DB) {
+	var jobs []Job
+	if err := db.Where("title = ? OR title IS NULL", "").Select("id", "kind", "input").FindInBatches(&jobs, 200, func(tx *gorm.DB, batch int) error {
+		for _, job := range jobs {
+			meta := deriveJobMeta(job.Kind, job.Input)
+			if meta.Title == "" {
+				continue
+			}
+			if err := tx.Model(&Job{}).Where("id = ?", job.ID).Updates(map[string]any{
+				"title": meta.Title, "summary": meta.Summary, "mode": meta.Mode, "duration_sec": meta.DurationSec, "ratio": meta.Ratio,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}).Error; err != nil {
+		return
+	}
 }
 func (q *Queue) Enqueue(ctx context.Context, owner, kind, key string, input json.RawMessage) (*Job, error) {
 	if !identity.MatchString(owner) || !validKinds[kind] || !identity.MatchString(key) || len(input) == 0 || len(input) > 1<<20 || !json.Valid(input) {
@@ -109,7 +138,8 @@ func (q *Queue) Enqueue(ctx context.Context, owner, kind, key string, input json
 	kh := sha256.Sum256([]byte(key))
 	hashedKey := hex.EncodeToString(kh[:])
 	now := q.now()
-	job := Job{ID: uuid.NewString(), Owner: owner, Kind: kind, Key: hashedKey, Input: string(canonical), InputHash: digest, Status: "queued", CreatedAt: now, UpdatedAt: now}
+	meta := deriveJobMeta(kind, string(canonical))
+	job := Job{ID: uuid.NewString(), Owner: owner, Kind: kind, Key: hashedKey, Input: string(canonical), InputHash: digest, Status: "queued", Title: meta.Title, Summary: meta.Summary, Mode: meta.Mode, DurationSec: meta.DurationSec, Ratio: meta.Ratio, CreatedAt: now, UpdatedAt: now}
 	if err = q.db.WithContext(ctx).Create(&job).Error; err == nil {
 		return &job, nil
 	}
@@ -156,17 +186,6 @@ func (q *Queue) Get(ctx context.Context, owner, id string) (*Job, error) {
 		return nil, ErrNotFound
 	}
 	return &job, err
-}
-func (q *Queue) List(ctx context.Context, owner string, limit int) ([]Job, error) {
-	if !identity.MatchString(owner) {
-		return nil, ErrInvalid
-	}
-	if limit <= 0 || limit > 100 {
-		limit = 100
-	}
-	var jobs []Job
-	err := q.db.WithContext(ctx).Where("owner = ? AND NOT EXISTS (SELECT 1 FROM creative_oneclick_hidden_jobs h WHERE h.job_id = creative_oneclick_jobs.id AND h.owner = creative_oneclick_jobs.owner)", owner).Order("created_at DESC, id DESC").Limit(limit).Find(&jobs).Error
-	return jobs, err
 }
 
 // lockForClaim appends PostgreSQL row locking so concurrent worker instances
