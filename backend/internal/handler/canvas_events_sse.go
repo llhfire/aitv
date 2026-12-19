@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"infinite-canvas/backend/internal/operations"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func canvasEventsSSEHandler(owners workspaceOwners, canvasData *canvas.Service, uiBridge *operations.CanvasUIBridge) gin.HandlerFunc {
@@ -24,6 +26,10 @@ func canvasEventsSSEHandler(owners workspaceOwners, canvasData *canvas.Service, 
 		scopedCanvas := canvasData.WithContext(c.Request.Context())
 		revision, err := scopedCanvas.UserCanvasProjectRevision(user.ID, canvasID)
 		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				fail(c, http.StatusNotFound, errors.New("画布不存在"))
+				return
+			}
 			failService(c, err)
 			return
 		}

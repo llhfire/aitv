@@ -100,6 +100,9 @@ func allowedCanvasRequest(r *http.Request) bool {
 	if len(parts) == 4 && parts[0] == "" && parts[1] == "api" && parts[2] == "canvas-projects" && canvasID.MatchString(parts[3]) {
 		return r.Method == http.MethodGet || r.Method == http.MethodPut || r.Method == http.MethodDelete
 	}
+	if len(parts) == 5 && parts[0] == "" && parts[1] == "api" && parts[2] == "canvas-projects" && canvasID.MatchString(parts[3]) && parts[4] == "events" {
+		return r.Method == http.MethodGet
+	}
 	if len(parts) >= 5 && parts[0] == "" && parts[1] == "api" && parts[2] == "canvas-projects" && canvasID.MatchString(parts[3]) && parts[4] == "history" {
 		if len(parts) == 5 {
 			return r.Method == http.MethodGet
