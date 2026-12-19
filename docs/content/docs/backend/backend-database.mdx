@@ -347,10 +347,12 @@ HTTPS 图片提交前读取同源 `/models` 元数据，仅成功响应明确声
 
 | 表 | 关键列与约束 | 用途 |
 | --- | --- | --- |
-| `creative_accounts` | `id` PK；`username` 唯一索引；`password_hash`、`role`（`user` / `admin`）、`disabled`、`version`、`credits`、`account_type`（`personal` / `enterprise`）、`display_name`、`register_source`、`disabled_reason`、`disabled_at`、`must_change_password`、`last_login_at`、`last_login_ip` | 双轨账号、角色与积分余额；密码使用 PBKDF2 哈希存储 |
+| `creative_accounts` | `id` PK；`username` 唯一索引；`password_hash`、`role`（`user` / `promoter` / `admin`）、`disabled`、`version`、`credits`、`account_type`（`personal` / `enterprise`）、`display_name`、`register_source`、`disabled_reason`、`disabled_at`、`must_change_password`、`last_login_at`、`last_login_ip` | 双轨账号、平台角色与积分余额；密码使用 PBKDF2 哈希存储 |
 | `creative_sessions` | `token_hash` PK；`account_id` 索引；`version`；`expires_at` 索引 | 服务端会话（Cookie `creative_session`，有效期 12 小时），不保存明文令牌 |
 | `creative_organizations` | `id` PK；`name`；`normalized_name` 唯一索引；`status`；`seat_limit`；`credits`；`discount_bps`；`concurrency_limit`；`contact_name`；`owner_user_id` 索引 | 企业团队租户与共享积分池、席位/折扣/并发配置 |
 | `creative_org_members` | 联合主键 `(org_id, user_id)`；`org_role`（`org_owner` / `org_manager` / `org_member`）；`monthly_quota`；`monthly_used`；`status`；`joined_at` | 组织成员关系与成员月额度 |
+| `creative_enterprise_applications` | `id` PK；`company_name`；`normalized_name` 索引；`contact_name`；`contact_phone`；`contact_email`；`note`；`status`（`pending` / `approved` / `rejected`）；`review_note`；`reviewed_by`；`reviewed_at`；时间戳 | 登录页公开提交的企业入驻申请与管理员审核记录；通过时开通企业组织并生成 `org_member` 邀请码 |
+| `creative_promotion_assignments` | `id` PK；`(promoter_user_id, product_id)` 唯一索引；`product_title`；`short_title`；`category`；`shop_name`；`cover_url`；`sale_price`；`note`；`assigned_by`；时间戳 | 管理员为 `promoter` 账号分配的推广商品归属；推广员只能读取自己的记录 |
 | `creative_invite_codes` | `code` PK；`kind`（`any` / `personal` / `enterprise` / `org_member`）；`org_id` 索引；`max_uses`；`used_count`；`bonus_credits`；`expires_at`；`disabled`；`note`；`created_by` | 管理员批量签发的注册邀请码 |
 | `creative_system_settings` | `key` PK；`value_json`；`updated_by` | 系统配置；`registration` 键保存注册模式（`invite_only` / `open` / `admin_only`）、默认赠送积分、默认席位上限与积分汇率 |
 | `creative_ledger` | `id` PK；`account_id` 索引；`actor_id`；`delta`；`reason` | 账号及组织积分变动流水 |

@@ -58,7 +58,7 @@ export function CreativeStudioShell({
             <div className="mt-4 space-y-4">
                 {!loading && !serviceReady ? (
                     <Callout tone="warning" title="当前制作服务暂未就绪">
-                        运营后台尚未完成该制作流程所需的模型或阶段价格配置，暂时无法提交报价。你可以先编辑草稿或联系运营人员。
+                        制作队列可能尚未启动，或运营后台尚未完成该制作流程所需的模型与阶段价格配置，暂时无法提交报价。页面会自动重新检查；你也可以先编辑草稿、稍后刷新或联系运营人员。
                     </Callout>
                 ) : null}
 

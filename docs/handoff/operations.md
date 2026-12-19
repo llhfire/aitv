@@ -35,8 +35,9 @@
 | — | `CANVAS_STRICT_FAKE_IP_DOH=1` | 未设置 | 本机 Fake-IP 兼容开关；`-prod` 启动时明确拒绝，生产网络不得沿用。 |
 | — | `CANVAS_OFFICIAL_PLUGIN_DIR` | 按可执行文件位置探测 | 官方模型协议插件目录，须为含已构建 `*.beeftv-plugin` 归档的可读目录（由 `sh plugin-packages/build-packages.sh <PLUGIN_DIR>` 生成）；仅含源码子目录或目录不存在会使相关协议插件不可用。 |
 | — | `CREATIVE_MAX_CONCURRENT_UPLOADS` | 代码默认值 | 上传并发闸门（参见 `internal/creativepreview/media_api.go`）。 |
+| — | `CREATIVE_MAX_ACTIVE_ONECLICK_JOBS` | `5` | 每账号同时处于 `queued`/`running` 的一键制作任务上限（1–100；非法或越界回退默认）；超限确认报价/补跑返回 `429` 与 `Retry-After: 30`。 |
 
-以下**不是** `creative-preview` 参数：`deploy/docker-compose.prod.yml` 中的 `CANVAS_*`、`BEEFTV_AGENT_HOST_*`、`MEDIA_WORKER_API_URL` 面向 `cmd/server` 或预留编排，不会改变 `creative-preview` 的行为。
+以下需要区分：`deploy/docker-compose.prod.yml` 中的 `CANVAS_ALLOW_PRIVATE_UPSTREAMS`、`CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS`、`CANVAS_FFMPEG_PATH`、`CANVAS_FFPROBE_PATH`、`CREATIVE_MAX_ACTIVE_ONECLICK_JOBS` 会被 `creative-preview` 读取；`MEDIA_WORKER_API_URL` 仍是预留变量，当前不会被 `creative-preview` 消费；遗留的 `BEEFTV_AGENT_HOST_*` 不由 `creative-preview` 读取。
 
 启动示例（主机、端口、来源和根目录均为运行时可变占位符；不要把真实服务器地址、端口或私有路径写进公开文档）：
 
@@ -79,9 +80,9 @@ CANVAS_OFFICIAL_PLUGIN_DIR="<PLUGIN_DIR>" \
    任何备份或校验失败都应中止启动并保留现场；不能只复制 `.db` 主文件而遗漏 `-wal`/`-shm`，也不能用未备份的数据目录直接触发迁移。
 3. **核对运行前提与插件目录**：`<DATA_ROOT>` 绝对路径非符号链接且含 `creative-preview-v1` 标记；SQLite 模式 `accounts.sqlite`（及启用 TOS 时的 `media-import.sqlite`）存在；私有 TOS 文件权限不向组/其他开放；`<PLUGIN_DIR>` 存在且含已构建 `*.beeftv-plugin`（除非使用自动探测布局）；`<LIVE_DIST>` 为有效前端构建；`agent-host` 与 FFmpeg 能力按 1.1 核对。`<HOST>`、`<PORT>`、`<ORIGIN>` 按实际运行环境替换，且 `-origin` 必须与浏览器访问的协议、主机和端口一致；生产环境见 3.1 的 `-prod` 要求。
 4. **默认关闭 worker 启动**：示例不带 `-oneclick-worker`（或显式设为 `false`）。`-oneclick` 只挂载页面/API，不自动消费持久队列；需要消费时先用管理员接口/只读查询确认真实队列无意外任务、所有使用的阶段模型已验证且价格已配置，再单独开启 `-oneclick-worker`，或用 `cmd/media-worker` 队列模式独立消费。开启 worker 可能恢复既有队列并调用付费模型。
-5. **启动后复核**：确认进程监听与来源、管理员会话和工作区绑定正常，检查 `/api/oneclick/jobs/capabilities`、`/api/admin/tasks` 摘要与队列状态是否仍符合预期；不要以健康检查或页面可打开替代付费模型、SSE、素材与任务链路的真实验收。
+5. **启动后复核**：确认进程监听与来源，`GET /api/health/live` 返回 200 且 `GET /api/health/ready` 返回 200 与 `checks.database = true`（数据库异常时返回 503）；再确认管理员会话和工作区绑定正常，检查 `/api/oneclick/jobs/capabilities`、`/api/admin/tasks` 摘要与队列状态是否仍符合预期；不要以健康检查或页面可打开替代付费模型、SSE、素材与任务链路的真实验收。
 
-本机上一次预览实例使用了旧隔离工作区数据，启用 TOS 与 `-oneclick`，未开启 worker；其主机、端口、来源与根目录均按上面的运行时占位符处理，不在公开文档固化。切换数据目录或升级前仍必须先核对队列并备份。
+本机预览实例使用隔离工作区数据，启用 TOS、`-oneclick` 与 `-oneclick-worker`；若本机代理使用 Fake-IP/TUN DNS，须在非生产启动时显式设置 `CANVAS_STRICT_FAKE_IP_DOH=1`，否则严格公网链接校验会把 TOS 签名域名解析到的 Fake-IP 判定为保留地址并拒绝参考素材链接。主机、端口、来源与根目录均按上面的运行时占位符处理，不在公开文档固化。切换数据目录或升级前仍必须先核对队列并备份。
 
 ### 1.3 本机数据文件与主要目录
 
@@ -90,7 +91,7 @@ CANVAS_OFFICIAL_PLUGIN_DIR="<PLUGIN_DIR>" \
 | 路径 | 内容 | 备注 |
 | --- | --- | --- |
 | `.creative-preview-only` | 隔离标记 | 内容必须为 `creative-preview-v1\n`；缺失/不符拒绝启动。 |
-| `accounts.sqlite` | 账号、会话、组织/成员、邀请码、系统设置、审计、积分账本、模型渠道/目录/阶段/场景价格、外部接口加密配置、一键任务/步骤/报价/预算、带货项目与商品缓存 | SQLite 模式必需且须预先存在；PostgreSQL 模式下该文件不再使用（对应表在 PG 库）。 |
+| `accounts.sqlite` | 账号、会话、组织/成员、企业入驻申请、推广归属分配、邀请码、系统设置、审计、积分账本、模型渠道/目录/阶段/场景价格、外部接口加密配置、一键任务/步骤/报价/预算、带货项目与商品缓存 | SQLite 模式必需且须预先存在；PostgreSQL 模式下该文件不再使用（对应表在 PG 库）；启动自动迁移新增 `creative_enterprise_applications` 与 `creative_promotion_assignments`。 |
 | `media-import.sqlite` | 旧素材归档元数据与对象映射（`legacyimport`） | 指定 `-tos-env-file` 且非 PostgreSQL 模式时必需；PostgreSQL 模式下 `legacyimport` 表迁入 PG 库。 |
 | `canvas/open_ai_canvas.db` | BeefTV 画布文档数据库（画布、节点、文件夹、项目、画布历史）与 `canvas/` 下的画布工作区资源 | **即使使用 `-database-url` 仍为本地 SQLite**（`bootstrap.Open(ProfileServer, DataDir=<root>/canvas)` 未接入 PG）。 |
 | `canvas-tasks.sqlite` | 画布/带货生成任务（`canvasTaskRow`、SSE 文本草稿、输出、outcome、上游任务 ID） | SQLite 模式位于 `<DATA_ROOT>` 根；PostgreSQL 模式通过共享连接写入 PG 库（`opts.TaskDB = db`）。 |
@@ -106,7 +107,7 @@ PostgreSQL 模式下仍必须持久化并备份 `<DATA_ROOT>` 中的标记文件
 
 - 入口 HTML ≤ 1MB；首个 `type="module"` 脚本与所有 `rel="stylesheet"` 链接必须指向 `static/` 下的 `fs.ValidPath` 路径，且对应文件必须作为普通文件存在，否则启动失败（`画布界面入口或样式缺失` / `画布界面资源缺失`）。路径不得包含 `?`、`#`、反斜杠。
 - 服务端只为 `/static/`、`/fonts/`、`/icons/`、`/images/`、`/canvas/models/` 提供静态文件（GET/HEAD，单文件 ≤ 64MB），其余路径走受保护页面路由；页面 HTML 由服务端模板生成并下发随机 nonce 的 CSP（`script-src 'nonce-...' 'strict-dynamic' 'self'`、`connect-src 'self'`、`frame-ancestors 'none'`）。
-- 已认证的 SPA 页面路由包括 `/canvas`、`/canvas/:id`、`/studio/*`、`/tasks`、`/library`、`/archive`、`/assets`、`/admin/*` 等；未认证访问页面会 303 重定向到 `/`（登录/注册页）；非管理员访问 `/admin*`、`/operations` 返回 403。
+- 已认证的 SPA 页面路由包括 `/canvas`、`/canvas/:id`、`/studio/*`、`/tasks`、`/library`、`/credits`、`/promoter`、`/archive`、`/assets`、`/admin/*` 等；未认证访问页面会 303 重定向到 `/`（登录/注册页）；非管理员访问 `/admin*`、`/operations` 返回 403，非推广员访问 `/promoter` 返回 403。
 
 安全升级步骤（服务运行时不要清空或直接替换正在使用的 `-canvas-dist` 目录）：
 
@@ -176,8 +177,8 @@ cp -a "$DATA_ROOT/canvas" "$BACKUP_DIR/canvas"
 - `-prod` 会拒绝 `CREATIVE_ALLOW_LOOPBACK_MODELS=1` 与 `CANVAS_STRICT_FAKE_IP_DOH=1`，并将 Cookie 设为 HTTPS `Secure`；非生产模式才允许回环 HTTP 浏览器源。
 - 使用 `-database-url` 时账号/运营、一键队列与预算、带货、TOS 元数据、画布任务均在 PostgreSQL；画布文档库仍是本地 `<DATA_ROOT>/canvas/open_ai_canvas.db`，`.settings-key` 仍是 `<DATA_ROOT>/model-keys/.settings-key`。备份必须同时涵盖 PG 归档与 `<DATA_ROOT>`。
 - 生产必须由 HTTPS 反向代理终结 TLS（Caddy 配置见 `deploy/Caddyfile.prod`），只对外暴露 443/80；`-listen` 端口不要直接暴露公网。`-prod` 仅校验来源与环境，不替代理做 TLS。
-- **当前入口差异（重要）**：仓库内 `deploy/Dockerfile.api` 与 `deploy/docker-compose.prod.yml` 目前构建/启动的是 `cmd/server`，它**不挂载** `/admin/*`、`/api/admin/*`、`/api/commerce/*`、`/api/creative-tools/*` 等创意 SaaS 路由。这是仓库模板现状，不等同于线上生产入口的实际部署；不要仅凭现有 Compose 模板否定已部署的创意 SaaS/Sub2API 能力。若使用这些模板部署完整创意 SaaS，需要将编排的 API 镜像入口改为 `cmd/creative-preview`（并打包 `web/dist`、准备 `-root` 标记/持久卷、挂载 `<DATA_ROOT>/model-keys/.settings-key` 与 TOS 配置），或保留 `cmd/server` 仅作为原有 BeefTV 画布工作台。
-- **当前已知部署状态（历史交接信息，本次文档修改未做线上复核）**：此前 Sub2API 协议和生产 HTTPS 入口已经部署；产品口播、两镜短剧有成功生成记录，参考广告上游失败。最新时间线功能只存在于本地工作区源码，尚未部署到服务器入口，不能称其已完成线上验收。本机预览曾启用 TOS/一键制作且 worker 关闭；这不代表最新时间线已部署或已通过线上验收。
+- **仓库部署模板入口**：`deploy/Dockerfile.api` 与 `deploy/docker-compose.prod.yml` 已切换为 `cmd/creative-preview`（`-prod`、非回环 HTTPS `-origin`、PostgreSQL、Vite 构建产物与 `agent-host` 打包、`/data` 持久卷与 `.creative-preview-only` 标记、只读挂载 `/data/model-keys/.settings-key`、入口脚本生成 0600 TOS 私有配置文件、`/api/health/live` 与 `/api/health/ready` 健康检查）；`deploy/creative-preview-entrypoint.sh` 负责参数组装。模板现状不等同于线上实际部署，也尚未在 Docker daemon 可用环境中完成镜像构建与容器联调；正式切换前须按 [`deploy/README.md`](../../deploy/README.md) 先备份、核对旧卷/旧密钥与队列状态，并在目标环境验证容器构建、健康检查、HTTPS/Caddy 转发、SSE 不缓冲与完整登录/任务流程。
+- **当前已知部署状态（2026-12-19 发布记录）**：阶段五与阶段六改动已提交推送并按 systemd 独立发布流程部署到目标环境：重启前已核对无活跃一键任务，备份 unit、旧二进制与四库 SQLite 快照且 `quick_check` 正常；新发布目录使用离线 Go 缓存编译 `cmd/creative-preview` 并包含新 `web/dist`，服务以 `-prod` 运行且一键 worker 已启用；本地与公开入口 `/api/health/live`、`/api/health/ready` 返回 200，公开 `/api/auth/config` 返回新登录方式与注册配置。部署后未做登录态全链路浏览器与真实付费上游验收；本机参考广告同步编辑在约 96 秒连接中断落为 `needs_attention` 的上游/网关读超时问题仍需运营核对，不能把基础冒烟等同于完整生产验收。仓库 `deploy/` Compose 模板仍未完成镜像构建与容器联调，当前线上不是通过该模板运行。
 
 ### 3.2 Media Worker 与许可证边界
 
@@ -191,7 +192,7 @@ cp -a "$DATA_ROOT/canvas" "$BACKUP_DIR/canvas"
 
 - 先停写（`caddy`/入口、`creative-preview`、`media-worker`），再执行 `pg_dump --format=custom` 并校验归档可读；同时备份 `<DATA_ROOT>`（`canvas/open_ai_canvas.db`、画布资源、`model-keys/.settings-key`、`agent-host-data/`）与 TOS 对象清单。
 - 恢复按「匹配版本代码镜像 + PG 归档 + 同一时间点 `<DATA_ROOT>` 密钥/文件 + TOS 对象」成对执行；不覆盖唯一故障现场。
-- `creative-preview` 的模型加密密钥期望位于 `<DATA_ROOT>/model-keys/.settings-key`；`cmd/server` 编排中的 `BEEFTV_SETTINGS_KEY_HOST_PATH` 挂载到 `/data/.settings-key`。切换入口到 `creative-preview` 时必须调整持久卷/挂载结构并先验证既有密文可解密，不能直接把「加密失败」当成重配模型即可解决。
+- `creative-preview` 的模型加密密钥位于 `<DATA_ROOT>/model-keys/.settings-key`；`deploy/docker-compose.prod.yml` 通过 `BEEFTV_SETTINGS_KEY_HOST_PATH` 只读挂载到 `/data/model-keys/.settings-key`。切换或迁移数据卷后必须先验证既有密文可解密，不能直接把「加密失败」当成重配模型即可解决。
 
 ## 4. 任务故障处理与恢复
 

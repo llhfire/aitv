@@ -42,7 +42,7 @@
 3. **没有仓库内置的 SQLite → PostgreSQL 数据搬运命令**：`-database-url` 只负责连接并在空库上自动建表/迁移结构；现有 `creative-*-import` 命令均为 SQLite 目标。已有 SQLite 数据若需保留，必须在目标环境用一次性迁移工具/脚本把对应表行导入 PG，覆盖范围与一致性由操作者负责；或者以全新 PG 库上线，通过管理员重新初始化账号、邀请码、模型与定价（会丢失旧账号/账本/任务历史，需业务确认）。
 4. **PG 模式下的文件/密钥约定**：`-root` 仍必填且需隔离标记；PostgreSQL 模式不再要求 `accounts.sqlite`，`media-import.sqlite`、`canvas-tasks.sqlite` 也不再使用（PG 下会通过同一库自动迁移旧归档相关表）；`creative-preview` 的 `-tos-env-file` 若提供必须是私有文件，未提供则不加载 TOS 素材服务，且 `-oneclick` 在 `creative-preview` 侧只接受该文件、不能以 `TOS_*` 环境变量替代（`backend/cmd/creative-preview/main.go`）；媒体加密密钥位置仍是 `<DATA_ROOT>/model-keys/.settings-key`（不是 `cmd/server` 的 `/data/.settings-key`）。独立 `media-worker` 的 TOS/keyDir 解析规则见 2.3，不要与 `creative-preview` 混用“必须项”。
 5. **不存在双写/在线同步**：切换是停写切换。迁移窗口内产生的数据必须在停写后重新导出/导入或明确舍弃。
-6. **本地源码与目标部署不是同一时点**：本轮工作区新增的时间线空白上传、助手 `directMedia` 等入口只在本地工作区，尚无证据已部署；较早的 Sub2API 显式视频协议、画布角色修复、模型绑定与生产 HTTPS 入口已在目标服务器部署并启用，并有实际运行记录。目标环境实际代码版本、阶段配置（含 `video_protocol`/`task_type_constraints`）与本地工作区可能有差异，切换/搬运前按目标环境核对；本文不记录具体主机、账号或环境细节。
+6. **本地源码与目标部署可能不是同一时点**：阶段五与阶段六改动已于 2026-12-19 提交推送并部署到目标环境（见 [validation.md](validation.md) 1.3），后续源码演进或运维调整仍可能造成差异；目标环境实际代码版本、阶段配置（含 `video_protocol`/`task_type_constraints`）、新增表（`creative_enterprise_applications`、`creative_promotion_assignments`）与本地工作区可能有差异，切换/搬运前按目标环境核对；本文不记录具体主机、账号或环境细节。
 
 ### 2.2 推荐步骤（停机切换）
 
@@ -62,7 +62,7 @@
 
 1. 先用 `creative-preview -database-url ... -root <DATA_ROOT_PG> -canvas-dist <...>` 在隔离目标启动一次（先不加 `-oneclick-worker`），让账号、组织、模型/定价、带货、画布任务等结构自动迁移完成；若加载 `-tos-env-file`，旧归档映射表也会在 PG 中建出。确认无错误日志后停止。
 2. 若需搬运旧 SQLite 数据，编写**一次性内部 ETL 工具**（不入主代码库长期保留，使用现有 GORM 模型/包结构或等价 SQL）把以下表按原 ID/外键完整导入空 PG 库，并保持语义一致：
-   - 账号、会话（可不迁会话，强制重新登录）、组织/成员、邀请码、系统设置、审计、积分账本、生成预留（`creative_accounts`、`creative_sessions`、`creative_organizations`、`creative_org_members`、`creative_invite_codes`、`creative_system_settings`、`creative_audits`、`creative_ledger`、`creative_generation_reservations` 等；密码哈希字段原样复制即可保留登录口令）。
+   - 账号、会话（可不迁会话，强制重新登录）、组织/成员、企业入驻申请、推广归属分配、邀请码、系统设置、审计、积分账本、生成预留（`creative_accounts`、`creative_sessions`、`creative_organizations`、`creative_org_members`、`creative_enterprise_applications`、`creative_promotion_assignments`、`creative_invite_codes`、`creative_system_settings`、`creative_audits`、`creative_ledger`、`creative_generation_reservations` 等；密码哈希字段原样复制即可保留登录口令）。账号 `role` 需保留 `user|admin|promoter`，否则推广员登录后会被拒绝访问 `/promoter` 且侧栏不显示推广工作台。
    - 模型渠道/平台模型/阶段路由/场景价格/外部接口配置（`creative_model_channels`、`creative_model_catalog`、`creative_stage_models`、`creative_stage_prices`、`creative_scenario_prices`、`creative_external_configs`；加密字段原样复制，依赖同一 `.settings-key`）。其中 `creative_stage_models` 必须保留 `task_type_constraints`（bool，默认 `false`）与 `video_protocol`（默认空；仅 `video_generate`/`video_edit` 可存 `sub2api`），并连同 `version`、`verified`、`endpoint`、`encrypted_key`、`updated_by` 原样复制；不能按旧表列重建或遗漏这两列，否则已声明的 Sub2API 阶段会退化为普通协议或失去任务类型约束（`backend/internal/creativestudio/model_stages.go`）。若目标库已有同阶段行，先核对版本冲突，不要静默覆盖较新配置。
    - 一键任务/步骤/报价与预算明细：`creative_oneclick_jobs`（`id/owner/key/kind/input/input_hash/status/stage/external_id/output/error/lease_token/lease_until/created_at/updated_at`）、`creative_oneclick_steps`（`job_id/name/owner/status/model/model_version/amount/reservation_id/external_id/resource_id/text_output/timestamps`）、`creative_oneclick_budget_quotes`（`id/owner/kind/input/total/status/job_id/expires_at`）与 `creative_oneclick_budget_lines`（`quote_id/name/stage/price/price_version/model/status`）、`creative_oneclick_events`（`id/job_id/owner/stage/status/external_id/message/created_at`）、`creative_oneclick_history_records`、`creative_oneclick_openai_results`、`creative_oneclick_hidden_jobs`。必须原样保留所有 `owner` 归属、`lease_token`/`lease_until`、状态（含 `inflight`/`reserved`/`settled`/`refunded`）、外部任务 ID、`reservation_id` 及与账号余额/积分账本的对应关系；不要清空或改写租约、归属字段来“修复”导入，也不要丢失步骤/事件/历史/隐藏记录（`backend/internal/oneclick/queue.go`、`executor.go`、`budget.go`、`hidden_jobs.go`）。**先让所有任务落终态再搬运**，不要搬入仍为 queued/running 的付费任务；若无法确认是否存在活跃租约，禁止启动 worker 消费导入记录，先人工核对上游与账本。
    - 带货项目与商品缓存（`commerce_projects`、`commerce_goods_cache`），如需要保留（保留 `owner_id` 与 `version`）。
@@ -74,7 +74,7 @@
 
 **步骤 4：目标环境验收与切换**
 
-1. 在隔离 PG 目标上按 [validation.md](validation.md) 与 [operations.md](operations.md) 完成冒烟：`/` 登录/注册策略、`/api/workspace/bootstrap`、`/api/web/model-config`、`/admin/*` 七个页面、画布读写、任务创建/取消/重试/取回、素材上传/读回、`/api/operations/metrics`（管理员 + workspace 头）。
+1. 在隔离 PG 目标上按 [validation.md](validation.md) 与 [operations.md](operations.md) 完成冒烟：`/` 登录/注册策略与企业入驻、`/api/workspace/bootstrap`、`/api/web/model-config`、`/admin/*` 八个页面、`/promoter` 与 `/credits`、画布读写、任务创建/取消/重试/取回、素材上传/读回、`/api/operations/metrics`（管理员 + workspace 头）。
 2. 使用 `-prod`（非回环 HTTPS `-origin`、拒绝 `CREATIVE_ALLOW_LOOPBACK_MODELS`/`CANVAS_STRICT_FAKE_IP_DOH`）验证生产入口；API 进程仅监听内网，由 Caddy HTTPS 反代；`.settings-key` 保持只读、私有。
 3. 如使用独立 `media-worker` 队列模式连接 PG，按 2.3 核对数据库、TOS 与 keyDir 解析：推荐显式传 `-key-dir <DATA_ROOT_PG>/model-keys`（或设置 `MEDIA_WORKER_KEY_DIR`）指向含 `.settings-key` 的目录，并验证能解密同一批模型密文；TOS 可用 `-tos-env-file`/`CREATIVE_TOS_ENV_FILE` 私有文件或完整 5 个 `TOS_*` 环境变量。独立 HTTP 模式需 `MEDIA_WORKER_TOKEN`，不要求数据库或 TOS 配置，注意当前 API 尚未调用其 `/v1/*`。
 4. 切换窗口：停止旧 SQLite 服务 → 冻结旧库 → 在旧库上执行最终增量（若无法增量，需停写后做最后一次全量搬运/校验）→ 启动新 PG 实例并摘除旧入口，禁止新旧两套同时写同一业务数据。切换后保留旧数据目录与旧密钥至少一个完整观察周期。
@@ -102,7 +102,7 @@
 - [ ] 已按 2.3 核对 `media-worker` 的数据库/TOS/keyDir 解析；PG 队列 worker 指向同一 `.settings-key`，未依赖临时目录或遗漏 `TOS_*` 完整变量。
 - [ ] 账号/账本/审计/任务/报价与预算/模型/定价/带货数据逐表核对，幂等与唯一键无冲突；管理员可登录。
 - [ ] 旧部署已完整备份并保留；新部署在 `-prod` 与备份恢复上验证通过。
-- [ ] 知道仓库内 `deploy/Dockerfile.api` 与 `deploy/docker-compose.prod.yml` 模板仍构建/启动 `cmd/server`，且 `MEDIA_WORKER_API_URL` 尚未被 API 消费；若目标环境已有另行维护的 `cmd/creative-preview` 部署（含已启用的 Sub2API 视频协议等），按实际入口/版本/参数核对并完成入口与媒体链路验收，不能仅凭仓库模板或本地工作区判断目标是否部署（见 [operations.md](operations.md) 与 [`deploy/README.md`](../../deploy/README.md)）。
+- [ ] 知道仓库内 `deploy/Dockerfile.api`、`deploy/creative-preview-entrypoint.sh` 与 `deploy/docker-compose.prod.yml` 模板已切换为构建/启动 `cmd/creative-preview`（含 `/api/health/live|ready` 探针），但 `MEDIA_WORKER_API_URL` 尚未被 API 消费；模板尚未在 Docker daemon 可用环境完成镜像构建与线上部署验证。若目标环境已有另行维护的 `cmd/creative-preview` 部署（含已启用的 Sub2API 视频协议等），按实际入口/版本/参数核对并完成入口与媒体链路验收，不能仅凭仓库模板或本地工作区判断目标是否部署（见 [operations.md](operations.md) 与 [`deploy/README.md`](../../deploy/README.md)）。
 
 ## 3. 两服务器接入与应用的通用拓扑（占位说明，不含真实环境）
 

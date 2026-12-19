@@ -6,7 +6,7 @@
 
 ### 1.0 历史交接基线（时点记录，未在本次全量复跑）
 
-下表为交接整理时留下的时点记录，**不代表当前工作区或最新时间线功能已全量通过**；本轮实现验证与本次文档修改说明见 1.1。真实付费模型、外网 TOS、目标服务器和最新时间线浏览器交互均未由本节证明。
+下表为交接整理时留下的时点记录，**不代表当前工作区或阶段五/阶段六功能已全量通过**；阶段六验证见 1.2。真实付费模型、外网 TOS、目标服务器与浏览器交互均未由本节证明。
 
 | 范围 | 历史时点记录 |
 | --- | --- |
@@ -47,13 +47,34 @@
 - **失败安全呈现与计费**：本地只保留白名单安全错误码/脱敏文案；`needs_attention` 保留预算 `reserved`/`inflight` 且不自动退款或重提；画布任务自身无积分账本。测试覆盖安全摘要与账面保留，不代表真实上游账单已核对。
 - **局部重绘蒙版、时间线上传与外部写入等最新前端改动**：本轮时间线上传定向测试 5/5 与相关定位/持久化定向测试通过；原有非浏览器定向记录包括蒙版 data URL 上传、画布外部写入 SSE 等。浏览器侧未完成合规的 WebMCP 验证（开发中违规使用 Playwright 且相关新建测试/工具已删除），因此不宣称完整浏览器/真机验收通过。
 
-### 1.2 当前本地运行与线上部署状态（已知信息，非本次在线验证）
+### 1.2 当次阶段六实现验证（本地时点，2026-12-18）
 
-- 本机 `creative-preview` 之前从旧隔离工作区数据启动过，启用 TOS 与 `-oneclick`，未开启 `-oneclick-worker`；主机、端口和根目录均为运行时配置，公开文档统一使用 `<HOST>`、`<PORT>`、`<ORIGIN>`、`<DATA_ROOT>` 等占位符，不记录机器地址或私有路径。启动前的备份、插件目录与真实队列核对流程见 [operations.md](operations.md) 1.2.1。
-- 按此前部署与交接记录，**Sub2API 协议和生产 HTTPS 入口已经部署**；产品口播、两镜短剧有成功生成记录，参考广告上游失败。以上均为历史时点记录，**本次文档修改未做线上复核**，也未登录或访问生产入口。**不能据此称最新时间线已部署或已完成线上验收**：最新时间线功能仅在本地工作区，尚未部署到服务器入口。仓库 `deploy/` 模板仍以 `cmd/server` 为 API 入口（见第 4 节），但模板现状不等同于线上实际入口，不能仅凭模板否定已部署的创意 SaaS/Sub2API 能力。
-- 本机曾启动预览，不代表本次文档修改完成了最新时间线的浏览器验证、真实模型/计费验证或生产部署验证。所有“已发布/已部署”结论均须以目标环境和实际运行结果重新核对。
+| 检查 | 结果 |
+| --- | --- |
+| 后端账号/推广/企业入驻/积分账本 | `cd backend && go test ./internal/creativestudio/... ./internal/commerce/...`：**通过**（含 `TestEnterpriseApplicationReviewProvisioning`、`TestPromoterRoleAndAssignmentIsolation`、积分流水用例）。 |
+| 后端创意预览 API | `go test ./internal/creativepreview/...`：新增 `TestEnterpriseApplicationAPIFlow`、`TestPromoterAPIRoleIsolation` 与既有注册/管理用例通过；原失败 `TestCanvasTaskMaskEditSendsImageAndMaskMultipartParts` 已修复（测试原用伪造 PNG 头导致合成解码失败，改为合法 PNG 输入/上游输出并校验合成结果可解码），定向复跑通过。 |
+| 健康探针与活跃任务配额 | `backend/internal/creativepreview/health_api_test.go` 的 `TestHealthProbesReportDatabaseReadiness` 与 `cd backend && go test ./internal/oneclick -count=1`（含新增 `TestConfirmEnforcesPerOwnerActiveJobLimit`、`TestResumeEnforcesActiveJobLimitWithoutDebiting`、`TestHTTPActiveJobLimitReturnsTooManyRequests`、`TestHTTPResumeReturnsTooManyRequestsAtActiveLimit`，并对配额用例跑 `-race`）：**通过**；`go vet ./internal/oneclick ./internal/creativepreview` 通过。 |
+| 后端全量测试 | `cd backend && go test ./...`：本分支相关包 **通过**（`internal/creativepreview`、`internal/creativestudio`、`internal/commerce`、`internal/oneclick`、`internal/tosassets`）；全量仍因既有本地环境前置失败（缺少已构建的官方 `plugin-packages/*.beeftv-plugin` 归档导致 `internal/protocol`、`internal/plugins`、`internal/modelcatalog`、`internal/generation` 等大量用例报「插件未安装」，以及 `internal/app`/`internal/handler`/`internal/editing` 的既有超时或环境失败），不能宣称后端全量通过。 |
+| 部署模板与入口脚本 | `sh -n deploy/creative-preview-entrypoint.sh`：**通过**；注入占位变量执行 `docker compose -f deploy/docker-compose.prod.yml config`：**通过**。Docker daemon 未运行，未执行镜像构建与容器启动。 |
+| 本机预览冒烟（重建后） | 重建本地隔离预览二进制并重启（未启用 `-oneclick-worker`），`GET /api/health/live` 与 `GET /api/health/ready` 均返回 HTTP 200 与 `checks.database = true`；浏览器刷新登录页后可见「企业入驻」标签、登录方式中手机验证码与微信扫码为「暂未开通」禁用态，点击「企业入驻」可打开申请表单；未做登录后的全页面截图验收。 |
+| 参考广告制作服务就绪修复 | 原因为本机预览重启时未带 `-oneclick-worker`，worker 未运行导致 `/api/oneclick/jobs/capabilities` 全 false；以 `-oneclick -oneclick-worker` 重启后能力恢复 `ad-reference=true` 等，浏览器刷新 `/studio/reference/new` 后「当前制作服务暂未就绪」消失、主按钮恢复可用。同时将能力不可用提示改为同时说明「制作队列尚未启动或模型/阶段价格未配置」，工作区 hook 在不可用期间每 10 秒及窗口重新聚焦时自动重查能力，`creative-preview` 启动日志显式打印 worker 是否启用。 |
+| 编辑原视频提交失败修复 | 本机任务在 `reference-edit` 步骤约 11.6 秒失败且仅显示「生成步骤失败，未计费步骤已退回」：实测原片探测通过（29 秒），但本机 Fake-IP DNS 将 TOS 域名解析为 `198.18.x.x`，`Seedance` 严格公网链接校验拒绝 TOS 签名素材链接，代码把它归为无详情的 `ErrDefiniteFailure`。已以 `CANVAS_STRICT_FAKE_IP_DOH=1` 重启本机预览，验证视频与参考图签名链接均通过严格校验；`seedance.go` 对素材读取/链接安全校验失败返回明确安全提示（不泄露签名 URL），新增 `TestSeedanceEditReportsUnsafeReferenceLink`；任务中心补跑后越过原先 11.6 秒失败点并进入 `submitting`，但约 96 秒时同步上游连接中断，任务按规则落为 `needs_attention`（无外部任务号，保留预占积分，UI 提示联系运营核对上游后再决定是否重提）；同一 `sub2api` 域名响应头为 `nginx`，需运营核对同步编辑路由的反向代理读超时是否达到至少 22 分钟，不能自动重复提交。 |
+| 前端定向测试 | `cd web && bun test test/creative-commerce.test.ts`：**13 pass / 0 fail**（145 expect）；`bun test test/creative-admin-console.test.ts test/beeftv-skill-marketplace.test.ts`：**20 pass / 0 fail**。 |
+| 前端全量测试 | 修复两处测试断言（管理路由数 7→8；旧源码测试路径改指向 `workspace-sidebar-nav-config.ts`）后重跑 `cd web && bun run test`：主套件 **3042 pass / 0 fail**（457 files），另含若干独立套件合计 **3114 pass / 1 fail**；唯一失败为既有浏览器测试 `test/asset-preview-loading.browser.test.ts` 启动 Chromium 时发现本机缺少 Playwright 缓存可执行文件，属运行环境缺失，未执行该浏览器用例。 |
+| 前端构建与 lint | `bun run build` 与 `bun run lint`：**通过**。 |
+| 门禁 | `node scripts/structure-budget.mjs`（将新增移动壳/任务提醒样式从 `02-workspace-shell.css` 迁至 `03-changelog-and-surfaces.css` 以满足 750 行拆分上限）、`node scripts/deadcode-budget.mjs`、`./scripts/audit-public-docs.sh`、`git diff --check`：**通过**。 |
+| 未验证 | 本地实现阶段未调用真实付费上游、未做登录后的全页面浏览器真机截图验收；2026-12-19 已部署到目标环境并完成基础冒烟（见 1.3），登录后的真实付费/全页面浏览器验收仍未完成。 |
 
-> 说明：旧记录中「`creative-preview` 仅能回环监听、无法公网部署」已过期。当前 `cmd/creative-preview` 已支持 `-prod`（非回环 HTTPS `-origin`、安全 Cookie、拒绝回环模型/Fake-IP 开关）与 `-database-url` PostgreSQL 模式；仓库 `deploy/` 现有生产模板仍以 `cmd/server` 为 API 入口，与已部署的生产 HTTPS 入口需分开核对。正式切换或新增部署前须按 [operations.md](operations.md) 与 [`deploy/README.md`](../../deploy/README.md) 完成入口对接和部署验证。
+阶段六覆盖范围（对应源码与上述测试）：移动 H5 壳/底部导航与带货阶段 4 桌面限定、登录/注册页企业入驻与登录方式占位、企业入驻审核与企业组织/邀请码开通、平台角色 `promoter` 与推广归属分配/推广员数据隔离、积分流水 `/credits`、带货脚本方案新字段与导出、任务异常提醒 `TaskAlertToast`。真实外部供应商（短信/微信/电商回调）本轮明确暂不接入，后续接入时须单独验收；生产部署仍须单独验收。
+
+### 1.3 当前本地运行与线上部署状态（2026-12-19 部署复核）
+
+- 本机 `creative-preview` 从旧隔离工作区数据启动，启用 TOS、`-oneclick` 与 `-oneclick-worker`，并为本机 Fake-IP DNS 设置 `CANVAS_STRICT_FAKE_IP_DOH=1`（仅本机非生产；`-prod` 会拒绝该开关）；主机、端口和根目录均为运行时配置，公开文档统一使用 `<HOST>`、`<PORT>`、`<ORIGIN>`、`<DATA_ROOT>` 等占位符，不记录机器地址或私有路径。启动前的备份、插件目录与真实队列核对流程见 [operations.md](operations.md) 1.2.1。
+- **2026-12-19 目标环境部署记录**：阶段五与阶段六改动已提交推送到分支 `feat/long-video-studio-admin-attention`，并按现有 systemd 发布流程更新到目标环境的新发布目录（服务仍以 `-prod` 监听本地并经由 HTTPS 入口对外，运行环境未启用本机 Fake-IP 或回环模型开关）。重启前以只读方式核对生产 SQLite：一键任务状态为 `cancelled=6 / completed=10 / failed=4`，无 `queued`/`running` 活跃任务；随后备份 systemd unit、旧二进制与 `accounts.sqlite`、`media-import.sqlite`、`canvas-tasks.sqlite`、`canvas/open_ai_canvas.db` 的 SQLite 在线快照，四库 `PRAGMA quick_check` 均为 `ok`。服务端使用离线缓存重新编译 `cmd/creative-preview` 并组装新发布目录（包含新 `web/dist`、`agent-host` 与 `plugin-packages`），切换 unit 后重启。
+- **部署后冒烟结果**：`systemctl is-active` 为 `active`，启动日志显示「一键制作队列 worker 已启用」；本地与公开 HTTPS 入口的 `GET /api/health/live`、`GET /api/health/ready` 均返回 HTTP 200，`ready` 返回 `checks.database=true`；公开 `GET /api/auth/config` 返回新字段（`enterpriseApplicationEnabled=true`、`loginMethods` 仅账号password为 `true`、`phoneSms=false`、`wechat=false`、`registrationMode=invite_only`）；未登录 `/api/admin/overview` 返回 401；公开 `/` 返回 200 登录页且静态资源可加载。运行时进程环境中未发现 `CANVAS_STRICT_FAKE_IP_DOH` 或 `CREATIVE_ALLOW_LOOPBACK_MODELS` 测试覆盖项。
+- **仍未验证**：部署后未用真实账号执行完整登录、后台/工坊页面浏览器真机验收、真实付费上游生成或生产字幕/FFmpeg 成片；此前本机参考广告编辑在同步上游约 96 秒连接中断并落为 `needs_attention` 的问题属于上游/网关侧待核对项，生产反向代理读超时也需在真实同步编辑时单独核对。仓库 `deploy/` Docker 模板仍未完成镜像构建/容器联调；当前线上运行的是 systemd 独立发布包，不是 Compose 模板。
+
+> 说明：旧记录中「`creative-preview` 仅能回环监听、无法公网部署」已过期。当前 `cmd/creative-preview` 已支持 `-prod`（非回环 HTTPS `-origin`、安全 Cookie、拒绝回环模型/Fake-IP 开关）与 `-database-url` PostgreSQL 模式，并新增 `/api/health/live`、`/api/health/ready` 探针；`deploy/Dockerfile.api`、`deploy/creative-preview-entrypoint.sh` 与 `deploy/docker-compose.prod.yml` 已切换为 `cmd/creative-preview` 入口并打包 `web/dist` 与 `agent-host`。本地 `docker compose ... config` 与入口脚本语法检查通过，但 Docker daemon 未运行，尚未执行镜像构建或容器启动；正式切换到 Compose 模板前仍须按 [operations.md](operations.md) 与 [`deploy/README.md`](../../deploy/README.md) 完成容器构建与联调验证。
 
 ## 2. 可重复检查命令（无付费）
 
@@ -128,7 +149,7 @@ node scripts/deadcode-budget.mjs
 ## 4. 上线前必须完成的外部事项
 
 1. **生产入口与部署对接**
-   - 仓库内 `deploy/Dockerfile.api` / `deploy/docker-compose.prod.yml` 仍启动 `cmd/server`，不包含 `/admin/*`、`/api/admin/*`、`/api/commerce/*`、`/api/creative-tools/*`。这是仓库模板现状，不等同于线上实际部署；此前 Sub2API 协议和生产 HTTPS 入口已经部署，本次文档修改未做线上复核。若使用这些模板交付完整创意 SaaS，需将生产入口切换到 `cmd/creative-preview`（或明确仅部署 `cmd/server` 的 BeefTV 能力），并调整镜像构建、`web/dist` 挂载、永久数据目录、`-root` 标记与 `.settings-key` 路径，验证 `-prod`、HTTPS、Caddy 转发与 SSE 不缓冲。**最新时间线功能尚未部署到生产入口，上线前需单独完成部署与线上验收。**
+   - 仓库 `deploy/Dockerfile.api` / `deploy/creative-preview-entrypoint.sh` / `deploy/docker-compose.prod.yml` 已切换到 `cmd/creative-preview`（`-prod`、PostgreSQL、`web/dist` 与 `agent-host` 打包、`/data` 持久卷标记、`.settings-key` 只读挂载、0600 TOS 配置文件、`/api/health/live|ready` 健康检查）。本地已完成 `docker compose config` 与 `sh -n` 检查，但 Docker daemon 未运行，**仓库 Compose 模板尚未实际构建镜像或启动容器**。阶段五与阶段六改动已于 2026-12-19 通过独立发布包部署到目标环境并完成 1.3 的基础冒烟；若后续切换为 Compose 部署，仍须在具备 Docker 的环境完成镜像构建与容器健康检查，并验证 `-prod`、HTTPS、Caddy 转发、SSE 不缓冲、既有数据卷/密钥可解密与完整登录/任务流程。
    - 明确 `MEDIA_WORKER_API_URL` 的取舍：当前 Go API 未调用独立 media-worker HTTP API，工具箱/带货 FFmpeg 在 API 进程内运行；若要在生产把转码/字幕重活隔离到 worker，需要先补齐客户端接入并验证，否则不要让编排中的 `media-worker` 造成「已生效」的误判。
 
 2. **外部凭据、模型与费用**
@@ -139,7 +160,7 @@ node scripts/deadcode-budget.mjs
 
 3. **真实环境功能与安全验收**
    - 生产 HTTPS 域名/DNS/证书、`-prod` 启动、Cookie Secure 属性、CORS/Origin、`X-Creative-Workspace-Id` 会话变化 409、跨站与禁用账号行为。
-   - 浏览器真机/真实网络完成：登录与注册（`invite_only` / `open` / `admin_only`）、邀请码核销与企业席位、管理员全页面、带货四阶段真实解析/脚本/分镜/渲染、工具箱四项能力与提示词广场、素材上传与读回、历史作品与画布恢复。
+   - 浏览器真机/真实网络完成：登录与注册（`invite_only` / `open` / `admin_only`）、企业入驻申请与审核开通、邀请码核销与企业席位、管理员全页面（含 `/admin/promotions` 与角色调整）、推广员 `/promoter` 数据隔离、`/credits` 流水、移动端 H5 底部导航与带货阶段 4 桌面提示、带货四阶段真实解析/脚本/分镜/渲染、工具箱四项能力与提示词广场、素材上传与读回、历史作品与画布恢复。
    - 原生视频生成与取回全链路：真实上游成功后产物落 TOS、可播放、刷新后仍在；服务重启后保留外部任务 ID 的「继续取回」不重复扣费；管理员取消/重试/预算 `inflight` 行为符合 [operations.md](operations.md)。
    - 备份与回滚演练：停写一致备份、`PRAGMA quick_check` / PostgreSQL `pg_dump` 校验、在隔离环境恢复数据库 + `.settings-key` + 画布 SQLite + TOS 对象，确认历史模型密文、账号、任务和画布可读；保留原现场不覆盖。
    - 兼容性：macOS 本机可能缺少 FFmpeg `libass` 导致带货字幕自动降级（`BurnedSubs=false`）；生产必须使用带 `subtitles` 滤镜与 Noto CJK 的镜像并通过字幕/拼接/转场实际成片验收。
@@ -161,4 +182,4 @@ node scripts/deadcode-budget.mjs
 - 当前仓库没有 WebMCP 产品路由、服务端宿主或前端入口；历史交接中的 WebMCP 记录只属于**隔离验收环境中的工具/浏览器自动化**：当时使用实验性接口并受 Modern Web Guidance / Origin Trial 类约束，仅安装在隔离副本中，不代表任何生产浏览器、普通用户环境或最新工作区已支持/通过。
 - 历史隔离 WebMCP 演练只覆盖打开旧画布、选择与交接、旧节点保留、新节点追加及 `video` 元素出现；**未验证实际解码播放帧、连续播放、音画同步或最新时间线交互**。最新时间线功能开发过程中曾使用 Playwright 验证，违反本项目 WebMCP 约束，相关新建 Playwright 测试与工具随后已删除；**WebMCP 未能验证最新时间线功能**。此前较早一次 `timeline-ui.browser.test.ts` 失败记录不是本轮最终结果且本次文档修改未复跑。因此不能宣称浏览器验证通过，也不能将隔离 WebMCP 结果外推到最新时间线、Sub2API 视频协议或生产入口。
 - 自动化与内置助手的当前正式路径是本地 `cmd/beeftv`（CLI/MCP）、`backend/internal/operations/` 操作注册与 `/api/assistant/*`，不是 WebMCP；新增能力须同步操作描述符与技能说明（见 [architecture.md](architecture.md) 与 `AGENTS.md`）。
-- 本文所有本地源码/定向测试结论仅针对当前工作区代码；服务器入口此前已部署的 Sub2API 协议与生产 HTTPS 入口，与本地尚未部署的最新时间线必须分开看待。本次文档修改未做线上复核；最新时间线上线前需在目标环境重新完成部署、模型、TOS、任务取回、计费与 WebMCP/浏览器验收，并保留真实运行记录。
+- 本文所有本地源码/定向测试结论仅针对当前工作区代码；服务器入口此前部署状态与本地阶段五/阶段六改动必须分开看待。本次文档修改未做线上复核；新改动上线前需在目标环境重新完成部署、模型、TOS、任务取回、计费与浏览器验收，并保留真实运行记录。

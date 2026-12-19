@@ -12,7 +12,9 @@ import {
     loadCanvasPage,
     loadCanvasProjectPage,
     loadCreatePage,
+    loadCreditsPage,
     loadPluginsPage,
+    loadPromoterPage,
     loadSkillsPage,
 } from "@/lib/workspace-route-modules";
 import { adminConsoleRoutes } from "@/pages/admin/admin-routes";
@@ -28,6 +30,8 @@ const StudioListPage = lazy(() => import("@/pages/creative/studio-list-page"));
 const StudioJobDetailPage = lazy(() => import("@/pages/creative/studio-job-detail-page"));
 const CreativeToolboxPage = lazy(() => import("@/pages/creative/creative-toolbox"));
 const CreativeTaskCenterPage = lazy(() => import("@/pages/creative/task-center"));
+const CreditsPage = lazy(loadCreditsPage);
+const PromoterPage = lazy(loadPromoterPage);
 const AssetsPage = lazy(loadAssetsPage);
 const CanvasPage = lazy(loadCanvasPage);
 const CanvasProjectPage = lazy(loadCanvasProjectPage);
@@ -137,6 +141,8 @@ export const router = createWorkspaceRouter([
             { path: "/studio/reference/:jobId", element: deferred(<StudioJobDetailPage kind="ad-reference" />) },
             { path: "/studio/tools", element: deferred(<CreativeToolboxPage />) },
             { path: "/library", element: deferred(<CreativeLibraryPage />) },
+            { path: "/credits", element: deferred(<CreditsPage />) },
+            { path: "/promoter", element: deferred(<PromoterPage />) },
             { path: "/archive", element: deferred(<CreativeArchivePage />) },
             { path: "/assets", element: deferred(<AssetsPage />) },
             { path: "/skills", element: deferred(<SkillsPage />) },

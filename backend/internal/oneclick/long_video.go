@@ -302,6 +302,9 @@ func (s *BudgetService) Resume(ctx context.Context, owner, jobID string) (*Job, 
 		if current.Kind != "ad-reference" || current.Status != "failed" {
 			return ErrConflict
 		}
+		if err := checkActiveJobLimit(tx, owner, current.ID); err != nil {
+			return err
+		}
 		var count int64
 		if err := tx.Model(&BudgetQuote{}).Where("job_id = ? AND owner = ? AND status = ?", current.ID, owner, "reserved").Count(&count).Error; err != nil {
 			return err

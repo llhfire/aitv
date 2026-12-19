@@ -7,17 +7,18 @@
 | 维度 | 个人账号 `accountType=personal` | 企业账号 `accountType=enterprise` |
 | --- | --- | --- |
 | 创建方式 | 自助注册（个人）、管理员后台创建 | 自助注册企业（填写 `companyName` 新建企业）、使用指定企业成员邀请码加入、管理员后台创建并新建/加入企业 |
-| 归属关系 | 仅账号自身 | 通过 `creative_org_members` 归属一个企业；账号主角色仍为 `user`/`admin`，企业内角色为 `org_owner` / `org_manager` / `org_member` |
+| 归属关系 | 仅账号自身 | 通过 `creative_org_members` 归属一个企业；账号平台角色为 `user`/`admin`/`promoter`，企业内角色为 `org_owner` / `org_manager` / `org_member` |
 | 积分 | 账号 `creative_accounts.credits` | 企业 `creative_organizations.credits` 共享池；成员还有 `monthlyQuota` / `monthlyUsed` |
 | 注册初始积分 | 新人默认体验积分或邀请码积分进入账号 `credits` | 新建企业时赠送积分进入**企业** `credits`；`org_member` 邀请加入时账号按规则持有赠送积分并写注册赠送流水 |
 
 账号约束：
 
-- 用户名先做 NFKC、转小写、去首尾空白，长度 3–64，不允许空白或控制字符，全局唯一；显示名 `displayName` 最长 80 字符；密码至少 12 字符、最长 512 字节，使用 PBKDF2-SHA256（600,000 轮、随机 16 字节盐）保存。
+- 用户名先做 NFKC、转小写、去首尾空白，长度 3–64，不允许空白或控制字符，全局唯一；显示名 `displayName` 最长 80 字符；密码至少 6 字符、最长 512 字节，使用 PBKDF2-SHA256（600,000 轮、随机 16 字节盐）保存。
 - 注册来源 `registerSource`：`self`（开放注册）、`invite_code`、`org_invite`、`admin_created`。
 - 账号状态：`disabled`（可带 `disabledReason` / `disabledAt`）。禁用、重置密码、踢下线会使现有会话立即失效；企业停用会吊销该企业全部成员及企业主的会话。
-- 平台角色只有 `admin` 与 `user`。当前没有公开接口把普通用户提权为管理员；首个管理员只能通过空库初始化或既有账号库恢复（见 [README.md](README.md)）。
+- 平台角色为 `admin`、`user`、`promoter`（推广员）。当前没有公开接口把普通用户提权为管理员；管理员在 `/admin/users` 的「调整平台角色」中调用 `POST /api/admin/users/:id/role` 修改其他账号角色（禁止修改自己的角色），写审计 `account_role_update`；首个管理员只能通过空库初始化或既有账号库恢复（见 [README.md](README.md)）。
 - 企业角色语义（UI 标签）：`org_owner` 企业主账号、`org_manager` 企业管理员、`org_member` 企业成员；企业主唯一，管理员把其他成员设为 `org_owner` 时原企业主自动降为 `org_manager` 并同步 `OwnerUserID`，不允许非企业主把当前企业主降级。
+- **企业入驻申请**（`creative_enterprise_applications`）：未登录用户可在登录/注册页「企业入驻」提交公司名称、联系人、联系电话、联系邮箱与说明；重复企业名称返回 409 `org_name_taken`，同公司已有待审核申请返回 409 `application_exists`；同 IP 受公开注册限流。管理员在 `/admin/orgs → 企业入驻申请` 查看列表、搜索与审核：通过时事务创建活跃企业（默认席位上限、联系人填写申请人）、生成 `org_member` 邀请码（`maxUses=seatLimit`）并写审计 `enterprise_application_review`；申请人再凭邀请码注册加入该企业。驳回只更新状态与审核备注，不创建组织或邀请码；重复审核返回 409。
 
 ### 企业去重与席位
 
@@ -29,6 +30,7 @@
 ## 2. 积分、预算与额度（现状边界）
 
 - **积分账本**：`creative_ledger` 记录每次变动（`account_id`、`actor_id`、`delta`、`reason`、`created_at`）；个人扣费/充值与补发都写账本，企业池使用虚拟账本账号 `org:<orgId>`。管理员调整账号或企业积分必须携带非空原因与 8–64 位幂等 `operationId`，重复提交相同操作不会二次加扣，参数不一致返回冲突。
+- **用户自助积分流水**：`GET /api/credits/ledger?page=&pageSize=` 只返回当前登录账号自己的分页流水与当前余额，不接受目标账号参数；前端入口 `/credits`（侧栏「积分流水」）。企业池流水不在个人视图展示。
 - **注册赠送**：`register_bonus`（ID `register-bonus:<userId>`），优先使用邀请码上的 `bonusCredits`（当它大于 0），否则使用全局注册策略 `defaultBonusCredits`（默认 0）；企业主注册时赠送积分加在企业 `credits` 上。
 - **一键制作报价/预算**：`POST /api/oneclick/jobs/quotes` 生成冻结报价，`POST .../quotes/:id/confirm` 时在事务内从任务所有者个人 `creative_accounts.credits` 扣除报价总额并写流水 `generation_budget`（ID `budget-debit:<quoteId>`）；worker 各阶段按明确结果结算，失败/确定未提交步骤退款（`generation_budget_refund`）。任务存在 `inflight` 上游步骤时管理员不能取消，返回 409 `budget_inflight`。
 - **企业共享池与成员配额**：`creative_organizations.credits`、`discountBps`、`concurrencyLimit` 与 `creative_org_members.monthlyQuota` / `monthlyUsed` 目前由运营后台维护并在分析/用户详情中展示；**当前一键制作确认扣费仍扣任务所有者账号积分，组织池与成员月度配额尚未接入自动扣减**。画布单步任务与带货工作台请求当前也未实现逐次积分扣减。
@@ -45,18 +47,18 @@
 | `defaultOrgSeatLimit` | `10` | 新建企业默认席位上限 1–10000 |
 | `creditYuanRate` | `10` | 积分汇率（1 元 = N 积分），1–100000，用于定价毛利率与分析 |
 
-公开接口 `GET /api/auth/config` 返回 `registrationMode` 与 `defaultBonusCredits`；`POST /api/auth/register` 接受 `accountType`（`personal`/`enterprise`）、`username`、`password`、`inviteCode`、`companyName`、`displayName`。注册按 IP 限流 30 次 / 10 分钟（最多跟踪 4096 个 IP，转发头仅在直连对端为回环/私网代理时采信）。错误映射：403 `registration_closed`、400 `invite_code_invalid`、409 `org_name_taken` / `username_taken` / `org_seat_limit`、400 `invalid_input`、409 `conflict`、429 `rate_limited`。`admin_only` 下即使携带邀请码也拒绝自助注册。
+公开接口 `GET /api/auth/config` 返回 `registrationMode`、`defaultBonusCredits`、`enterpriseApplicationEnabled` 与 `loginMethods`（当前 `account` 为 true，`phoneSms` / `wechat` 为 false，表示外部供应商尚未接入的诚实占位）；`POST /api/auth/register` 接受 `accountType`（`personal`/`enterprise`）、`username`、`password`、`inviteCode`、`companyName`、`displayName`；`POST /api/auth/enterprise-applications`（及无 JS `/form/enterprise-application`）提交企业入驻申请。注册与入驻申请均按 IP 限流 30 次 / 10 分钟（最多跟踪 4096 个 IP，转发头仅在直连对端为回环/私网代理时采信）。注册错误映射：403 `registration_closed`、400 `invite_code_invalid`、409 `org_name_taken` / `username_taken` / `org_seat_limit`、400 `invalid_input`、409 `conflict`、429 `rate_limited`。`admin_only` 下即使携带邀请码也拒绝自助注册。
 
 邀请码（`creative_invite_codes`）：
 
 - 代码格式 `AITV-XXXX-XXXX`（去除易混淆字符的大写字母数字），一次可批量生成 1–50 个；`maxUses` 默认 1，范围 1–100000；每用一次 `usedCount++`。
 - `kind`：`any` 通用、`personal` 仅个人账号、`enterprise` 仅企业主注册、`org_member` 指定企业成员（必须绑定一个 `active` 企业，注册时校验企业状态与席位，加入后角色 `org_member`、账号类型自动置为 `enterprise`）；`org_member` 邀请码注册来源记为 `org_invite`，其余为 `invite_code`。
 - 可选 `bonusCredits`（>0 时覆盖全局新人积分）、`expiresAt`（创建时必须晚于当前时间；后台按 1–3650 天换算）、`note`（≤200 字符）；后台可停用/启用，但不会删除历史邀请码。
-- 前台登录/注册页为服务端渲染 HTML（`backend/internal/creativepreview/ui/`）：登录/注册两个标签；`invite_only` 显示必填邀请码、`open` 显示可选邀请码、`admin_only` 隐藏；注册类型选企业时显示公司名。React 端在 `web/src/services/api/creative-admin.ts` 提供 `getPublicAuthConfig` / `registerAccount`。
+- 前台登录/注册页为服务端渲染 HTML（`backend/internal/creativepreview/ui/`）：登录/注册/企业入驻三个标签；`invite_only` 显示必填邀请码、`open` 显示可选邀请码、`admin_only` 隐藏；注册类型选企业时显示公司名。登录面板提供账号password、手机短信验证码、微信扫码三个方式标签，后两者目前禁用并显示「暂未开通」。React 端在 `web/src/services/api/creative-admin.ts` 提供 `getPublicAuthConfig` / `registerAccount` / `submitEnterpriseApplication`。
 
 ## 4. 运营管理后台 `/admin/*`
 
-独立全屏控制台（不套工作区侧栏），固定 228px 左侧栏，七个页面：**数据分析、用户管理、企业与邀请码、定价管理、任务监控、模型配置、审计日志**；底部「返回创作工作台」跳转 `/canvas`。`/operations` 重定向 `/admin`，`/admin` 默认重定向 `/admin/analytics`。
+独立全屏控制台（不套工作区侧栏），固定 228px 左侧栏，八个页面：**数据分析、用户管理、企业与邀请码、定价管理、推广归属分配、任务监控、模型配置、审计日志**；底部「返回创作工作台」跳转 `/canvas`。`/operations` 重定向 `/admin`，`/admin` 默认重定向 `/admin/analytics`。
 
 接口与页面共用服务端保护：`/api/admin/*` 必须已登录、`role=admin` 且非禁用；写请求校验同源 Origin；除 `/api/admin/analytics/export`（CSV 下载仅校验会话/管理员）外，还要求 `X-Creative-Workspace-Id == actor.ID`。非管理员返回 403 `forbidden`。页面端还会对 403 展示「无权限」提示，但不能替代服务端校验。
 
@@ -70,13 +72,14 @@
 ### 4.2 用户管理 `/admin/users`
 
 - 列表：`GET /api/admin/users` 支持 `query`、`accountType`、`status`、`orgId`、`page`、`pageSize`（SQL 过滤 + 分页）；列展示账号/显示名、角色、类型、所属企业及企业角色、积分、注册来源、状态、最近登录时间/IP、创建时间。
-- 新建：`POST /api/admin/users`（个人 / 新建企业主 / 加入既有企业），可设平台角色 `user|admin` 与初始积分（服务端生成幂等 `operationId`，写账本与审计 `admin_create_account`）。
+- 新建：`POST /api/admin/users`（个人 / 新建企业主 / 加入既有企业），可设平台角色 `user|promoter|admin` 与初始积分（服务端生成幂等 `operationId`，写账本与审计 `admin_create_account`）。列表/查询支持 `role` 过滤。
 - 详情：`GET /api/admin/users/:id` 返回账号信息、企业成员关系（含月度配额/已用）、当前活跃会话数、最近账本流水。
 - 操作（均需填写原因或由弹窗确认并写审计）：
   - `POST /api/admin/users/:id/status` `{disabled, reason}` 禁用/启用（`account_disable`/`account_enable`）；
   - `POST /api/admin/users/:id/reset-password` `{password}` 重置密码并使旧会话失效（`account_password_reset`）；
   - `POST /api/admin/users/:id/kick` 踢下线全部会话（`account_sessions_revoke`）；
-  - `POST /api/admin/users/:id/credits` `{delta, reason, operationId}` 调整个人积分（`adjust_credits`）。
+  - `POST /api/admin/users/:id/credits` `{delta, reason, operationId}` 调整个人积分（`adjust_credits`）；
+  - `POST /api/admin/users/:id/role` `{role}` 调整平台角色为 `user|promoter|admin`（禁止修改自己，写审计 `account_role_update`）。
 
 ### 4.3 企业与邀请码 `/admin/orgs`
 
@@ -84,6 +87,12 @@
 - 页签「公司企业列表」：分页筛选企业，查看成员数/席位、共享积分、折扣、并发上限、联系人/企业主；操作包括编辑企业信息（名称、状态 `active|suspended`、席位、折扣 `discountBps` 1000–10000、并发上限 1–100、联系人；`org_update`）、调整企业积分（`org_credit_adjust`）、管理成员。
 - 成员管理：`GET/POST /api/admin/orgs/:id/members`、`PUT /api/admin/orgs/:id/members/:userId`；可添加已有启用账号为成员并设企业角色与月度配额（`org_member_add`）、修改角色/配额/启用状态（`org_member_update`）；加入时账号类型更新为 `enterprise` 并检查活跃成员未超过席位。
 - 页签「邀请码管理」：分页列表、过滤/查询、状态启停、批量生成弹窗（类型、指定企业、数量、每码可用次数、赠送积分、有效天数、备注；生成后支持一键复制全部，`invite_code_create` / `invite_code_update`）。
+- 页签「企业入驻申请」：`GET /api/admin/enterprise-applications?status=&query=&page=&pageSize=` 分页查询；`POST /api/admin/enterprise-applications/:id/review` `{decision: "approve"|"reject", note}` 审核。通过后弹窗直接展示新企业邀请码与复制按钮，并提示申请人选择「企业团队」+ 邀请码注册；已处理申请不可重复审核（409）。
+
+### 4.3.1 推广员工作台与推广归属分配
+
+- 管理员 `/admin/promotions`：`GET/POST /api/admin/promotions/assignments`、`DELETE /api/admin/promotions/assignments/:id`。列表按推广员、关键词 SQL 过滤与分页；创建时校验目标账号为启用状态的 `promoter`，同一推广员与商品不可重复分配（409），记录 `promotion_assign` / `promotion_unassign` 审计。
+- 推广员 `/promoter`：仅 `role=promoter` 可访问；页面调用 `GET /api/promoter/assignments`（我的推广商品、关联项目数、关联视频数）与 `GET /api/promoter/stats`。服务端固定使用会话账号 ID，忽略任何查询参数中的推广员身份；关联项目/视频仅统计 `commerce_projects.owner_id = 当前推广员` 且 `product_id` 属于已分配商品的项目（视频数为项目 `outputs` JSON 数组长度）。电商线索/订单/GMV 尚未接入回调，统计固定返回 `leadCount: 0`、`orderCount: 0`、`gmvFen: 0`、`attributionStatus: "pending_integration"`，不伪造成交数据。
 
 ### 4.4 定价管理 `/admin/pricing`
 
@@ -119,7 +128,7 @@
    - **HTTP API**：`GET /api/admin/models-center` 的阶段项实际返回 `taskTypeConstraints` 与 `videoProtocol`（未声明时 `videoProtocol` 为 `null`，阶段其它字段同前）。`POST /api/admin/models-center/stages/bind` 接受可选 `taskTypeConstraints`（bool）与 `videoProtocol`（`string|null`）；传 `null` 或省略均视为未提供。只有未传 `catalogModelId` 的**手工绑定**分支会把这两个字段传给 `SaveStageModel`；传 `catalogModelId` 的目录绑定分支会忽略它们（`BindCatalogModelToStage`）。CLI `backend/cmd/creative-stage-model/` 支持 `-task-type-constraints` 与 `-video-protocol`（只有显式传参才写入），但它只写隔离 SQLite 根目录，不能直接操作 PostgreSQL 生产库。
    - **同绑定保留、更换重置**：省略 `taskTypeConstraints`/`videoProtocol` 时，仅当「同阶段、同模型 ID、同规范化端点」的同一绑定才沿用旧值（旧绑定声明 `sub2api` 时按提升 `/api/v3` 后的端点比较）；更换模型或端点且未显式传值时，`task_type_constraints` 重置为 `false`、`video_protocol` 重置为空串（回退到非 sub2api 旧行为）；显式传 `videoProtocol: ""` 立即清除声明，显式传 `taskTypeConstraints: false` 清除约束声明。按目录模型绑定时只在目录模型 ID 与端点等价时保留旧声明，换绑定同样重置。仅当显式声明或同绑定保留 `sub2api` 时，已验证的裸站点根才提升为 `/api/v3`，已有自定义反代路径保持不变；每次保存仍递增 `version` 并把 `verified` 置为待验证/继承状态（见上）。
    - **实际前端限制**：React `/admin/models` 的「业务阶段路由」表格与绑定弹窗（`admin-models-stages-tab.tsx`、`web/src/services/api/creative-admin.ts`）目前**不显示也不提交** `taskTypeConstraints` 或 `videoProtocol`，手工表单只有模型名、Endpoint、API Key，目录表单只有目录模型选择。因此：① 在 UI 中保持同模型同端点重新保存，可以沿用既有声明；② UI 无法新建 `sub2api` 声明或 `taskTypeConstraints=true`，也无法在界面上查看当前值；③ 在 UI 中更换模型或端点会按上述规则把两项重置，之后必须直接调用管理 API（传手工绑定字段）重新声明；④ 既有声明在 UI 不显示并不代表后端不生效，后端始终按数据库值执行，运营调整前应先通过 API/数据库核对当前值。
-   - **目标部署口径**：Sub2API 显式视频协议等较早改动已在目标服务器部署/启用并有实际运行记录；时间线空白上传等本轮新入口只在本地工作区。具体阶段当前是否带 `video_protocol`/`task_type_constraints` 应以目标环境 API 或数据库为准，不能仅凭本地工作区或页面表单推断。
+   - **目标部署口径**：阶段五与阶段六改动目前位于本地分支；具体阶段当前是否带 `video_protocol`/`task_type_constraints` 应以目标环境 API 或数据库为准，不能仅凭本地工作区或页面表单推断。
 4. **外部数据接口**：配置 TikHub（抖音视频/挂车解析，默认端点 `https://api.tikhub.io`，环境变量回退 `TIKHUB_TOKEN`）与 JustOneAPI（抖音商品 SKU 详情，默认端点 `https://api.justoneapi.com`，环境变量回退 `JUSTONE_TOKEN`）的端点与 Token；Token 服务端加密保存，数据库配置优先于环境变量，接口只返回 `hasKey` 与来源 `db`/`env`。
 
 > 兼容旧入口：`/admin/models?legacy=1` 仍可打开旧 HTML 模型表单，POST 同样走保存/验证/调价/外部配置逻辑；日常管理以 React `/admin/models` 为准。
@@ -127,7 +136,7 @@
 ### 4.7 审计日志 `/admin/audits`
 
 - `GET /api/admin/audits?action=&query=&page=&pageSize=` 分页查询，展示时间、操作者、动作、目标、详情；`action` 过滤与查询在 SQL 层完成，记录中的目标会尽量映射为用户名/企业名等可读信息。
-- 已接入的主要动作：`register_account`、`admin_create_account`、`account_disable`/`account_enable`、`account_password_reset`、`account_sessions_revoke`、`adjust_credits`、`org_update`、`org_credit_adjust`、`org_member_add`、`org_member_update`、`invite_code_create`、`invite_code_update`、`system_settings_update`、`scenario_price_save`、`model_stage_price`、`model_channel_save`/`model_channel_delete`、`catalog_model_save`/`catalog_model_delete`、`model_stage_save`/`model_stage_bind`/`model_stage_verify`、`external_config_save`、`admin_task_recover`/`admin_task_cancel`/`admin_task_retry`。
+- 已接入的主要动作：`register_account`、`admin_create_account`、`account_role_update`、`account_disable`/`account_enable`、`account_password_reset`、`account_sessions_revoke`、`adjust_credits`、`org_update`、`org_credit_adjust`、`org_member_add`、`org_member_update`、`invite_code_create`、`invite_code_update`、`enterprise_application_submit`/`enterprise_application_review`、`promotion_assign`/`promotion_unassign`、`system_settings_update`、`scenario_price_save`、`model_stage_price`、`model_channel_save`/`model_channel_delete`、`catalog_model_save`/`catalog_model_delete`、`model_stage_save`/`model_stage_bind`/`model_stage_verify`、`external_config_save`、`admin_task_recover`/`admin_task_cancel`/`admin_task_retry`。
 - 审计详情不写入上游密钥明文、签名 URL 或原始敏感载荷；模型密钥仅以密文保存在各自业务表。
 
 ## 5. 前台模型隔离（锁死规则）

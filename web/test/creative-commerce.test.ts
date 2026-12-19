@@ -13,6 +13,7 @@ import { CREATIVE_COMMERCE_PATHS, creativeCommerceRoutes } from "../src/pages/cr
 import { summarizeEDLStats } from "../src/pages/creative/commerce-timeline-bridge";
 import {
     buildScriptMarkdown,
+    buildScriptPlainText,
     buildVersionTeleprompterScript,
     collectHookCandidates,
     deriveCommerceStage,
@@ -172,6 +173,8 @@ const VERSION_B: CommerceScriptVersion = {
 };
 
 const SCRIPT_PLAN: CommerceScriptPlan = {
+    summary: "商品文档强调控油持妆、自然不卡粉与 59 元到手价。",
+    oralScript: "油皮姐妹别划走，这瓶粉底液上脸哑光不卡粉，通勤一整天也不脱妆，现在下单只要 59 元。",
     strategySummary: "围绕通勤油皮痛点做多角度测试。",
     shootPrep: {
         scene: "窗边自然光梳妆台",
@@ -182,6 +185,8 @@ const SCRIPT_PLAN: CommerceScriptPlan = {
         props: ["粉底液正装", "定妆喷雾", "吸油纸"],
     },
     complianceTips: ["避免使用「最持妆」「根治」等绝对化用语"],
+    publishCopies: ["油皮通勤底妆救星", "12 小时持妆实测", "上脸哑光不卡粉", "59 元到手太划算", "通勤党闭眼入"],
+    topics: { required: ["#油皮底妆"], optional: ["#粉底液测评", "#通勤妆容"] },
     versions: [VERSION_A, VERSION_B],
 };
 
@@ -570,6 +575,19 @@ describe("阶段数据推导与交互状态", () => {
         expect(markdown).toContain("版本B反差开场口播");
         expect(markdown).toContain("窗边自然光梳妆台");
         expect(markdown).toContain("避免使用「最持妆」「根治」等绝对化用语");
+        expect(markdown).toContain("## 文档总结");
+        expect(markdown).toContain("油皮姐妹别划走");
+        expect(markdown).toContain("## 发布文案");
+        expect(markdown).toContain("油皮通勤底妆救星");
+        expect(markdown).toContain("必带：#油皮底妆");
+
+        const plain = buildScriptPlainText(SCRIPT_PLAN, VERSION_B);
+        expect(plain).toContain("【一段式口播稿】");
+        expect(plain).toContain("油皮姐妹别划走");
+        expect(plain).toContain("【发布文案】");
+        expect(plain).toContain("5. 通勤党闭眼入");
+        expect(plain).toContain("必带：#油皮底妆");
+        expect(plain).not.toContain("## ");
     });
 
     test("镜头排序、钩子候选收集与合并同步保留本地编辑", () => {
@@ -695,6 +713,15 @@ describe("四阶段界面渲染", () => {
         expect(html).toContain("复制打印版脚本");
         expect(html).toContain("打开全屏提词器");
         expect(html).toContain("选定该版本并进入镜头编排");
+        expect(html).toContain("文档摘要");
+        expect(html).toContain("一段式口播稿");
+        expect(html).toContain("油皮姐妹别划走");
+        expect(html).toContain("发布文案与话题");
+        expect(html).toContain("油皮通勤底妆救星");
+        expect(html).toContain("#油皮底妆");
+        expect(html).toContain("一键复制全文");
+        expect(html).toContain("导出 TXT");
+        expect(html).toContain("导出 Markdown");
     });
 
     test("阶段 3 展示四段分组、AI 钩子建议与候选素材托盘状态", () => {

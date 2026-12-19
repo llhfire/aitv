@@ -271,6 +271,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	w = tracked
 	w.Header().Set("Cache-Control", "no-store")
+	if s.serveHealth(w, r) {
+		return
+	}
 	if r.Host != s.host {
 		http.Error(w, "invalid host", http.StatusForbidden)
 		return
@@ -279,6 +282,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.serveAuthAPI(w, r) {
+		return
+	}
+	if s.serveCreditsLedger(w, r) {
+		return
+	}
+	if s.servePromoterAPI(w, r) {
 		return
 	}
 	if s.serveAdminAPI(w, r) {

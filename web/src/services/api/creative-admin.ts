@@ -18,6 +18,7 @@ function compactQuery(params: Record<string, string | number | undefined>) {
 
 export type RegistrationMode = "invite_only" | "open" | "admin_only";
 export type AdminAccountType = "personal" | "enterprise";
+export type AdminAccountRole = "admin" | "user" | "promoter";
 export type AdminOrgRole = "org_owner" | "org_manager" | "org_member";
 export type AdminTaskSource = "canvas" | "oneclick" | "commerce";
 export type AdminTaskStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "needs_attention";
@@ -31,6 +32,12 @@ export type AdminBillingUnit = "per_call" | "per_sec" | "per_min";
 export type PublicAuthConfig = {
     registrationMode: RegistrationMode;
     defaultBonusCredits: number;
+    enterpriseApplicationEnabled?: boolean;
+    loginMethods?: {
+        password?: boolean;
+        phoneSms?: boolean;
+        wechat?: boolean;
+    };
 };
 
 export type RegisterPayload = {
@@ -57,13 +64,92 @@ export function registerAccount(payload: RegisterPayload, signal?: AbortSignal) 
     return http.post<RegisterResult>(`${AUTH_BASE}/register`, payload, { signal });
 }
 
+export type EnterpriseApplicationPayload = {
+    companyName: string;
+    contactName: string;
+    contactPhone: string;
+    contactEmail?: string;
+    note?: string;
+};
+
+export type EnterpriseApplicationResult = {
+    id: string;
+    companyName: string;
+    status: "pending";
+    createdAt: string;
+};
+
+export type AdminEnterpriseApplication = {
+    id: string;
+    companyName: string;
+    contactName: string;
+    contactPhone: string;
+    contactEmail: string;
+    note: string;
+    status: "pending" | "approved" | "rejected";
+    reviewNote: string;
+    reviewedBy: string;
+    reviewedAt?: string;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type AdminEnterpriseApplicationListParams = {
+    status?: string;
+    query?: string;
+    page?: number;
+    pageSize?: number;
+};
+
+export type AdminEnterpriseApplicationReviewResult = {
+    application: AdminEnterpriseApplication;
+    organization?: AdminOrganization;
+    inviteCode?: {
+        code: string;
+        kind: string;
+        orgId: string;
+        maxUses: number;
+        usedCount: number;
+        note: string;
+        createdAt: string;
+    };
+};
+
+export function submitEnterpriseApplication(payload: EnterpriseApplicationPayload, signal?: AbortSignal) {
+    return http.post<EnterpriseApplicationResult>(`${AUTH_BASE}/enterprise-applications`, payload, { signal });
+}
+
+export function listAdminEnterpriseApplications(params: AdminEnterpriseApplicationListParams = {}, signal?: AbortSignal) {
+    return http.get<{ applications: AdminEnterpriseApplication[]; total: number; page: number }>(adminPath("enterprise-applications"), {
+        params: compactQuery({
+            status: params.status,
+            query: params.query,
+            page: params.page,
+            pageSize: params.pageSize,
+        }),
+        signal,
+    });
+}
+
+export function reviewAdminEnterpriseApplication(
+    applicationId: string,
+    payload: { decision: "approve" | "reject"; note?: string },
+    signal?: AbortSignal,
+) {
+    return http.post<AdminEnterpriseApplicationReviewResult>(
+        adminPath("enterprise-applications", applicationId, "review"),
+        payload,
+        { signal },
+    );
+}
+
 /** ---------- 用户与企业组织管理 ---------- */
 
 export type AdminAccountItem = {
     id: string;
     username: string;
     displayName: string;
-    role: "admin" | "user";
+    role: AdminAccountRole;
     accountType: AdminAccountType;
     registerSource: string;
     disabled: boolean;
@@ -163,6 +249,7 @@ export type AdminUserListParams = {
     query?: string;
     accountType?: string;
     status?: string;
+    role?: string;
     orgId?: string;
     page?: number;
     pageSize?: number;
@@ -177,7 +264,7 @@ export type AdminUserListResult = {
 export type AdminCreateUserPayload = {
     username: string;
     password: string;
-    role?: "user" | "admin";
+    role?: AdminAccountRole;
     accountType: AdminAccountType;
     displayName?: string;
     companyName?: string;
@@ -246,6 +333,7 @@ export function listAdminUsers(params: AdminUserListParams = {}, signal?: AbortS
             query: params.query,
             accountType: params.accountType,
             status: params.status,
+            role: params.role,
             orgId: params.orgId,
             page: params.page,
             pageSize: params.pageSize,
@@ -276,6 +364,71 @@ export function kickAdminUserSessions(userId: string, signal?: AbortSignal) {
 
 export function adjustAdminUserCredits(userId: string, payload: AdminCreditAdjustPayload, signal?: AbortSignal) {
     return http.post<AdminAccountItem>(adminPath("users", userId, "credits"), payload, { signal });
+}
+
+export function setAdminUserRole(userId: string, payload: { role: AdminAccountRole }, signal?: AbortSignal) {
+    return http.post<{ account: AdminAccountItem; user: AdminAccountItem }>(adminPath("users", userId, "role"), payload, { signal });
+}
+
+/** ---------- 推广归属分配 ---------- */
+
+export type AdminPromotionAssignment = {
+    id: string;
+    promoterUserId: string;
+    promoterName?: string;
+    productId: string;
+    productTitle: string;
+    shortTitle: string;
+    category: string;
+    shopName: string;
+    coverUrl: string;
+    salePrice: number;
+    note: string;
+    assignedBy: string;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type AdminPromotionAssignmentListParams = {
+    promoterUserId?: string;
+    query?: string;
+    page?: number;
+    pageSize?: number;
+};
+
+export type AdminPromotionAssignmentPayload = {
+    promoterUserId: string;
+    productId: string;
+    productTitle: string;
+    shortTitle?: string;
+    category?: string;
+    shopName?: string;
+    coverUrl?: string;
+    salePrice?: number;
+    note?: string;
+};
+
+export function listAdminPromotionAssignments(params: AdminPromotionAssignmentListParams = {}, signal?: AbortSignal) {
+    return http.get<{ assignments: AdminPromotionAssignment[]; total: number; page: number }>(
+        adminPath("promotions", "assignments"),
+        {
+            params: compactQuery({
+                promoterUserId: params.promoterUserId,
+                query: params.query,
+                page: params.page,
+                pageSize: params.pageSize,
+            }),
+            signal,
+        },
+    );
+}
+
+export function createAdminPromotionAssignment(payload: AdminPromotionAssignmentPayload, signal?: AbortSignal) {
+    return http.post<{ assignment: AdminPromotionAssignment }>(adminPath("promotions", "assignments"), payload, { signal });
+}
+
+export function deleteAdminPromotionAssignment(assignmentId: string, signal?: AbortSignal) {
+    return http.delete<{ deleted: boolean }>(adminPath("promotions", "assignments", assignmentId), { signal });
 }
 
 export function listAdminOrgs(params: AdminOrgListParams = {}, signal?: AbortSignal) {

@@ -61,13 +61,15 @@ type commerceShootPrepDTO struct {
 }
 
 type commerceScriptShotDTO struct {
-	ShotNo      string `json:"shotNo"`
-	TimeRange   string `json:"timeRange"`
-	DurationSec int    `json:"durationSec"`
-	Camera      string `json:"camera"`
-	Action      string `json:"action"`
-	SpokenText  string `json:"spokenText"`
-	OverlayHint string `json:"overlayHint"`
+	ShotNo          string `json:"shotNo"`
+	TimeRange       string `json:"timeRange"`
+	DurationSec     int    `json:"durationSec"`
+	Camera          string `json:"camera"`
+	Action          string `json:"action"`
+	SpokenText      string `json:"spokenText"`
+	OverlayHint     string `json:"overlayHint"`
+	SoundEffect     string `json:"soundEffect"`
+	CertificateNote string `json:"certificateNote"`
 }
 
 type commerceScriptVersionDTO struct {
@@ -79,10 +81,19 @@ type commerceScriptVersionDTO struct {
 	Shots       []commerceScriptShotDTO `json:"shots"`
 }
 
+type commerceScriptTopicsDTO struct {
+	Required []string `json:"required"`
+	Optional []string `json:"optional"`
+}
+
 type commerceScriptPlanDTO struct {
+	Summary         string                     `json:"summary"`
+	OralScript      string                     `json:"oralScript"`
 	StrategySummary string                     `json:"strategySummary"`
 	ShootPrep       commerceShootPrepDTO       `json:"shootPrep"`
 	ComplianceTips  []string                   `json:"complianceTips"`
+	PublishCopies   []string                   `json:"publishCopies"`
+	Topics          commerceScriptTopicsDTO    `json:"topics"`
 	Versions        []commerceScriptVersionDTO `json:"versions"`
 }
 
@@ -160,8 +171,10 @@ func commerceShootPrepPresent(p commerce.ShootPrep) bool {
 }
 
 func commercePlanPresent(p commerce.ScriptPlan) bool {
-	return strings.TrimSpace(p.StrategySummary) != "" || len(p.Versions) > 0 ||
-		len(p.ComplianceTips) > 0 || commerceShootPrepPresent(p.ShootPrep)
+	return strings.TrimSpace(p.Summary) != "" || strings.TrimSpace(p.OralScript) != "" ||
+		strings.TrimSpace(p.StrategySummary) != "" || len(p.Versions) > 0 ||
+		len(p.ComplianceTips) > 0 || len(p.PublishCopies) > 0 ||
+		len(p.Topics.Required) > 0 || len(p.Topics.Optional) > 0 || commerceShootPrepPresent(p.ShootPrep)
 }
 
 func commerceEDLPresent(e commerce.CommerceEDL) bool {
@@ -368,13 +381,15 @@ func commerceScriptPlanToDTO(p commerce.ScriptPlan) *commerceScriptPlanDTO {
 				shotNo = fmt.Sprintf("镜头 %d", shotIndex+1)
 			}
 			shots = append(shots, commerceScriptShotDTO{
-				ShotNo:      shotNo,
-				TimeRange:   commerceTimeRange(elapsed, duration),
-				DurationSec: duration,
-				Camera:      shot.CameraNote,
-				Action:      shot.ActionNote,
-				SpokenText:  shot.SpokenText,
-				OverlayHint: shot.OverlayText,
+				ShotNo:          shotNo,
+				TimeRange:       commerceTimeRange(elapsed, duration),
+				DurationSec:     duration,
+				Camera:          shot.CameraNote,
+				Action:          shot.ActionNote,
+				SpokenText:      shot.SpokenText,
+				OverlayHint:     shot.OverlayText,
+				SoundEffect:     shot.SoundEffect,
+				CertificateNote: shot.CertificateNote,
 			})
 			elapsed += duration
 		}
@@ -392,10 +407,17 @@ func commerceScriptPlanToDTO(p commerce.ScriptPlan) *commerceScriptPlanDTO {
 		})
 	}
 	return &commerceScriptPlanDTO{
+		Summary:         p.Summary,
+		OralScript:      p.OralScript,
 		StrategySummary: p.StrategySummary,
 		ShootPrep:       commerceShootPrepToDTO(p.ShootPrep),
 		ComplianceTips:  commerceRawStringSlice(p.ComplianceTips),
-		Versions:        versions,
+		PublishCopies:   commerceRawStringSlice(p.PublishCopies),
+		Topics: commerceScriptTopicsDTO{
+			Required: commerceRawStringSlice(p.Topics.Required),
+			Optional: commerceRawStringSlice(p.Topics.Optional),
+		},
+		Versions: versions,
 	}
 }
 
@@ -414,12 +436,14 @@ func commerceScriptPlanFromDTO(d commerceScriptPlanDTO) commerce.ScriptPlan {
 				label = fmt.Sprintf("镜头 %d", shotIndex+1)
 			}
 			shots = append(shots, commerce.ScriptShot{
-				Label:       label,
-				DurationSec: shot.DurationSec,
-				CameraNote:  strings.TrimSpace(shot.Camera),
-				ActionNote:  strings.TrimSpace(shot.Action),
-				SpokenText:  strings.TrimSpace(shot.SpokenText),
-				OverlayText: strings.TrimSpace(shot.OverlayHint),
+				Label:           label,
+				DurationSec:     shot.DurationSec,
+				CameraNote:      strings.TrimSpace(shot.Camera),
+				ActionNote:      strings.TrimSpace(shot.Action),
+				SpokenText:      strings.TrimSpace(shot.SpokenText),
+				OverlayText:     strings.TrimSpace(shot.OverlayHint),
+				SoundEffect:     strings.TrimSpace(shot.SoundEffect),
+				CertificateNote: strings.TrimSpace(shot.CertificateNote),
 			})
 			if shot.DurationSec > 0 {
 				total += shot.DurationSec
@@ -439,10 +463,17 @@ func commerceScriptPlanFromDTO(d commerceScriptPlanDTO) commerce.ScriptPlan {
 		})
 	}
 	return commerce.ScriptPlan{
+		Summary:         strings.TrimSpace(d.Summary),
+		OralScript:      strings.TrimSpace(d.OralScript),
 		StrategySummary: strings.TrimSpace(d.StrategySummary),
 		ShootPrep:       commerceShootPrepFromDTO(d.ShootPrep),
 		ComplianceTips:  commerceStringSlice(d.ComplianceTips),
-		Versions:        versions,
+		PublishCopies:   commerceStringSlice(d.PublishCopies),
+		Topics: commerce.ScriptTopics{
+			Required: commerceStringSlice(d.Topics.Required),
+			Optional: commerceStringSlice(d.Topics.Optional),
+		},
+		Versions: versions,
 	}
 }
 

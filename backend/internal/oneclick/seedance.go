@@ -309,7 +309,7 @@ func (s *Seedance) submitAsync(ctx context.Context, r StageRequest) (string, err
 			link, err = s.assets.ReferenceURL(ctx, r.Owner, id)
 		}
 		if err != nil || s.validate(ctx, link) != nil {
-			return "", ErrDefiniteFailure
+			return "", &definiteFailureError{message: "参考素材链接不可用或未通过安全校验，请联系运营人员检查素材存储与出站网络配置"}
 		}
 		if reference && i < videoCount {
 			content = append(content, map[string]any{"type": "video_url", "video_url": map[string]string{"url": link}, "role": "reference_video"})
@@ -426,8 +426,11 @@ func (s *Seedance) editContent(ctx context.Context, r StageRequest, prompt, sour
 			return ErrDefiniteFailure
 		}
 		link, err := resolve()
-		if err != nil || s.validate(ctx, link) != nil {
-			return ErrDefiniteFailure
+		if err != nil {
+			return &definiteFailureError{message: "参考素材不可读取，请重新上传素材或联系运营人员检查素材存储配置"}
+		}
+		if s.validate(ctx, link) != nil {
+			return &definiteFailureError{message: "参考素材链接未通过安全校验，请联系运营人员检查素材存储与出站网络配置"}
 		}
 		content = append(content, map[string]any{"type": itemType, itemType: map[string]string{"url": link}, "role": role})
 		return nil

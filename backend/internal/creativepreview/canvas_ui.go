@@ -89,9 +89,9 @@ func (s *Server) serveCanvasUI(w http.ResponseWriter, r *http.Request) bool {
 	}
 	p := r.URL.Path
 	parts := strings.Split(p, "/")
-	adminPage := p == "/admin" || p == "/admin/analytics" || p == "/admin/users" || p == "/admin/orgs" || p == "/admin/pricing" || p == "/admin/tasks" || p == "/admin/models" || p == "/admin/audits"
+	adminPage := p == "/admin" || p == "/admin/analytics" || p == "/admin/users" || p == "/admin/orgs" || p == "/admin/pricing" || p == "/admin/promotions" || p == "/admin/tasks" || p == "/admin/models" || p == "/admin/audits"
 	studioDetail := len(parts) == 4 && parts[1] == "studio" && (parts[2] == "marketing" || parts[2] == "drama" || parts[2] == "skit" || parts[2] == "reference") && (parts[3] == "new" || canvasID.MatchString(parts[3]))
-	page := adminPage || p == "/canvas" || p == "/studio/oneclick" || p == "/studio/marketing" || p == "/studio/drama" || p == "/studio/skit" || p == "/studio/reference" || p == "/studio/tools" || p == "/studio/commerce" || studioDetail || (len(parts) == 4 && parts[1] == "studio" && parts[2] == "commerce" && canvasID.MatchString(parts[3])) || p == "/tasks" || p == "/library" || p == "/archive" || p == "/operations" || (len(parts) == 3 && parts[1] == "canvas" && canvasID.MatchString(parts[2]))
+	page := adminPage || p == "/canvas" || p == "/studio/oneclick" || p == "/studio/marketing" || p == "/studio/drama" || p == "/studio/skit" || p == "/studio/reference" || p == "/studio/tools" || p == "/studio/commerce" || studioDetail || (len(parts) == 4 && parts[1] == "studio" && parts[2] == "commerce" && canvasID.MatchString(parts[3])) || p == "/tasks" || p == "/library" || p == "/credits" || p == "/promoter" || p == "/archive" || p == "/operations" || (len(parts) == 3 && parts[1] == "canvas" && canvasID.MatchString(parts[2]))
 	if page {
 		account, err := s.store.AuthenticateRequest(r)
 		if err != nil {
@@ -99,6 +99,10 @@ func (s *Server) serveCanvasUI(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		if (p == "/operations" || adminPage) && account.Role != "admin" {
+			http.Error(w, "无权访问", http.StatusForbidden)
+			return true
+		}
+		if p == "/promoter" && account.Role != "promoter" {
 			http.Error(w, "无权访问", http.StatusForbidden)
 			return true
 		}

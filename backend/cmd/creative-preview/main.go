@@ -253,6 +253,13 @@ func run(cfg previewConfig) error {
 	if cfg.oneClick && worker == nil {
 		return errors.New("后台任务需要已配置的 TOS 素材存储")
 	}
+	if cfg.oneClick {
+		if cfg.startWorker {
+			log.Print("一键制作队列 worker 已启用")
+		} else {
+			log.Print("一键制作队列 worker 未启用（-oneclick-worker=false），一键制作能力将保持不可用")
+		}
+	}
 	srv := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

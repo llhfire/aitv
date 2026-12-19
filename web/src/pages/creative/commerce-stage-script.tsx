@@ -1,4 +1,17 @@
-import { Check, ChevronDown, ChevronUp, Clapperboard, Copy, Loader2, MonitorPlay, RefreshCw } from "lucide-react";
+import {
+    Check,
+    ChevronDown,
+    ChevronUp,
+    Clapperboard,
+    Copy,
+    Download,
+    FileText,
+    Loader2,
+    MonitorPlay,
+    Pencil,
+    RefreshCw,
+    Save,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { Callout } from "@/components/ui/product/callout";
@@ -7,18 +20,28 @@ import { cn } from "@/lib/utils";
 import { CommerceTeleprompterModal } from "./commerce-teleprompter-modal";
 import { useStageRequest } from "./commerce-stage-hooks";
 import {
+    buildScriptExportBaseName,
     buildScriptMarkdown,
+    buildScriptPlainText,
     buildVersionTeleprompterScript,
-    COMMERCE_INPUT_CLASS,
     COMMERCE_PRIMARY_BUTTON_CLASS,
     COMMERCE_SECONDARY_BUTTON_CLASS,
     COMMERCE_TEXTAREA_CLASS,
     commerceErrorMessage,
+    downloadTextFile,
     formatSeconds,
     resolveSelectedScriptVersion,
+    scriptPlanOralScript,
+    scriptPlanPublishCopies,
+    scriptPlanSummary,
+    scriptPlanTopics,
     type CommerceStageProps,
 } from "./commerce-workbench-shared";
-import { generatePlanForProject, selectScriptVersionForProject } from "./commerce-workbench-actions";
+import {
+    generatePlanForProject,
+    saveScriptPlanForProject,
+    selectScriptVersionForProject,
+} from "./commerce-workbench-actions";
 
 type Feedback = { tone: "info" | "success" | "warning" | "error"; text: string };
 
@@ -50,6 +73,10 @@ function ShootPrepList({ label, items }: { label: string; items: string[] }) {
 export function CommerceStageScript({ project, onProjectChange, onNext }: CommerceStageProps) {
     const { track } = useStageRequest();
     const plan = project.scriptPlan;
+    const summary = plan ? scriptPlanSummary(plan) : "";
+    const oralScript = plan ? scriptPlanOralScript(plan) : "";
+    const publishCopies = plan ? scriptPlanPublishCopies(plan) : [];
+    const topics = plan ? scriptPlanTopics(plan) : { required: [], optional: [] };
     const initialVersion = resolveSelectedScriptVersion(plan, project.selectedVersionId);
     const [selectedVersionId, setSelectedVersionId] = useState(initialVersion?.id ?? "");
     const [extraRequirements, setExtraRequirements] = useState("");
@@ -57,6 +84,8 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
     const [teleprompterOpen, setTeleprompterOpen] = useState(false);
     const [busy, setBusy] = useState("");
     const [feedback, setFeedback] = useState<Feedback | null>(null);
+    const [editingOral, setEditingOral] = useState(false);
+    const [oralDraft, setOralDraft] = useState(oralScript);
 
     const selectedVersion = useMemo(() => {
         const versions = plan?.versions ?? [];
@@ -64,6 +93,10 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
     }, [plan, selectedVersionId]);
 
     const teleprompterScript = useMemo(() => buildVersionTeleprompterScript(selectedVersion), [selectedVersion]);
+
+    function showFeedback(feedbackValue: Feedback) {
+        setFeedback(feedbackValue);
+    }
 
     async function handleGeneratePlan() {
         if (busy) return;
@@ -76,10 +109,12 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
             const nextPlan = result.value.scriptPlan;
             const nextVersion = resolveSelectedScriptVersion(nextPlan, result.value.selectedVersionId);
             setSelectedVersionId(nextVersion?.id ?? "");
+            setOralDraft(nextPlan?.oralScript ?? "");
+            setEditingOral(false);
             setFeedback({
                 tone: "success",
                 text: nextPlan
-                    ? `已生成 ${nextPlan.versions.length} 套脚本方案，查看并选定其中一套进入镜头编排。`
+                    ? `已生成一段式口播稿、${nextPlan.versions.length} 套差异化方向脚本与 ${scriptPlanPublishCopies(nextPlan).length} 条发布文案。`
                     : "脚本方案已更新。",
             });
         } catch (error) {
@@ -89,13 +124,58 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
         }
     }
 
+    async function handleCopyText(text: string, successText: string) {
+        try {
+            await writeClipboard(text);
+            showFeedback({ tone: "success", text: successText });
+        } catch {
+            showFeedback({ tone: "error", text: "复制失败，请手动选中内容复制。" });
+        }
+    }
+
     async function handleCopyScript() {
         if (!plan || !selectedVersion) return;
+        await handleCopyText(buildScriptMarkdown(plan, selectedVersion), `已复制《${selectedVersion.name}》打印版脚本。`);
+    }
+
+    async function handleCopyFullText() {
+        if (!plan || !selectedVersion) return;
+        await handleCopyText(buildScriptMarkdown(plan, selectedVersion), "已一键复制完整脚本（含口播稿、发布文案与话题）。");
+    }
+
+    function handleExport(format: "txt" | "md") {
+        if (!plan || !selectedVersion) return;
         try {
-            await writeClipboard(buildScriptMarkdown(plan, selectedVersion));
-            setFeedback({ tone: "success", text: `已复制《${selectedVersion.name}》打印版脚本。` });
+            const base = buildScriptExportBaseName(selectedVersion);
+            const content = format === "md" ? buildScriptMarkdown(plan, selectedVersion) : buildScriptPlainText(plan, selectedVersion);
+            downloadTextFile(`${base}.${format}`, content, format === "md" ? "text/markdown" : "text/plain");
+            showFeedback({ tone: "success", text: `已导出 ${format.toUpperCase()} 脚本文件。` });
         } catch {
-            setFeedback({ tone: "error", text: "复制失败，请手动选中脚本内容复制。" });
+            showFeedback({ tone: "error", text: "导出失败，请复制全文后手动保存。" });
+        }
+    }
+
+    async function handleSaveOralScript() {
+        if (!plan || busy) return;
+        const nextOral = oralDraft.trim();
+        if (!nextOral) {
+            showFeedback({ tone: "warning", text: "口播稿不能为空。" });
+            return;
+        }
+        setBusy("save-oral");
+        setFeedback(null);
+        try {
+            const result = await track((signal) =>
+                saveScriptPlanForProject(project.id, { ...plan, oralScript: nextOral }, signal),
+            );
+            if (result.aborted) return;
+            onProjectChange(result.value);
+            setEditingOral(false);
+            showFeedback({ tone: "success", text: "口播稿已保存。" });
+        } catch (error) {
+            showFeedback({ tone: "error", text: commerceErrorMessage(error, "口播稿保存失败，请稍后重试。") });
+        } finally {
+            setBusy("");
         }
     }
 
@@ -116,6 +196,7 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
     }
 
     const prep = plan?.shootPrep;
+    const hasTopics = topics.required.length > 0 || topics.optional.length > 0;
 
     return (
         <div className="space-y-4">
@@ -131,7 +212,7 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
                 <div>
                     <h2 className="text-[var(--fs-heading)] font-semibold text-foreground">AI 脚本矩阵与拍摄指引</h2>
                     <p className="mt-0.5 text-[var(--fs-caption)] text-muted-foreground">
-                        可追加创作要求重新生成多版本策略；每个版本都包含完整逐镜分镜表与打印文案。
+                        生成一段式口播稿、按类目自适应的 3 个差异化方向脚本、5 条发布文案与话题，并支持复制及导出 TXT / Markdown。
                     </p>
                 </div>
                 <div className="space-y-2">
@@ -166,7 +247,7 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
                     </button>
                     {plan ? (
                         <span className="text-[var(--fs-caption)] text-muted-foreground">
-                            已生成 {plan.versions.length} 套版本，可直接查看后选定进入下一阶段。
+                            已生成 {plan.versions.length} 套方向脚本，可直接查看后选定进入下一阶段。
                         </span>
                     ) : null}
                 </div>
@@ -177,11 +258,104 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
                     <EmptyState
                         icon={Clapperboard}
                         title="还没有脚本方案"
-                        description="点击上方「生成脚本方案」，AI 将结合商品信息与 Brief 档案输出多套差异化策略和拍摄指引。"
+                        description="点击上方「生成脚本方案」，AI 将结合商品信息与 Brief 档案输出一段式口播稿、差异化方向脚本、发布文案和拍摄指引。"
                     />
                 </section>
             ) : (
                 <>
+                    {plan.versions.length > 0 && selectedVersion ? (
+                        <section className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface p-3 sm:p-4">
+                            <span className="mr-1 text-[var(--fs-caption)] font-medium text-foreground">导出与复制</span>
+                            <button type="button" onClick={() => void handleCopyFullText()} className={COMMERCE_SECONDARY_BUTTON_CLASS}>
+                                <Copy className="size-3.5" aria-hidden />
+                                一键复制全文
+                            </button>
+                            <button type="button" onClick={() => handleExport("txt")} className={COMMERCE_SECONDARY_BUTTON_CLASS}>
+                                <FileText className="size-3.5" aria-hidden />
+                                导出 TXT
+                            </button>
+                            <button type="button" onClick={() => handleExport("md")} className={COMMERCE_SECONDARY_BUTTON_CLASS}>
+                                <Download className="size-3.5" aria-hidden />
+                                导出 Markdown
+                            </button>
+                        </section>
+                    ) : null}
+
+                    {summary ? (
+                        <section className="rounded-xl border border-border bg-surface p-4 sm:p-5">
+                            <h3 className="text-[var(--fs-body)] font-medium text-foreground">文档摘要</h3>
+                            <p className="mt-1.5 whitespace-pre-wrap text-[var(--fs-body)] leading-relaxed text-muted-foreground">
+                                {summary}
+                            </p>
+                        </section>
+                    ) : null}
+
+                    {oralScript ? (
+                        <section className="space-y-3 rounded-xl border border-border bg-surface p-4 sm:p-5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h3 className="text-[var(--fs-body)] font-medium text-foreground">一段式口播稿</h3>
+                                    <p className="mt-0.5 text-[var(--fs-caption)] text-muted-foreground">
+                                        开头钩子 → 痛点 → 核心机制 → 质地/体验 → 效果 → 引导直播间
+                                    </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleCopyText(oralScript, "已复制一段式口播稿。")}
+                                        className={COMMERCE_SECONDARY_BUTTON_CLASS}
+                                    >
+                                        <Copy className="size-3.5" aria-hidden />
+                                        复制口播稿
+                                    </button>
+                                    {editingOral ? (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={() => void handleSaveOralScript()}
+                                                disabled={Boolean(busy)}
+                                                className={COMMERCE_PRIMARY_BUTTON_CLASS}
+                                            >
+                                                {busy === "save-oral" ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Save className="size-3.5" aria-hidden />}
+                                                保存口播稿
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setOralDraft(oralScript);
+                                                    setEditingOral(false);
+                                                }}
+                                                disabled={Boolean(busy)}
+                                                className={COMMERCE_SECONDARY_BUTTON_CLASS}
+                                            >
+                                                取消
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <button type="button" onClick={() => setEditingOral(true)} className={COMMERCE_SECONDARY_BUTTON_CLASS}>
+                                            <Pencil className="size-3.5" aria-hidden />
+                                            修改口播稿
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                            {editingOral ? (
+                                <textarea
+                                    aria-label="编辑一段式口播稿"
+                                    rows={6}
+                                    value={oralDraft}
+                                    onChange={(event) => setOralDraft(event.target.value)}
+                                    className={COMMERCE_TEXTAREA_CLASS}
+                                    disabled={Boolean(busy)}
+                                />
+                            ) : (
+                                <p className="whitespace-pre-wrap rounded-lg border border-border bg-surface-secondary p-3 text-[14px]/[24px] text-foreground">
+                                    {oralScript}
+                                </p>
+                            )}
+                        </section>
+                    ) : null}
+
                     {plan.strategySummary ? (
                         <section className="rounded-xl border border-border bg-surface p-4 sm:p-5">
                             <h3 className="text-[var(--fs-body)] font-medium text-foreground">策略总览</h3>
@@ -225,10 +399,91 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
                         </section>
                     ) : null}
 
+                    {publishCopies.length > 0 || hasTopics ? (
+                        <section className="space-y-3 rounded-xl border border-border bg-surface p-4 sm:p-5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h3 className="text-[var(--fs-body)] font-medium text-foreground">发布文案与话题</h3>
+                                    <p className="mt-0.5 text-[var(--fs-caption)] text-muted-foreground">5 条可直接使用的发布文案，支持逐条或全部复制。</p>
+                                </div>
+                                {publishCopies.length > 0 ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleCopyText(publishCopies.join("\n"), "已复制全部发布文案。")}
+                                        className={COMMERCE_SECONDARY_BUTTON_CLASS}
+                                    >
+                                        <Copy className="size-3.5" aria-hidden />
+                                        复制全部发布文案
+                                    </button>
+                                ) : null}
+                            </div>
+                            {publishCopies.length > 0 ? (
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                    {publishCopies.map((copy, index) => (
+                                        <div key={`${index}-${copy}`} className="flex items-start justify-between gap-2 rounded-lg border border-border bg-surface-secondary p-3">
+                                            <p className="min-w-0 whitespace-pre-wrap text-[var(--fs-body)] leading-relaxed text-foreground">
+                                                <span className="mr-1.5 font-medium tabular-nums text-muted-foreground">{index + 1}.</span>
+                                                {copy}
+                                            </p>
+                                            <button
+                                                type="button"
+                                                onClick={() => void handleCopyText(copy, `已复制第 ${index + 1} 条发布文案。`)}
+                                                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface px-2 py-1 text-[var(--fs-caption)] font-medium text-foreground hover:bg-surface-hover"
+                                            >
+                                                <Copy className="size-3" aria-hidden />
+                                                复制
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : null}
+                            {hasTopics ? (
+                                <div className="space-y-2 rounded-lg border border-border bg-surface-secondary p-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-[var(--fs-caption)] font-medium text-foreground">话题标签</span>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                void handleCopyText(
+                                                    [...topics.required, ...topics.optional].join(" "),
+                                                    "已复制全部话题。",
+                                                )
+                                            }
+                                            className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-1 text-[var(--fs-caption)] font-medium text-foreground hover:bg-surface-hover"
+                                        >
+                                            <Copy className="size-3" aria-hidden />
+                                            复制话题
+                                        </button>
+                                    </div>
+                                    {topics.required.length > 0 ? (
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[var(--fs-caption)] text-muted-foreground">必带：</span>
+                                            {topics.required.map((topic) => (
+                                                <span key={topic} className="rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 text-[var(--fs-caption)] font-medium text-primary">
+                                                    {topic}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    ) : null}
+                                    {topics.optional.length > 0 ? (
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[var(--fs-caption)] text-muted-foreground">可选：</span>
+                                            {topics.optional.map((topic) => (
+                                                <span key={topic} className="rounded-md border border-border bg-surface px-2 py-0.5 text-[var(--fs-caption)] text-muted-foreground">
+                                                    {topic}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    ) : null}
+                                </div>
+                            ) : null}
+                        </section>
+                    ) : null}
+
                     <section className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h3 className="text-[var(--fs-body)] font-medium text-foreground">多版本文案矩阵</h3>
-                            <span className="text-[var(--fs-caption)] text-muted-foreground">共 {plan.versions.length} 套策略版本</span>
+                            <h3 className="text-[var(--fs-body)] font-medium text-foreground">多方向文案矩阵</h3>
+                            <span className="text-[var(--fs-caption)] text-muted-foreground">共 {plan.versions.length} 套方向脚本</span>
                         </div>
 
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3" role="tablist" aria-label="脚本版本">
@@ -297,8 +552,30 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
                                     </div>
                                 </div>
 
-                                <div className="overflow-x-auto rounded-lg border border-border">
-                                    <table className="w-full min-w-[760px] border-collapse text-left text-[var(--fs-caption)]">
+                                <div className="space-y-2 md:hidden">
+                                    {selectedVersion.shots.map((shot, index) => (
+                                        <article key={`mobile-${selectedVersion.id}-${shot.shotNo}-${index}`} className="space-y-2 rounded-lg border border-border bg-surface-secondary p-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <span className="text-[var(--fs-body)] font-medium text-foreground">
+                                                    {shot.shotNo || String(index + 1).padStart(2, "0")} · {shot.timeRange || "—"}
+                                                </span>
+                                                <span className="text-[var(--fs-caption)] tabular-nums text-muted-foreground">{shot.durationSec} 秒</span>
+                                            </div>
+                                            <p className="whitespace-pre-wrap text-[14px]/[24px] font-medium text-foreground">{shot.spokenText || "—"}</p>
+                                            <dl className="grid grid-cols-1 gap-1 text-[var(--fs-caption)] text-muted-foreground">
+                                                <div><dt className="inline font-medium text-foreground">景别运镜：</dt><dd className="inline">{shot.camera || "—"}</dd></div>
+                                                <div><dt className="inline font-medium text-foreground">画面动作：</dt><dd className="inline">{shot.action || "—"}</dd></div>
+                                                <div><dt className="inline font-medium text-foreground">花字/音效：</dt><dd className="inline">{[shot.overlayHint, shot.soundEffect].map((part) => (part ?? "").trim()).filter(Boolean).join(" / ") || "—"}</dd></div>
+                                                {shot.certificateNote ? (
+                                                    <div><dt className="inline font-medium text-foreground">证书位置：</dt><dd className="inline">{shot.certificateNote}</dd></div>
+                                                ) : null}
+                                            </dl>
+                                        </article>
+                                    ))}
+                                </div>
+
+                                <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
+                                    <table className="w-full min-w-[920px] border-collapse text-left text-[var(--fs-caption)]">
                                         <thead className="bg-surface-secondary text-muted-foreground">
                                             <tr>
                                                 <th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">镜号</th>
@@ -307,6 +584,7 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
                                                 <th scope="col" className="px-3 py-2 font-medium">画面动作</th>
                                                 <th scope="col" className="px-3 py-2 font-medium">口播文案</th>
                                                 <th scope="col" className="px-3 py-2 font-medium">花字 / 音效提示</th>
+                                                <th scope="col" className="px-3 py-2 font-medium">证书位置</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-border bg-surface text-foreground">
@@ -320,7 +598,10 @@ export function CommerceStageScript({ project, onProjectChange, onNext }: Commer
                                                     <td className="px-3 py-2 text-muted-foreground">{shot.camera || "—"}</td>
                                                     <td className="px-3 py-2 text-muted-foreground">{shot.action || "—"}</td>
                                                     <td className="px-3 py-2 font-medium text-foreground">{shot.spokenText || "—"}</td>
-                                                    <td className="px-3 py-2 text-muted-foreground">{shot.overlayHint || "—"}</td>
+                                                    <td className="px-3 py-2 text-muted-foreground">
+                                                        {[shot.overlayHint, shot.soundEffect].map((part) => (part ?? "").trim()).filter(Boolean).join(" / ") || "—"}
+                                                    </td>
+                                                    <td className="px-3 py-2 text-muted-foreground">{shot.certificateNote || "—"}</td>
                                                 </tr>
                                             ))}
                                         </tbody>

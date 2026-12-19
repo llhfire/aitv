@@ -72,13 +72,14 @@ type ShootPrep struct {
 
 // ScriptShot is one shot line of a script version.
 type ScriptShot struct {
-	Label       string `json:"label"`
-	DurationSec int    `json:"durationSec"`
-	CameraNote  string `json:"cameraNote"`
-	ActionNote  string `json:"actionNote"`
-	SpokenText  string `json:"spokenText"`
-	OverlayText string `json:"overlayText"`
-	SoundEffect string `json:"soundEffect"`
+	Label           string `json:"label"`
+	DurationSec     int    `json:"durationSec"`
+	CameraNote      string `json:"cameraNote"`
+	ActionNote      string `json:"actionNote"`
+	SpokenText      string `json:"spokenText"`
+	OverlayText     string `json:"overlayText"`
+	SoundEffect     string `json:"soundEffect"`
+	CertificateNote string `json:"certificateNote,omitempty"`
 }
 
 // ScriptVersion is one complete strategy variant in the plan matrix.
@@ -91,11 +92,23 @@ type ScriptVersion struct {
 	Shots       []ScriptShot `json:"shots"`
 }
 
-// ScriptPlan is the structured creative plan returned by the planner.
+// ScriptTopics separates mandatory and optional publish hashtags.
+type ScriptTopics struct {
+	Required []string `json:"required"`
+	Optional []string `json:"optional"`
+}
+
+// ScriptPlan is the structured creative plan returned by the planner. Older
+// plans persisted before oral scripts and publish copies were introduced carry
+// zero values for the new fields and stay readable.
 type ScriptPlan struct {
+	Summary         string          `json:"summary"`
+	OralScript      string          `json:"oralScript"`
 	StrategySummary string          `json:"strategySummary"`
 	ShootPrep       ShootPrep       `json:"shootPrep"`
 	ComplianceTips  []string        `json:"complianceTips"`
+	PublishCopies   []string        `json:"publishCopies"`
+	Topics          ScriptTopics    `json:"topics"`
 	Versions        []ScriptVersion `json:"versions"`
 }
 

@@ -1,5 +1,6 @@
 import { Button } from "antd";
-import { Download, Eye, EyeOff, RefreshCw, RotateCcw } from "lucide-react";
+import { Check, Copy, Download, Eye, EyeOff, RefreshCw, RotateCcw } from "lucide-react";
+import copy from "copy-to-clipboard";
 import { useState, type ReactNode } from "react";
 
 import { StatusBadge } from "@/components/ui/base/badges";
@@ -14,7 +15,7 @@ import {
     type OneClickJobDetail,
     type OneClickJobHistory,
 } from "@/services/api/creative-oneclick";
-import { resourceFileUrl } from "@/services/api/resources";
+import { resourceDownloadUrl, resourceFileUrl } from "@/services/api/resources";
 import { formatJobMode } from "./creative-job-meta";
 import {
     formatStepName,
@@ -76,6 +77,7 @@ export function CreativeJobStatusPanel({
 }) {
     const [recoverJobId, setRecoverJobId] = useState("");
     const [resumeJobId, setResumeJobId] = useState("");
+    const [shareState, setShareState] = useState<"idle" | "copied" | "error">("idle");
     const videoId = detail?.result?.videoResourceId || "";
     const audioId = detail?.result?.audioResourceId || "";
     const hasKnownSubmission = Boolean(history?.steps?.some((step) => step.submissionRecordedAt));
@@ -203,15 +205,31 @@ export function CreativeJobStatusPanel({
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <a
-                                    href={resourceFileUrl(videoId)}
+                                    href={resourceDownloadUrl(videoId)}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover"
+                                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover sm:min-h-8"
                                 >
                                     <Download className="size-3.5" />
                                     打开 / 下载成片
                                 </a>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        void Promise.resolve(copy(window.location.href)).then((ok) => {
+                                            setShareState(ok ? "copied" : "error");
+                                            if (ok) window.setTimeout(() => setShareState("idle"), 2000);
+                                        });
+                                    }}
+                                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover sm:min-h-8"
+                                >
+                                    {shareState === "copied" ? <Check className="size-3.5 text-status-success" /> : <Copy className="size-3.5" />}
+                                    {shareState === "copied" ? "已复制分享链接" : shareState === "error" ? "复制失败，请手动复制" : "复制分享链接"}
+                                </button>
                             </div>
+                            <p className="text-[var(--fs-caption)] leading-relaxed text-muted-foreground">
+                                手机端可长按视频画面保存到相册，或点击「打开 / 下载成片」；复制分享链接即可发送当前任务页面。
+                            </p>
                             <CanvasTargetPicker key={videoId} resourceId={videoId} />
                         </div>
                     ) : null}

@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/ui/product/empty-state";
 import type {
     AdminAccountDetail,
     AdminAccountItem,
+    AdminAccountRole,
     AdminOrganization,
 } from "@/services/api/creative-admin";
 import {
@@ -34,6 +35,7 @@ import {
 import {
     ADMIN_ACCOUNT_TYPE_LABELS,
     ADMIN_ORG_ROLE_LABELS,
+    ADMIN_ROLE_LABELS,
     adminErrorMessage,
     formatCredits,
     formatDateTime,
@@ -64,7 +66,7 @@ export function CreateUserDialog({
     const [orgsLoading, setOrgsLoading] = useState(false);
     const [orgsError, setOrgsError] = useState("");
     const [initialCredits, setInitialCredits] = useState("0");
-    const [role, setRole] = useState<"user" | "admin">("user");
+    const [role, setRole] = useState<AdminAccountRole>("user");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
 
@@ -112,8 +114,8 @@ export function CreateUserDialog({
             setError("用户名需为 3–64 位且不能包含空白字符。");
             return;
         }
-        if ([...password].length < 12) {
-            setError("密码至少需要 12 位字符。");
+        if ([...password].length < 6) {
+            setError("密码至少需要 6 位字符。");
             return;
         }
         if (trimmedDisplayName.length > 80) {
@@ -246,13 +248,14 @@ export function CreateUserDialog({
                     />
                 </AdminField>
                 <AdminField label="平台角色">
-                    <SegmentedControl<"user" | "admin">
+                    <SegmentedControl<AdminAccountRole>
                         value={role}
                         onChange={setRole}
                         ariaLabel="平台角色"
                         options={[
-                            { value: "user", label: "普通用户" },
-                            { value: "admin", label: "平台管理员" },
+                            { value: "user", label: ADMIN_ROLE_LABELS.user },
+                            { value: "promoter", label: ADMIN_ROLE_LABELS.promoter },
+                            { value: "admin", label: ADMIN_ROLE_LABELS.admin },
                         ]}
                     />
                 </AdminField>
@@ -373,8 +376,8 @@ export function ResetPasswordDialog({
     async function handleSubmit() {
         if (!target || busy) return;
         setError("");
-        if ([...password].length < 12) {
-            setError("新密码至少需要 12 位字符。");
+        if ([...password].length < 6) {
+            setError("新密码至少需要 6 位字符。");
             return;
         }
         setBusy(true);
@@ -560,7 +563,7 @@ export function UserDetailDrawer({ userId, onClose }: { userId: string | null; o
                                             : "—"
                                     }
                                 />
-                                <MetaItem label="平台角色" value={account.role === "admin" ? "平台管理员" : "普通用户"} />
+                                <MetaItem label="平台角色" value={ADMIN_ROLE_LABELS[account.role] ?? account.role} />
                                 <MetaItem label="状态" value={account.disabled ? `已禁用${account.disabledReason ? `（${account.disabledReason}）` : ""}` : "正常"} />
                                 <MetaItem label="积分余额" value={formatCredits(account.credits)} />
                                 <MetaItem label="注册来源" value={formatRegisterSource(account.registerSource)} />

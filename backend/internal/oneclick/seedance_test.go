@@ -268,6 +268,27 @@ func TestSeedanceEditUsesSynchronousContractAndOwnerScopedReferences(t *testing.
 	}
 }
 
+func TestSeedanceEditReportsUnsafeReferenceLink(t *testing.T) {
+	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		t.Fatal("unsafe reference link must not reach upstream")
+		return nil, nil
+	})}
+	s := &Seedance{assets: &editAssets{}, modelHTTP: client, mediaHTTP: client, editHTTP: client, validate: func(context.Context, string) error {
+		return errors.New("not allowed")
+	}}
+	req := StageRequest{
+		Owner: "user-a", Kind: "ad-reference", IdempotencyKey: "job:video", Prompt: "删除杯子",
+		References: []string{"video"},
+		Input:      json.RawMessage(`{"referenceVideo":"video"}`),
+		BeforeSend: func(context.Context) error { return nil },
+		Model:      ResolvedModel{Stage: "video_edit", Model: "doubao-seedance-2-5-flash", Version: 1, Endpoint: "https://provider.example.test/api/v3", Secret: "fixture-key", VideoProtocol: protocol.Sub2APIVideoProtocol},
+	}
+	_, err := s.Submit(context.Background(), req)
+	if !errors.Is(err, ErrDefiniteFailure) || !strings.Contains(err.Error(), "安全校验") || strings.Contains(err.Error(), "tos.example.test") {
+		t.Fatalf("unsafe reference link error = %v", err)
+	}
+}
+
 func TestSeedanceEditReportsSanitizedDefiniteRejection(t *testing.T) {
 	secretToken := "sk" + "-test-fixture-123456"
 	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {

@@ -55,6 +55,8 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 
 ### 同源、租户隔离与鉴权边界
 
+- **健康探针**：`GET /api/health/live` 返回 `{ status: "ok" }`；`GET /api/health/ready` 额外携带 `checks.database` 并 ping 数据库，就绪返回 `200`，数据库不可用返回 `503`（`data.status = "unhealthy"`）。两者无需登录、不校验 `Host`，供容器编排探活使用。
+
 - **会话 Cookie**：登录或注册成功后签发 `creative_session` Cookie（`HttpOnly`、`SameSite=Strict`，HTTPS 来源下带 `Secure`，有效期 12 小时 / `MaxAge=43200`），服务端仅保存令牌哈希。
 - **工作区绑定**：除公开注册配置、登录/登出、静态资源与文件流读取外，绝大多数创意接口要求请求头 `X-Creative-Workspace-Id` 等于当前登录账号 ID，否则返回 HTTP `409 workspace_session_changed`。所有读路径仅返回当前账号（owner）所有数据，写路径使用归属校验与乐观版本控制。
 - **写请求同源校验**：`POST` / `PUT` / `DELETE` 等写请求必须携带与站点一致的 `Origin`，且拒绝 `Sec-Fetch-Site: cross-site`，否则返回 HTTP `403 origin_forbidden`。
@@ -66,7 +68,9 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 
 | 端点 | 说明 |
 | --- | --- |
-| `GET /api/auth/config` | 返回 `{ registrationMode, defaultBonusCredits }`，注册模式为 `invite_only`（默认）、`open` 或 `admin_only`；无需登录 |
+| `GET /api/auth/config` | 返回 `{ registrationMode, defaultBonusCredits, enterpriseApplicationEnabled, loginMethods }`，注册模式为 `invite_only`（默认）、`open` 或 `admin_only`；`loginMethods` 当前仅 `password = true`，`phoneSms` 与 `wechat` 为 `false`（客户端据此展示不可用占位，不伪造入口）；无需登录 |
+| `POST /api/auth/enterprise-applications` | 公开提交企业入驻申请，请求 `{ companyName, contactName, contactPhone, contactEmail, note }`；无需登录，校验来源与限流；成功返回 `{ id, companyName, status, createdAt }`（`status = pending`）；`409 org_name_taken`（公司已有企业空间）、`409 application_exists`（已有待审核申请）、`400 invalid_input` |
+| `POST /form/enterprise-application` | 无脚本回退表单（`application/x-www-form-urlencoded` + CSRF Cookie），提交规则与 JSON 接口一致，完成后重定向回登录页并带提示 |
 | `POST /api/auth/register` | 请求 `{ accountType, username, password, inviteCode, companyName, displayName }`；`accountType` 为 `personal` 或 `enterprise`（企业账号需 `companyName`）。成功后设置 `creative_session` Cookie 并返回 `{ userId, id, username, accountType, role, credits, orgId? }` |
 | `POST /creative-auth/login` | 请求 `{ username, secret }`；成功后设置会话 Cookie 并返回 `{ user }`；失败 `401 invalid_credentials`，按来源 IP 限流 `429 rate_limited` |
 | `GET /creative-auth/me` | 返回当前登录账号 `{ user }`；未登录 `401 unauthenticated` |
@@ -83,6 +87,16 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 - 画布任务：`POST /api/tasks`（创建，支持 `clientOperationId` 幂等）、`GET /api/tasks`（分页列表）、`GET /api/tasks/by-operation/:operationId`、`GET /api/tasks/:id`、`GET /api/tasks/:id/logs`、`GET /api/tasks/:id/text-deltas`、`GET /api/tasks/:id/text-events`（SSE，支持按事件自增 `id` 与 `Last-Event-ID` / `?after=` 续传）、`POST /api/tasks/:id/cancel`、`POST /api/tasks/:id/retry`、`POST /api/tasks/:id/recover`。重启后带 `external_task_id` 的未完成任务可恢复查取而不重复提交上游。
 - 只读历史与归档：`GET /api/creative-history/tasks?page=&pageSize=` 分页返回当前账号历史任务安全摘要；`GET /api/creative-history/tasks/:id/detail` 返回经过安全过滤的原始错误与日志（加密明细，不返回日志载荷或密文）；`GET /api/creative-legacy` 返回旧作品投影。
 - 画布与助手：`/api/canvas-projects/*`、`/api/canvas-folders/*`、`/api/ops/canvas.document.commit`、`/api/ops/canvas.document.patch`、`/api/ops/canvas.task.bind` 以及白名单内的 `/api/assistant/*`、`/api/ops/*` 路由，均先通过会话、工作区绑定与同源校验；未开放给创意预览的付费直连、本机脚本等操作返回 `403 creative_preview_generation_disabled`。
+- 积分流水：`GET /api/credits/ledger?page=&pageSize=` 仅返回当前会话账号自己的流水（`page` 默认 1，`pageSize` 默认 20、上限 100），结果 `{ entries, total, page, pageSize, balance }`，每条含 `id`、`delta`、`balanceAfter`、`reason`、`createdAt`；不接受目标账号参数，非 `GET`/`HEAD` 返回 `405 method_not_allowed`。
+
+### 推广员工作台（`/api/promoter/*`）
+
+仅 `role = "promoter"` 的已启用账号可访问，身份只取会话 Cookie；非推广员返回 `403 forbidden`，仅支持 `GET` / `HEAD`（其他方法 `405 method_not_allowed`），不提供跨推广员的查询参数。
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/promoter/assignments` | 返回当前推广员被分配的商品 `{ assignments, total }`；每项含 `id`、`promoterUserId`、`productId`、`productTitle`、`shortTitle`、`category`、`shopName`、`coverUrl`、`salePrice`、`note`、`assignedBy` 及当前推广员自己的关联 `relatedProjectCount`、`relatedVideoCount`（按本人 `commerce_projects` 的 `product_id` 与 `outputs` 统计） |
+| `GET /api/promoter/stats` | 返回 `{ assignedProductCount, relatedProjectCount, relatedVideoCount, leadCount, orderCount, gmvFen, attributionStatus }`；电商线索/成交归因尚未接入，`leadCount`、`orderCount`、`gmvFen` 当前为 0 且 `attributionStatus = "pending_integration"` |
 
 ### 一键创作（`/api/oneclick/jobs*`）
 
@@ -93,11 +107,11 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 | `GET /api/oneclick/jobs/capabilities` | 返回 `{ available: { kind: boolean } }`，kinds 为 `marketing-studio`、`drama-studio`、`ad-skit`、`ad-reference`、`voice-only` |
 | `POST /api/oneclick/jobs/quotes` | 请求 `{ kind, input }`，生成分步报价（`creative_oneclick_budget_quotes` / `lines`），返回报价与明细；同一账号同一输入键幂等 |
 | `GET /api/oneclick/jobs/quotes/:id` | 查询当前账号的报价 `{ quote, lines }` |
-| `POST /api/oneclick/jobs/quotes/:id/confirm` | 确认报价、预留积分并创建任务，返回 `{ job }`；重复确认返回同一任务。直接 `POST /api/oneclick/jobs` 返回 `409` 要求先确认报价 |
+| `POST /api/oneclick/jobs/quotes/:id/confirm` | 确认报价、预留积分并创建任务，返回 `{ job }`；重复确认返回同一任务。直接 `POST /api/oneclick/jobs` 返回 `409` 要求先确认报价；同一账号 `queued`/`running` 任务数达到上限时返回 `429` 与 `Retry-After: 30`，不扣积分也不创建任务（默认上限 5，可用环境变量 `CREATIVE_MAX_ACTIVE_ONECLICK_JOBS` 配置 1–100；无效值回退默认值） |
 | `GET /api/oneclick/jobs`、`GET /api/oneclick/jobs/hidden` | 返回当前账号任务列表或已隐藏的终态任务。支持查询参数 `kind`、`status`（`queued` / `running` / `completed` / `failed` / `needs_attention`）、`q`（按服务端写入的标题/摘要模糊搜索，转义 `%` 与 `_`）、`archived`、`page`、`pageSize`（默认 12、上限 100）。带分页参数时返回 `{ jobs, total, page, pageSize, hasNext }`，未传参数保持前 100 条 `{ jobs }` 兼容行为；任务项 `JobView` 附带 `title`、`summary`、`mode`、`durationSec`、`ratio`、`creditTotal`（已提交步骤实际占用积分）与 `coverResourceId`，不返回原始 `input` |
 | `GET /api/oneclick/jobs/:id`、`GET /api/oneclick/jobs/:id/history` | 查询任务详情与追加式历史事件。详情返回 `job`（`JobView`）、`result`、`inputSummary`（可安全展示的文字参数摘要，不含素材 ID 与密钥）以及 `resume`（仅 `failed` 的 `ad-reference` 任务计算：`available`、`total`、待补跑 `lines`）；历史接口返回 `{ events, steps }`；跨账号返回 `404` |
 | `POST /api/oneclick/jobs/:id/recover` | 仅恢复可核对上游任务标识的步骤（`RetryKnownResults`），返回 `202 { status: "queued" }`；结果不确定时拒绝 |
-| `POST /api/oneclick/jobs/:id/resume` | 仅对明确失败（`failed`）且所有计划步骤均为 `ready` 或 `failed` 的 `ad-reference` 任务补跑未完成步骤：服务端重算计划，跳过已完成分段，只对缺失步骤重新报价并预留积分（新报价与账本 `budget-retry-debit:<quoteID>`），删除失败步骤后把同一任务重新入队，返回 `202 { job }`。需要同源校验与可用的阶段模型/价格；已有 `reserved` 报价或存在提交结果未知的步骤返回 `409`，积分不足返回 `402`，条件变化/参数校验失败返回 `400`，服务不可用返回 `503` |
+| `POST /api/oneclick/jobs/:id/resume` | 仅对明确失败（`failed`）且所有计划步骤均为 `ready` 或 `failed` 的 `ad-reference` 任务补跑未完成步骤：服务端重算计划，跳过已完成分段，只对缺失步骤重新报价并预留积分（新报价与账本 `budget-retry-debit:<quoteID>`），删除失败步骤后把同一任务重新入队，返回 `202 { job }`。需要同源校验与可用的阶段模型/价格；已有 `reserved` 报价或存在提交结果未知的步骤返回 `409`，账号活跃任务达到上限返回 `429` 与 `Retry-After: 30`（不预留积分），积分不足返回 `402`，条件变化/参数校验失败返回 `400`，服务不可用返回 `503` |
 | `POST /api/oneclick/jobs/:id/hide`、`POST /api/oneclick/jobs/:id/restore` | 隐藏/恢复当前账号的终态任务列表显示（`{ hidden: boolean }`）；不删除结果、历史或积分记录；运行中或待核任务不可隐藏（`409`） |
 
 ### 创作工具箱（`/api/creative-tools/*`）
@@ -127,7 +141,7 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 | 6 | `DELETE /api/commerce/projects/:id` | 返回 `{ deleted: true }` |
 | 7 | `POST /api/commerce/projects/:id/parse-goods` | `{ shareText }`；解析抖音分享链接或商品 ID，命中 `commerce_goods_cache` 24 小时缓存或调用 TikHub / JustOneAPI（外部集成未配置 `503 external_config_missing`），并导入商品图片为本地素材；失败 `400 invalid_share_text`、`404 goods_not_found`、`502 goods_fetch_failed`、`504 goods_fetch_timeout` |
 | 8 | `POST /api/commerce/projects/:id/fetch-feishu` | `{ url }`；抓取公开飞书文档正文写入 `briefText`；错误 `400 invalid_feishu_url`、`422 feishu_auth_required`、`502 feishu_fetch_failed`、`504 feishu_fetch_timeout` |
-| 9 | `POST /api/commerce/projects/:id/generate-plan` | `{ extraRequirements }`；AI 生成 5 套脚本矩阵、拍摄准备与合规提示；未解析商品 `400 goods_required`，文本模型未配置 `503 model_not_configured`，超时 `504 plan_generation_timeout`，失败 `502 plan_generation_failed` |
+| 9 | `POST /api/commerce/projects/:id/generate-plan` | `{ extraRequirements }`；AI 生成文档摘要 `summary`、一段式口播稿 `oralScript`、5 条发布文案 `publishCopies`、必带/可选话题 `topics`、拍摄准备与合规提示，以及 3 套自适应差异化方向脚本（美妆护肤默认机制/养肤/遮瑕，其他类目按商品属性生成）；未解析商品 `400 goods_required`，文本模型未配置 `503 model_not_configured`，超时 `504 plan_generation_timeout`，失败 `502 plan_generation_failed` |
 | 10 | `POST /api/commerce/projects/:id/select-version` | `{ versionId }`；选定脚本版本并生成分镜；不存在 `404 version_not_found` |
 | 11 | `PUT /api/commerce/projects/:id/storyboard` | `{ storyboard: []StoryboardShot }`；保存分镜（四段式镜头、槽位类型、AI 钩子建议、候选素材与选中素材） |
 | 12 | `POST /api/commerce/projects/:id/suggest-hooks` | `{ shotId }`；生成 AI 风格化钩子候选；无分镜 `400 storyboard_missing`，镜头不存在 `404 shot_not_found`，超时 `504 hook_generation_timeout`，失败 `502 hook_generation_failed` |
@@ -143,17 +157,18 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 
 除特别说明外均要求有效管理员会话、`X-Creative-Workspace-Id` 绑定与写请求同源校验；分页参数为 `page`（默认 1）与 `pageSize`（默认 20，上限 200），非法分页返回 `400 invalid_input`。
 
-#### 用户管理（7 个）
+#### 用户管理（8 个）
 
 | 方法与路径 | 请求 / 说明 |
 | --- | --- |
-| `GET /api/admin/users` | 查询 `query`、`accountType`、`status`、`orgId`、`page`、`pageSize`；返回 `{ users, total, page }` |
-| `POST /api/admin/users` | `{ username, password, role, accountType, displayName, companyName, orgId, initialCredits }`；创建个人/企业账号并可选记录初始积分流水，返回账号项（同时附带 `account` 字段） |
+| `GET /api/admin/users` | 查询 `query`、`role`（`user` / `promoter` / `admin`）、`accountType`、`status`、`orgId`、`page`、`pageSize`；返回 `{ users, total, page }` |
+| `POST /api/admin/users` | `{ username, password, role, accountType, displayName, companyName, orgId, initialCredits }`；`role` 支持 `user` / `promoter` / `admin`；创建个人/企业账号并可选记录初始积分流水，返回账号项（同时附带 `account` 字段） |
 | `GET /api/admin/users/:id` | 返回 `{ account, organizations, activeSessionCount, recentLedger }` |
 | `POST /api/admin/users/:id/status` | `{ disabled, reason }`；禁用/解禁账号并记录原因；禁用后会话失效 |
 | `POST /api/admin/users/:id/reset-password` | `{ password }`；重置密码、标记下次登录须改密并吊销全部既有会话，返回 `{ reset: true }` |
 | `POST /api/admin/users/:id/kick` | `{}`；吊销该账号全部会话，返回 `{ kicked: <会话数> }` |
 | `POST /api/admin/users/:id/credits` | `{ delta, reason, operationId }`；人工调账，`operationId` 为幂等键，返回更新后的账号项 |
+| `POST /api/admin/users/:id/role` | `{ role }`；设置账号平台角色（`user` / `promoter` / `admin`），不允许修改当前管理员自己的角色；角色下次请求立即生效，返回 `{ account, user }` |
 
 #### 企业与邀请码及注册策略（11 个）
 
@@ -170,6 +185,16 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 | `POST /api/admin/invites/:code/status` | `{ disabled }`；启用/停用邀请码，返回邀请码项 |
 | `GET /api/admin/settings/registration` | 返回 `{ mode, defaultBonusCredits, defaultOrgSeatLimit, creditYuanRate }` |
 | `PUT /api/admin/settings/registration` | 同字段保存注册策略；`mode` 为 `invite_only` / `open` / `admin_only`，`creditYuanRate` 范围 1–100000 |
+
+#### 企业入驻申请与推广归属（5 个）
+
+| 方法与路径 | 请求 / 说明 |
+| --- | --- |
+| `GET /api/admin/enterprise-applications` | 查询 `status`（`pending` / `approved` / `rejected`）、`query`、`page`、`pageSize`；返回 `{ applications, total, page }` |
+| `POST /api/admin/enterprise-applications/:id/review` | `{ decision, note }`；`decision` 为 `approve` 或 `reject`，仅处理 `pending` 申请（否则 `409`）。通过时事务内创建 `active` 企业组织与该组织的 `org_member` 邀请码（`maxUses = seatLimit`），返回 `{ application, organization?, inviteCode? }`；审核写审计日志 `enterprise_application_review` |
+| `GET /api/admin/promotions/assignments` | 查询 `promoterUserId`、`query`、`page`、`pageSize`；返回 `{ assignments, total, page }`，项内含推广员名称 `promoterName` |
+| `POST /api/admin/promotions/assignments` | `{ promoterUserId, productId, productTitle, shortTitle?, category?, shopName?, coverUrl?, salePrice?, note? }`；仅可分配给已启用的 `promoter` 账号，`(promoterUserId, productId)` 唯一；重复 `409`，返回 `{ assignment }` |
+| `DELETE /api/admin/promotions/assignments/:id` | 解除推广归属并写审计 `promotion_unassign`，返回 `{ deleted: true }` |
 
 #### 多场景定价（2 个）
 

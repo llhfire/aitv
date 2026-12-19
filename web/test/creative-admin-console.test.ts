@@ -126,8 +126,8 @@ function kpi(overrides: Partial<AdminAnalyticsKpi> = {}): AdminAnalyticsKpi {
 }
 
 describe("运营控制台路由与预加载", () => {
-    test("注册 /admin 根路由与 7 个子路由，并兼容 /operations", () => {
-        expect(ADMIN_CHILD_PATHS).toHaveLength(7);
+    test("注册 /admin 根路由与 8 个子路由，并兼容 /operations", () => {
+        expect(ADMIN_CHILD_PATHS).toHaveLength(8);
         for (const child of ADMIN_CHILD_PATHS) {
             const matches = matchRoutes(adminConsoleRoutes, `/admin/${child}`);
             expect(matches).not.toBeNull();
@@ -174,7 +174,7 @@ describe("AdminLayout 访问控制与壳层", () => {
         expect(html).not.toContain("运营管理后台");
     });
 
-    test("管理员展示 228px 侧栏、7 项导航与返回创作工作台", () => {
+    test("管理员展示 228px 侧栏、8 项导航与返回创作工作台", () => {
         useUserStore.setState({
             user: {
                 id: "admin-1",
@@ -198,7 +198,7 @@ describe("AdminLayout 访问控制与壳层", () => {
         expect(useUserStore.getState().user?.role).toBe("admin");
         expect(html).toContain("data-admin-console");
         expect(html).toContain("w-[228px]");
-        for (const label of ["数据分析", "用户管理", "企业与邀请码", "定价管理", "任务监控", "模型配置", "审计日志"]) {
+        for (const label of ["数据分析", "用户管理", "企业与邀请码", "定价管理", "推广归属分配", "任务监控", "模型配置", "审计日志"]) {
             expect(html).toContain(label);
         }
         expect(html).toContain("返回创作工作台");

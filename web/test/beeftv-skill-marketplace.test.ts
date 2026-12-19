@@ -14,7 +14,7 @@ async function source(path: string) {
 test("implemented skill route is discoverable while reference experiments remain hidden", async () => {
     const [router, sidebar] = await Promise.all([
         source("../src/router.tsx"),
-        source("../src/components/layout/workspace-sidebar-nav.tsx"),
+        source("../src/components/layout/workspace-sidebar-nav-config.ts"),
     ]);
     expect(router).toContain('{ path: "/skill", element: <Navigate to="/skills" replace /> }');
     expect(router).toContain('{ path: "/skills", element: deferred(<SkillsPage />) }');

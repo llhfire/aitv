@@ -154,9 +154,25 @@ func (s *Server) serveAuthAPI(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		mediaOK(w, map[string]any{
-			"registrationMode":    settings.Mode,
-			"defaultBonusCredits": settings.DefaultBonusCredits,
+			"registrationMode":             settings.Mode,
+			"defaultBonusCredits":          settings.DefaultBonusCredits,
+			"enterpriseApplicationEnabled": true,
+			// External SMS/WeChat providers are not configured in this build;
+			// clients must render these honestly as unavailable instead of
+			// displaying fake login controls.
+			"loginMethods": map[string]bool{
+				"password": true,
+				"phoneSms": false,
+				"wechat":   false,
+			},
 		})
+		return true
+	case "/api/auth/enterprise-applications":
+		if r.Method != http.MethodPost {
+			previewError(w, http.StatusMethodNotAllowed, "method_not_allowed", "请求方法不支持")
+			return true
+		}
+		s.authSubmitEnterpriseApplication(w, r)
 		return true
 	case "/api/auth/register":
 		if r.Method != http.MethodPost {

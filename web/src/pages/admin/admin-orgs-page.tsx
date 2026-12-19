@@ -19,9 +19,10 @@ import {
     type AdminNoticePayload,
 } from "./admin-shared";
 import { ADMIN_REGISTRATION_MODE_LABELS, adminErrorMessage } from "./admin-utils";
+import { EnterpriseApplicationsTab } from "./admin-enterprise-applications-tab";
 import { InvitesListTab, OrgsListTab } from "./admin-orgs-tabs";
 
-type OrgsTab = "orgs" | "invites";
+type OrgsTab = "orgs" | "invites" | "applications";
 
 export default function AdminOrgsPage() {
     const [tab, setTab] = useState<OrgsTab>("orgs");
@@ -194,11 +195,18 @@ export default function AdminOrgsPage() {
                     options={[
                         { value: "orgs", label: "公司企业列表" },
                         { value: "invites", label: "邀请码管理" },
+                        { value: "applications", label: "企业入驻申请" },
                     ]}
                 />
             </div>
 
-            {tab === "orgs" ? <OrgsListTab onNotice={setNotice} /> : <InvitesListTab onNotice={setNotice} />}
+            {tab === "orgs" ? (
+                <OrgsListTab onNotice={setNotice} />
+            ) : tab === "invites" ? (
+                <InvitesListTab onNotice={setNotice} />
+            ) : (
+                <EnterpriseApplicationsTab onNotice={setNotice} />
+            )}
         </AdminPage>
     );
 }

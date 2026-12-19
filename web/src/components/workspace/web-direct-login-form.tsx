@@ -310,7 +310,7 @@ export function WebDirectLoginForm({
             <div className="web-login-footer">
                 <span>
                     还没有账号？{" "}
-                    <a href={BEEFTV_REGISTER_URL} target="_blank" rel="noopener noreferrer">
+                    <a href={BEEFTV_REGISTER_URL}>
                         注册
                     </a>
                 </span>

@@ -67,3 +67,30 @@ tbody th { position: sticky; left: 0; background: #fff; font-weight: 600; }
 .radio-option input { width: 16px; min-height: 16px; height: 16px; margin: 0; padding: 0; accent-color: #185adb; }
 [data-company-field] { display: flex; flex-direction: column; gap: 9px; }
 [data-company-field][hidden], [data-auth-panel][hidden] { display: none; }
+
+.logout { margin: 0; }
+.login-method-tabs { display: flex; gap: 6px; margin: 16px 0 0; flex-wrap: wrap; }
+.login-method-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; margin: 0; border-radius: 7px; background: #eef2f7; color: #42536b; padding: 0 10px; font-size: 13px; font-weight: 600; }
+.login-method-tab:hover { background: #e2e9f2; }
+.login-method-tab[aria-selected="true"] { background: #185adb; color: #fff; }
+.login-method-tab[aria-disabled="true"] { cursor: not-allowed; opacity: .78; }
+.method-badge { border-radius: 4px; background: rgb(255 255 255 / 55%); padding: 1px 5px; font-size: 10px; font-weight: 600; }
+textarea { font: inherit; width: 100%; min-height: 84px; border: 1px solid #aab6c7; border-radius: 7px; background: #fff; color: #172437; padding: 10px 12px; font-size: 15px; resize: vertical; }
+textarea:focus-visible { outline: 3px solid #185adb; outline-offset: 2px; }
+.login-card [data-auth-panel][hidden], .login-card [data-login-panel][hidden], .login-card [data-enterprise-field][hidden] { display: none; }
+@media (max-width: 820px) {
+  body { min-width: 0; }
+  .topbar { height: auto; min-height: 60px; padding: 10px 16px; flex-wrap: wrap; gap: 8px; }
+  .login-layout { grid-template-columns: 1fr; gap: 24px; min-height: 0; padding: 24px 16px 48px; max-width: 560px; }
+  .intro { padding-left: 0; }
+  .intro h1 { font-size: 30px; }
+  .intro-rule { margin-top: 20px; }
+  .login-card { padding: 22px 18px; }
+  .auth-tabs { flex-wrap: wrap; }
+  .auth-tab { flex: 1 1 30%; }
+  .workspace { padding: 28px 16px 56px; }
+  .overview { grid-template-columns: 1fr; }
+  .columns { grid-template-columns: 1fr; }
+  .heading h1 { font-size: 28px; }
+  input:not([type="hidden"]), select, button { min-height: 44px; }
+}

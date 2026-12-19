@@ -9,6 +9,8 @@ import { AppChangelogHost } from "@/components/layout/app-changelog-modal";
 import { DesktopUpdateReadyToastHost, requestDesktopUpdateRestart } from "@/components/layout/desktop-update-ready-toast";
 import { WorkspaceArchiveToastHost } from "@/components/layout/workspace-archive-toast";
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
+import { WorkspaceMobileBottomNav } from "@/components/layout/workspace-mobile-bottom-nav";
+import { TaskAlertToast } from "@/components/creative/task-alert-toast";
 import { WorkspaceSidebarToggle } from "@/components/layout/workspace-sidebar-toggle";
 import {
     canShowCanvasSidebar,
@@ -26,7 +28,7 @@ import { isMacDesktopInsetTitlebarActive, subscribeDesktopTitlebar } from "@/lib
 import { cn } from "@/lib/utils";
 import { isCanvasEditorPath, isSpatialWorkbenchPath } from "@/lib/workspace-routes";
 import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
-import { isWebWorkspaceMode } from "@/services/workspace-mode";
+import { isCreativePreviewMode, isWebWorkspaceMode } from "@/services/workspace-mode";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
 import { resolveActiveCanvasId, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
@@ -70,6 +72,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
 
     const isCanvasRoute = isCanvasEditorPath(pathname);
     const hideChrome = isCanvasRoute;
+    const showMobileBottomNav = !hideChrome && isCreativePreviewMode();
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
     const canvasSidebarAllowed = canShowCanvasSidebar(pathname, search) && !canvasFocusMode;
     const showCanvasSidebar = canvasSidebarAllowed && canvasSidebarOpen;
@@ -232,6 +235,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
             <div
                 className={cn("app-workspace-shell flex h-dvh min-h-0 w-full flex-col overflow-hidden", spatialWorkbench && "is-spatial")}
                 data-workspace-titlebar={showWindowToggle || undefined}
+                data-mobile-bottom-nav={showMobileBottomNav || undefined}
             >
                 {showWindowToggle ? (
                     <div className="app-workspace-window-bar">
@@ -328,6 +332,14 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                             </div>
                         ) : null}
                         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+                        {showMobileBottomNav ? (
+                            <WorkspaceMobileBottomNav
+                                moreExpanded={sidebarExpanded}
+                                onOpenMore={() => {
+                                    setMobileSidebarExpanded((current) => !current);
+                                }}
+                            />
+                        ) : null}
                     </div>
                 </div>
 
@@ -336,6 +348,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                 <AppChangelogHost onRestartUpdate={() => requestDesktopUpdateRestart()} />
                 {!isWebWorkspaceMode() ? <DesktopUpdateReadyToastHost /> : null}
                 <WorkspaceArchiveToastHost />
+                <TaskAlertToast />
             </div>
         </>
     );

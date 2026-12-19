@@ -9,9 +9,15 @@
 | 阶段 | 页面要点 | 主要后端动作 |
 | --- | --- | --- |
 | 1. 选品与建档 | 粘贴抖音分享链接/商品 ID 解析商品（标题、价格、主图、SKU 等）；导入飞书公开文档或直接粘贴正文/上传 `.md`/`.txt`，生成 Brief 与商品画像 | `POST /api/commerce/projects`、`POST /projects/:id/parse-goods`、`POST /projects/:id/fetch-feishu`、`PUT /projects/:id` |
-| 2. 脚本与拍摄指引 | 生成多版本脚本矩阵（`ScriptPlan.versions`，含切入角度、时长、逐镜 `ScriptShot` 的对白/动作/运镜/字幕/音效），商品画像与必提卖点、合规提示、拍摄筹备清单（场景、服装、灯光、手机设置、收音、道具）；支持切换选定版本、提词器/打印版 | `POST /projects/:id/generate-plan`、`POST /projects/:id/select-version`、`PUT /projects/:id/storyboard` |
+| 2. 脚本与拍摄指引 | 生成 3 个差异化方向的多版本脚本矩阵（`ScriptPlan.versions`：切入点、时长、逐镜 `ScriptShot` 对白/动作/运镜/字幕/音效/证件提示 `certificateNote`），美妆类默认「机制/养肤/遮瑕」等自适应方向，其他品类按画像自适应；同时输出单段口播稿 `oralScript`、摘要 `summary`、恰好 5 条发布文案 `publishCopies`、必提/可选话题 `topics.required/optional`；支持切换选定版本、复制与导出 TXT/Markdown、提词器/打印版 | `POST /projects/:id/generate-plan`、`POST /projects/:id/select-version`、`PUT /projects/:id/storyboard` |
 | 3. 镜头编排与 AI 钩子 | 四段式分镜 `hook / intro / proof / cta`；每个镜头可选 `live_action` 真人实拍、`ai_generated` AI 生成、`product_pip` 商品图画中画；可用 AI 风格化钩子建议、生成候选素材并同步状态；支持上传实拍素材与选择候选 | `POST /projects/:id/suggest-hooks`、`POST /projects/:id/generate-slot`、`POST /projects/:id/sync-slots`、`PUT /projects/:id/storyboard` |
-| 4. 口播上传与一键成片 | 上传最多 20 条原片并分析去气口/对齐；审阅时间线 EDL（片段类型 `ai_clip` / `live_clip` / `image_clip`、裁剪区间、倍速、画中画、字幕）；按多个钩子候选批量渲染测流版本，查看成片列表 | `POST /projects/:id/analyze-raw`、`PUT /projects/:id/edl`、`POST /projects/:id/render` |
+| 4. 口播上传与一键成片 | 上传最多 20 条原片并分析去气口/对齐；审阅时间线 EDL（片段类型 `ai_clip` / `live_clip` / `image_clip`、裁剪区间、倍速、画中画、字幕）；按多个钩子候选批量渲染测流版本，查看成片列表（支持复制分享链接与移动端长按保存提示） | `POST /projects/:id/analyze-raw`、`PUT /projects/:id/edl`、`POST /projects/:id/render` |
+
+### 移动端 H5 行为
+
+- `≤767px` 使用工作区底部五栏导航（`WorkspaceMobileBottomNav`，`use-media-query.ts` 的 `useIsMobileViewport`）；带货工作台阶段 1–3 可正常操作，阶段 4 在移动端隐藏并展示「请在电脑端打开进行剪辑」提示，不提供伪编辑入口。
+- 提词器与成片/素材按钮保持触控最小尺寸；分享链接使用复制按钮并提供移动端长按保存提示；窄屏卡片重排、不整体缩放页面。
+- 长视频能力不回退：一键参考广告/编辑原片对 30–180 秒视频按确定性分段策略拆分提交并合成，单段 20 积分、失败或未开始分段退款、已完成分段保留复用，超时与 `needs_attention` 由运营待核对任务台处理。
 
 ### 能力探测
 

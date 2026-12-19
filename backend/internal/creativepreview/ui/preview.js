@@ -35,7 +35,12 @@ if (authTabs.length > 0) {
       next.focus();
     });
   });
-  const startTab = authCard?.dataset.registerNotice === "true" || window.location.hash === "#register" ? "register" : "login";
+  const startTab =
+    authCard?.dataset.enterpriseNotice === "true" || window.location.hash === "#enterprise"
+      ? "enterprise"
+      : authCard?.dataset.registerNotice === "true" || window.location.hash === "#register"
+        ? "register"
+        : "login";
   selectAuthTab(startTab);
 }
 const registerForm = document.querySelector("[data-register-form]");
@@ -53,4 +58,24 @@ if (registerForm) {
   };
   radios.forEach((radio) => radio.addEventListener("change", syncAccountType));
   syncAccountType();
+}
+
+const loginMethodTabs = Array.from(document.querySelectorAll("[data-login-method]"));
+const loginMethodPanels = Array.from(document.querySelectorAll("[data-login-panel]"));
+function selectLoginMethod(name) {
+  for (const tab of loginMethodTabs) {
+    tab.setAttribute("aria-selected", String(tab.dataset.loginMethod === name));
+  }
+  for (const panel of loginMethodPanels) {
+    panel.hidden = panel.dataset.loginPanel !== name;
+  }
+}
+if (loginMethodTabs.length > 0) {
+  loginMethodTabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      if (tab.getAttribute("aria-disabled") === "true") return;
+      selectLoginMethod(tab.dataset.loginMethod);
+    });
+  });
+  selectLoginMethod("password");
 }

@@ -472,12 +472,87 @@ export function buildVersionTeleprompterScript(version: CommerceScriptVersion | 
     return buildTeleprompterScript(scriptShotsToStoryboardShots(version));
 }
 
+export function scriptPlanSummary(plan: CommerceScriptPlan): string {
+    return (plan.summary ?? "").trim();
+}
+
+export function scriptPlanOralScript(plan: CommerceScriptPlan): string {
+    return (plan.oralScript ?? "").trim();
+}
+
+export function scriptPlanPublishCopies(plan: CommerceScriptPlan): string[] {
+    return (plan.publishCopies ?? []).map((item) => item.trim()).filter(Boolean);
+}
+
+export function scriptPlanTopics(plan: CommerceScriptPlan): { required: string[]; optional: string[] } {
+    const required = (plan.topics?.required ?? []).map((item) => item.trim()).filter(Boolean);
+    const optional = (plan.topics?.optional ?? []).map((item) => item.trim()).filter(Boolean);
+    return { required, optional };
+}
+
+export function buildScriptExportBaseName(version: CommerceScriptVersion | null | undefined): string {
+    const raw = (version?.name ?? "带货脚本").trim().replace(/[\\/:*?"<>|\s]+/gu, "-").replace(/^-+|-+$/g, "");
+    return raw || "带货脚本";
+}
+
+export function buildScriptPlainText(plan: CommerceScriptPlan, version: CommerceScriptVersion): string {
+    const lines: string[] = [];
+    lines.push(version.name || "带货脚本");
+    if (version.angle.trim()) lines.push(`切入角度：${version.angle.trim()}`);
+    if (version.summary.trim()) lines.push(`版本摘要：${version.summary.trim()}`);
+    lines.push(`预计总时长：约 ${version.durationSec || 0} 秒`, "");
+    const summary = scriptPlanSummary(plan);
+    if (summary) lines.push("【文档总结】", summary, "");
+    const oral = scriptPlanOralScript(plan);
+    if (oral) lines.push("【一段式口播稿】", oral, "");
+    if (plan.strategySummary.trim()) lines.push("【策略总览】", plan.strategySummary.trim(), "");
+    const prep = plan.shootPrep;
+    const prepLines = [
+        prep.scene.trim() && `场景：${prep.scene.trim()}`,
+        prep.outfit.trim() && `穿搭：${prep.outfit.trim()}`,
+        prep.lighting.trim() && `灯光参数：${prep.lighting.trim()}`,
+        prep.cameraParams.trim() && `手机参数：${prep.cameraParams.trim()}`,
+        prep.audioNote.trim() && `收音：${prep.audioNote.trim()}`,
+        prep.props.length > 0 && `道具：${prep.props.join("、")}`,
+    ].filter(Boolean) as string[];
+    if (prepLines.length > 0) lines.push("【拍摄准备】", ...prepLines, "");
+    if (plan.complianceTips.length > 0) lines.push("【合规避坑】", ...plan.complianceTips.map((tip) => `- ${tip}`), "");
+    const copies = scriptPlanPublishCopies(plan);
+    if (copies.length > 0) {
+        lines.push("【发布文案】", ...copies.map((copy, index) => `${index + 1}. ${copy}`), "");
+    }
+    const topics = scriptPlanTopics(plan);
+    if (topics.required.length > 0 || topics.optional.length > 0) {
+        lines.push("【话题】");
+        if (topics.required.length > 0) lines.push(`必带：${topics.required.join(" ")}`);
+        if (topics.optional.length > 0) lines.push(`可选：${topics.optional.join(" ")}`);
+        lines.push("");
+    }
+    lines.push("【分镜脚本】");
+    for (const shot of version.shots) {
+        lines.push(
+            `【${shot.shotNo}】${shot.timeRange || `${shot.durationSec}s`}（${shot.durationSec} 秒）`,
+            `景别运镜：${shot.camera || "—"}`,
+            `画面动作：${shot.action || "—"}`,
+            `口播文案：${shot.spokenText || "—"}`,
+            `花字/音效：${[shot.overlayHint, shot.soundEffect].map((part) => (part ?? "").trim()).filter(Boolean).join(" / ") || "—"}`,
+            `证书位置：${(shot.certificateNote ?? "").trim() || "—"}`,
+            "",
+        );
+    }
+    return lines.join("\n").trim();
+}
+
 export function buildScriptMarkdown(plan: CommerceScriptPlan, version: CommerceScriptVersion): string {
     const lines: string[] = [];
     lines.push(`# ${version.name}`, "");
     if (version.angle.trim()) lines.push(`切入角度：${version.angle.trim()}`);
     if (version.summary.trim()) lines.push(`版本摘要：${version.summary.trim()}`);
     lines.push(`预计总时长：约 ${version.durationSec || 0} 秒`, "");
+    const summary = scriptPlanSummary(plan);
+    if (summary) lines.push("## 文档总结", summary, "");
+    const oral = scriptPlanOralScript(plan);
+    if (oral) lines.push("## 一段式口播稿", oral, "");
     if (plan.strategySummary.trim()) lines.push("## 策略总览", plan.strategySummary.trim(), "");
     const prep = plan.shootPrep;
     const prepLines = [
@@ -490,6 +565,15 @@ export function buildScriptMarkdown(plan: CommerceScriptPlan, version: CommerceS
     ].filter(Boolean) as string[];
     if (prepLines.length > 0) lines.push("## 拍摄准备", ...prepLines, "");
     if (plan.complianceTips.length > 0) lines.push("## 合规避坑", ...plan.complianceTips.map((tip) => `- ${tip}`), "");
+    const copies = scriptPlanPublishCopies(plan);
+    if (copies.length > 0) lines.push("## 发布文案", ...copies.map((copy, index) => `${index + 1}. ${copy}`), "");
+    const topics = scriptPlanTopics(plan);
+    if (topics.required.length > 0 || topics.optional.length > 0) {
+        lines.push("## 话题");
+        if (topics.required.length > 0) lines.push(`- 必带：${topics.required.join(" ")}`);
+        if (topics.optional.length > 0) lines.push(`- 可选：${topics.optional.join(" ")}`);
+        lines.push("");
+    }
     lines.push("## 分镜脚本");
     for (const shot of version.shots) {
         lines.push(
@@ -497,11 +581,28 @@ export function buildScriptMarkdown(plan: CommerceScriptPlan, version: CommerceS
             `景别运镜：${shot.camera || "—"}`,
             `画面动作：${shot.action || "—"}`,
             `口播文案：${shot.spokenText || "—"}`,
-            `花字/音效：${shot.overlayHint || "—"}`,
+            `花字/音效：${[shot.overlayHint, shot.soundEffect].map((part) => (part ?? "").trim()).filter(Boolean).join(" / ") || "—"}`,
+            `证书位置：${(shot.certificateNote ?? "").trim() || "—"}`,
             "",
         );
     }
     return lines.join("\n").trim();
+}
+
+export function downloadTextFile(filename: string, content: string, mimeType: string): void {
+    if (typeof document === "undefined" || typeof URL === "undefined") {
+        throw new Error("download_unavailable");
+    }
+    const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
 }
 
 export function formatHookStyle(style?: string | null): string {

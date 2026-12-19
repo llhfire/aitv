@@ -1,6 +1,6 @@
 # 改造记录与阶段边界
 
-已提交基线为 `main` 分支 `4cfbdea8` 及之前提交，已推送到远端 `<REPO_URL>`（或使用本地 `git remote` 核对）。交接时本地工作区另有本轮未提交改动（见阶段五），尚未提交或推送。其中时间线空白上传与助手 `directMedia` 等本轮新入口仅在本地源码，尚未部署；此前一部分改动（Sub2API 视频协议、画布角色修复、模型绑定与生产 HTTPS 入口）已在目标服务器部署，并有配置启用及真实口播/短剧运行成功记录，目标环境实际版本仍须核对。本文按阶段概述功能演进与**当时/当前的真实能力边界**；不是逐行作者归属表，也不替代源码、测试与运行记录。较早阶段的条目可能已被后续实现扩展或替换，发生冲突时以当前代码与 [validation.md](validation.md) 的证据为准。
+分支 `feat/long-video-studio-admin-attention` 已包含阶段五与阶段六提交并已推送至远端；2026-12-19 已更新到目标环境（部署冒烟见 [validation.md](validation.md) 1.3）。远端仓库地址以 `<REPO_URL>` 或本地 `git remote` 为准，具体提交以 `git log` 为准。本文按阶段概述功能演进与**当时/当前的真实能力边界**；不是逐行作者归属表，也不替代源码、测试与运行记录。较早阶段的条目可能已被后续实现扩展或替换，发生冲突时以当前代码与 [validation.md](validation.md) 的证据为准。
 
 ## 前置基础（`7a626db` 之前）
 
@@ -26,7 +26,7 @@
 
 - 新增 `deploy/Caddyfile.prod`、`Dockerfile.api`、`Dockerfile.media-worker`、`docker-compose.prod.yml`、`docker-compose.postgres.yml`、`docker-compose.tools.yml` 以及早期 `deploy/creative-saas/` 模板；提供 Caddy HTTPS 入口、PostgreSQL 16、独立 Media Worker 与可选开源侧车说明。
 - 同步更新 `docs/content/docs/` 中数据库、HTTP API、任务稳定性、功能概览等公开文档与交接目录初始版本。
-- **真实状态说明**：`deploy/Dockerfile.api` 与 `deploy/docker-compose.prod.yml` 构建/启动的是 `cmd/server`，不是组合了运营后台、带货与工具箱的 `cmd/creative-preview`；`media-worker` 在编排中以 HTTP 模式运行，但当前 Go API 尚未调用 `MEDIA_WORKER_API_URL`。因此现有 Compose 模板提供了基础设施与安全基线，不等于已把全部创意 SaaS 路由部署上线（详见 [`deploy/README.md`](../../deploy/README.md) 与 [operations.md](operations.md)）。
+- **真实状态说明（阶段六后更新）**：`deploy/Dockerfile.api`、`deploy/creative-preview-entrypoint.sh` 与 `deploy/docker-compose.prod.yml` 已切换为构建/启动 `cmd/creative-preview`（含 `web/dist`、`agent-host`、PostgreSQL、TOS 私有配置与 `/api/health/live|ready` 健康检查）；本地仅完成 `docker compose config` 与入口脚本语法检查，Docker daemon 未运行，尚未构建镜像或验证容器运行。`media-worker` 在编排中以 HTTP 模式运行，但当前 Go API 尚未调用 `MEDIA_WORKER_API_URL`；仓库模板更新也不等于已部署上线（详见 [`deploy/README.md`](../../deploy/README.md) 与 [operations.md](operations.md)）。
 
 ## 阶段三：达人带货工作台后端与前端（`b8b240cf` + `4f33b6e8`）
 
@@ -58,9 +58,9 @@
 - 模型阶段验证必须在目标网络实际调用上游完成；仅保存渠道/阶段配置不等于已验证。定价默认值只是初始配置，上线前须结合供应商成本与运营策略复核，不能以零积分或默认值直接服务生产。
 - 后台任务干预能力受状态约束：管理员 `recover` 仅适用于有外部任务 ID 的失败 `canvas_video` 任务，查询原上游结果且不重复提交；一键任务不支持管理员 `recover`，取消时若预算明细存在 `inflight` 行会返回 409 `budget_inflight` 阻止不一致退款。任务重试可能重新触发上游费用，操作前须核对任务与账本。
 
-## 阶段五：本轮本地工作区改动（未提交，基于 `4cfbdea8` 的本地源码，交接时点）
+## 阶段五：时间线、模型协议、长视频与运营待核对（已提交至 `203424a2`）
 
-> 以下均为交接时本地工作区已存在但尚未提交/推送的源码改动；行为描述来自当前代码与对应测试用例路径。时间线空白上传、异步上下文与 `directMedia` 等本轮新入口尚未部署；涉及 Sub2API 视频协议、画布角色、模型绑定与 HTTPS 入口的部分此前已在目标服务器部署，本地阶段五仍包含后续改动，目标环境实际版本须核对，不能据此宣称本地工作区已整体部署或已完成线上验收。
+> 阶段五已落在提交 `53812636`..`203424a2`（含时间线空白上传、`directMedia`、Sub2API 显式视频协议、长视频分段补跑、四工坊列表/详情与运营待核对任务处理台），并随阶段六于 2026-12-19 部署到目标环境；部署冒烟结果见 [validation.md](validation.md) 1.3，真实付费/浏览器全链路仍须按该文档的未验证项单独验收。行为描述来自当前代码与对应测试用例路径。
 
 | 范围 | 本地源码改动与路径 |
 | --- | --- |
@@ -79,12 +79,34 @@
 - 前述文档整理时点只运行了文档与结构门禁：`./scripts/audit-public-docs.sh`、`node scripts/structure-budget.mjs`。
 - 参考广告「编辑原视频」同步合同更新后已运行 `cd backend && go test ./internal/oneclick/...`、`go test ./internal/creativepreview -run 'TestOneClick|TestOneclick|TestCanvasTaskSub2API|TestAdminStageVideoProtocolJSONPointer'`、`go test ./internal/protocol -run Sub2API`、`cd web && bun test test/creative-studio-draft.test.ts`、`bun run lint`、`bun run build`、`node scripts/structure-budget.mjs`、`node scripts/deadcode-budget.mjs` 与 `./scripts/audit-public-docs.sh`，均通过；全量 `go test ./...` 中 `internal/protocol` 因当前工作区缺少已构建的官方插件归档失败（既有环境前置，相关 `Sub2API` 定向用例通过）。未调用真实付费上游，未做登录态浏览器视觉验收或任何部署操作；上述行为结论来自当前本地源码与本地隔离测试，不应当作线上验收结果。
 
+## 阶段六：达人工作台路线图收口（已提交并部署）
+
+| 范围 | 改动与路径 |
+| --- | --- |
+| 移动端 H5 壳 | 新增 `web/src/hooks/use-media-query.ts`、`web/src/components/layout/workspace-mobile-bottom-nav.tsx`，在 `app-top-nav.tsx` 注入底部五栏导航；`≤767px` 隐藏旧顶栏，带货阶段 1–3 可操作，阶段 4 隐藏并提示「请在电脑端打开进行剪辑」；提词器与分享按钮适配触控尺寸，成片列表支持复制分享链接与长按保存提示（`web/src/pages/creative/commerce-teleprompter-modal.tsx`、`commerce-outputs-grid.tsx`、`creative-job-status-panel.tsx`）。 |
+| 登录/注册页 | 服务端渲染页（`backend/internal/creativepreview/ui/`）新增「企业入驻」标签与申请表单、无 JS `/form/enterprise-application` 提交；登录方式标签按 `/api/auth/config` 的 `loginMethods` 展示，当前仅开启账号password，手机短信验证码与微信扫码标注「暂未开通」并保留诚实占位，不伪造登录流程。 |
+| 企业入驻审核 | `backend/internal/creativestudio/enterprise_applications.go`、`backend/internal/creativepreview/enterprise_api.go`、`web/src/pages/admin/admin-enterprise-applications-tab.tsx`：公开提交（公司/联系人/电话/邮箱/说明，校验重复企业名与重复待审申请），管理员在 `/admin/orgs → 企业入驻申请` 列表、搜索、通过或驳回；通过时事务创建活跃企业组织与 `org_member` 邀请码（`maxUses=seatLimit`），记录审计；驳回只改状态。 |
+| 推广员与数据隔离 | `backend/internal/creativestudio/promotions.go`、`backend/internal/creativepreview/promoter_api.go`、`web/src/pages/creative/promoter-page.tsx`、`web/src/pages/admin/admin-promotions-page.tsx`：平台角色扩展 `admin|user|promoter`（`SetAccountRole`、管理端用户管理「调整平台角色」）；管理员 `/admin/promotions` 分配/删除推广商品；`/promoter` 仅推广员可进，仅从会话账号读取自己的推广商品、关联项目和视频数量（按 `commerce_projects.owner_id` 与 `product_id` 过滤），接口拒绝非推广员与任何冒充 ID；线索/成交/GMV 返回 `pending_integration` 占位。 |
+| 积分流水 | `backend/internal/creativestudio/credits_ledger.go`、`backend/internal/creativepreview/credits_api.go`、`web/src/pages/creative/credits-page.tsx`、`web/src/services/api/creative-credits.ts`：`GET /api/credits/ledger` 分页返回当前登录账号自己的流水，入口 `/credits`；不接受目标账号参数。 |
+| 带货脚本方案与导出 | `backend/internal/commerce/planner.go`、`models.go`、`web/src/pages/creative/commerce-stage-script.tsx`：脚本方案包含摘要、单段口播稿、5 条发布文案、必提/可选话题与逐镜证件提示；默认 3 个差异方向且按商品类别自适应（美妆默认机制/养肤/遮瑕等），前端支持复制、导出 TXT/Markdown。 |
+| 任务异常提醒 | `web/src/components/creative/task-alert-toast.tsx`：工作区壳定时轮询 `needs_attention` 与 `failed` 任务数量，显示可关闭的提醒并提供 `/tasks` 直达链接。 |
+| 部署与健康探针 | `backend/internal/creativepreview/health_api.go` 新增 `/api/health/live` 与 `/api/health/ready`（数据库 ping，失败 503）；`deploy/Dockerfile.api`、`deploy/creative-preview-entrypoint.sh`、`deploy/docker-compose.prod.yml` 与 `deploy/README.md` 切换为 `cmd/creative-preview` 生产入口。 |
+| 活跃任务配额 | `backend/internal/oneclick/queue.go` 增加每账号 `queued`/`running` 任务上限 `ErrTooManyActive`（默认 5，`CREATIVE_MAX_ACTIVE_ONECLICK_JOBS` 1–100），确认报价与失败补跑均校验并返回 `429` + `Retry-After: 30`，PostgreSQL 通过账号行锁串行化配额检查；拒绝时不扣积分、不创建/重启任务。 |
+| 参考广告服务就绪 | 本机预览因未开启 `-oneclick-worker` 导致参考广告创作页显示「当前制作服务暂未就绪」；以 `-oneclick-worker` 重启后恢复。`web/src/components/creative/use-creative-studio-workspace.ts` 在能力不可用期间定时与窗口聚焦自动重查 `/api/oneclick/jobs/capabilities`，`creative-studio-shell.tsx` 提示同时覆盖队列未启动与模型/价格未配置，`cmd/creative-preview/main.go` 启动日志显式说明 worker 状态。 |
+| 编辑原视频提交失败 | 本机 Fake-IP DNS 使 TOS 签名域名解析到 `198.18.x.x`，严格公网校验拒绝参考素材链接；本机预览以 `CANVAS_STRICT_FAKE_IP_DOH=1` 重启修复。`backend/internal/oneclick/seedance.go` 对素材不可读取/链接未通过安全校验返回明确安全文案，避免只显示未计费退回；新增 `TestSeedanceEditReportsUnsafeReferenceLink`。补跑真实任务已到达同步上游，但约 96 秒连接中断落为 `needs_attention`，需运营核对上游网关读超时与上游记录后再处理。 |
+| 仍待外部/后续项 | 手机短信验证码、微信扫码与电商回调本轮明确暂不接入（需外部供应商凭据与联调条件后另行排期），登录页与推广员工作台保持诚实占位；移动端阶段 4 剪辑桌面限定；独立 `media-worker` HTTP 模式尚未被 API 消费；中间分段资源过期清理缺少安全删除原语与引用核对；队列优先级/自动退避尚未单独设计（当前已有每账号活跃任务上限与手动补跑）。 |
+
+**阶段六验证边界**
+
+- 本地已运行：`cd backend && go test ./internal/creativestudio/... ./internal/commerce/...`、`go test ./internal/creativepreview/...`（修复蒙版测试伪造 PNG 输入/输出后全包通过，含新增 `TestEnterpriseApplicationAPIFlow`、`TestPromoterAPIRoleIsolation`、`TestHealthProbesReportDatabaseReadiness`）、`go test ./internal/oneclick -count=1`（含活跃任务上限确认/补跑/HTTP 429 用例）、`cd web && bun test test/creative-commerce.test.ts`、`bun run build`、`bun run lint`、`node scripts/structure-budget.mjs`、`node scripts/deadcode-budget.mjs`、`sh -n deploy/creative-preview-entrypoint.sh` 与 `docker compose -f deploy/docker-compose.prod.yml config`（占位变量）；重建并重启本机隔离预览后 `/api/health/live` 与 `/api/health/ready` 返回 200，刷新登录页确认「企业入驻」标签与登录方式占位。
+- 2026-12-19 交付前再次运行定向后端测试（`internal/oneclick`、`internal/creativestudio`、`internal/commerce`、`internal/creativepreview` 重点用例）、前端定向测试（32 pass / 0 fail）、`bun run build`、`bun run lint` 与三项仓库门禁，均通过；同日已按发布流程备份并部署到目标环境，重启前确认无活跃一键任务，健康检查与公开冒烟见 [validation.md](validation.md) 1.3。未调用真实付费上游，Docker daemon 未运行未做仓库模板镜像构建/容器启动；登录后的浏览器真机验收仍需按 validation.md 执行。
+
 ## 当前整体能力边界（交接速览）
 
-1. **多租户创意 SaaS 路由只在 `cmd/creative-preview` 中组装**；主仓官方本地应用（`cmd/desktop`、`cmd/server`、`cmd/beeftv`）是不同组合路径，不能把 `deploy/` 当前 Compose 当作已启动运营后台与带货/工具箱；阶段五的时间线空白上传等新入口尚未部署，此前已部署部分与目标环境实际版本须核对。
+1. **多租户创意 SaaS 路由只在 `cmd/creative-preview` 中组装**；主仓官方本地应用（`cmd/desktop`、`cmd/server`、`cmd/beeftv`）是不同组合路径。`deploy/` Compose 已切换为 `cmd/creative-preview` 模板但尚未完成本地 Docker 构建与容器联调；目标环境线上通过独立发布包运行 `cmd/creative-preview`，阶段五与阶段六已部署（见 [validation.md](validation.md) 1.3），后续再部署须核对目标环境实际版本。
 2. **数据面混合**：`-database-url` 可把账号、运营、一键、带货、任务、TOS 元数据放到 PostgreSQL，但画布文档 SQLite（`canvas/open_ai_canvas.db`）与 `.settings-key` 仍是本地文件；生产备份必须同时覆盖两类存储。
 3. **媒体重活仍在 API 进程内**：工具箱与带货渲染直接调用本地 FFmpeg；独立 `media-worker` 队列模式可承接一键队列，HTTP 模式接口已实现但 API 端尚未接入。
 4. **字幕与外部依赖**：生产字幕依赖带 `libass` 与 Noto CJK 的镜像；抖音解析、飞书文档、ASR、各上游模型均需在目标网络配置并验证后才算真实可用。
 5. **历史未闭环项**：参考原片编辑上游失败、口型生产凭据、旧数据逐字段全量验收与旧 WebMCP 隔离验证的边界仍在；完成新环境复验前不要升级为已通过承诺。
 6. **许可口径**：本项目已获商业合规授权，第三方开源侧车许可边界详见 [`deploy/README.md`](../../deploy/README.md) 与 [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md)。
-7. **本轮本地改动未完成线上验收**：阶段五的时间线空白上传、异步上下文与 `directMedia`/Agent 资源校验仅存在于本地未提交源码，尚未部署；显式 sub2api 协议、画布角色修复、模型绑定与生产 HTTPS 入口此前已在目标服务器部署并有配置启用及真实口播/短剧成功运行记录，但阶段五的后续本地改动是否已在目标环境需核对实际版本；真实上游与生产字幕/FFmpeg 表现仍应在目标环境另行核验。
+7. **阶段六未完成线上验收**：移动端 H5、企业入驻、推广员/积分流水、脚本方案与任务提醒只在本地分支工作区；真实上游、生产部署与浏览器真机表现仍应在目标环境另行核验。

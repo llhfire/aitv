@@ -7,22 +7,68 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"infinite-canvas/backend/internal/creativestudio"
 )
 
 var ErrInvalid = errors.New("invalid_task")
 var ErrConflict = errors.New("task_conflict")
 var ErrNotFound = errors.New("task_not_found")
+var ErrTooManyActive = errors.New("too_many_active_jobs")
 var identity = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var externalIdentity = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,256}$`)
 var validKinds = map[string]bool{"marketing-studio": true, "drama-studio": true, "ad-reference": true, "ad-skit": true, "voice-only": true}
+
+const defaultMaxActiveJobsPerOwner = 5
+
+// maxActiveJobsPerOwner bounds queued/running jobs per account so a single
+// account cannot flood the shared worker queue. CREATIVE_MAX_ACTIVE_ONECLICK_JOBS
+// accepts 1-100; missing or invalid values fall back to the default.
+func maxActiveJobsPerOwner() int {
+	raw := strings.TrimSpace(os.Getenv("CREATIVE_MAX_ACTIVE_ONECLICK_JOBS"))
+	if raw == "" {
+		return defaultMaxActiveJobsPerOwner
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil || parsed < 1 || parsed > 100 {
+		return defaultMaxActiveJobsPerOwner
+	}
+	return parsed
+}
+
+func checkActiveJobLimit(tx *gorm.DB, owner, excludeJobID string) error {
+	// PostgreSQL serializes quota checks per account via the account row so two
+	// concurrent confirmations cannot both observe the last free slot.
+	if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
+		var lock creativestudio.Account
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", owner).Take(&lock).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
+	limit := maxActiveJobsPerOwner()
+	query := tx.Model(&Job{}).Where("owner = ? AND status IN ?", owner, []string{"queued", "running"})
+	if excludeJobID != "" {
+		query = query.Where("id <> ?", excludeJobID)
+	}
+	var active int64
+	if err := query.Count(&active).Error; err != nil {
+		return err
+	}
+	if active >= int64(limit) {
+		return ErrTooManyActive
+	}
+	return nil
+}
 
 type Job struct {
 	ID         string     `json:"id" gorm:"primaryKey;size:36"`

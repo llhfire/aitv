@@ -1,7 +1,8 @@
 name: beeftv-prod
 
-# Full production stack: Caddy (public 80/443) -> API (internal :8080),
-# isolated Media Worker (internal :8090), and PostgreSQL 16 (internal :5432).
+# Full creative-saas production stack: Caddy (public 80/443) -> creative-preview
+# API (internal :8080), isolated Media Worker (internal :8090), and PostgreSQL
+# 16 (internal :5432).
 #
 # Every credential is read from the environment / deploy/.env at deploy time.
 # Do not commit .env, .settings-key, TOS keys, or generated credentials.
@@ -30,7 +31,7 @@ services:
     restart: unless-stopped
 
   api:
-    image: beeftv-api:${BEEFTV_IMAGE_TAG:-latest}
+    image: beeftv-creative-api:${BEEFTV_IMAGE_TAG:-latest}
     build:
       context: ..
       dockerfile: deploy/Dockerfile.api
@@ -38,21 +39,15 @@ services:
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
         BUILD_VERSION: ${BUILD_VERSION:-}
     environment:
-      CANVAS_PROFILE: web
-      CANVAS_BACKEND_ADDR: ":8080"
-      CANVAS_BACKEND_DATA_DIR: /data
-      CANVAS_DATABASE_DRIVER: postgres
-      DATABASE_URL: postgres://${POSTGRES_USER:-beeftv}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-beeftv}?sslmode=disable
-      CANVAS_AUTO_MIGRATE: "true"
-      CANVAS_SHUTDOWN_TIMEOUT: ${CANVAS_SHUTDOWN_TIMEOUT:-10m}
-      CANVAS_WEB_PUBLIC_ORIGIN: https://${SAAS_DOMAIN:?set SAAS_DOMAIN to the public domain}
-      CANVAS_WEB_ALLOWED_ORIGINS: https://${SAAS_DOMAIN:?set SAAS_DOMAIN to the public domain}
-      CANVAS_CORS_ORIGINS: https://${SAAS_DOMAIN:?set SAAS_DOMAIN to the public domain}
-      CANVAS_WEB_SESSION_KEY: ${CANVAS_WEB_SESSION_KEY:?set CANVAS_WEB_SESSION_KEY}
-      BEEFTV_WEB_CLIENT_SECRET: ${BEEFTV_WEB_CLIENT_SECRET:?set BEEFTV_WEB_CLIENT_SECRET}
-      BEEFTV_AGENT_HOST_URL: ${BEEFTV_AGENT_HOST_URL:?set BEEFTV_AGENT_HOST_URL}
-      BEEFTV_AGENT_HOST_TOKEN: ${BEEFTV_AGENT_HOST_TOKEN:?set BEEFTV_AGENT_HOST_TOKEN}
-      # Public deployment rejects private/loopback upstreams by default.
+      # creative-preview reads its own flags/env; legacy CANVAS_* database and
+      # session variables from cmd/server are intentionally not used here.
+      CREATIVE_ORIGIN: https://${SAAS_DOMAIN:?set SAAS_DOMAIN to the public domain}
+      CREATIVE_DATABASE_URL: postgres://${POSTGRES_USER:-beeftv}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-beeftv}?sslmode=disable
+      CREATIVE_ONECLICK: ${CREATIVE_ONECLICK:-true}
+      CREATIVE_ONECLICK_WORKER: ${CREATIVE_ONECLICK_WORKER:-true}
+      CREATIVE_MAX_ACTIVE_ONECLICK_JOBS: ${CREATIVE_MAX_ACTIVE_ONECLICK_JOBS:-5}
+      CREATIVE_CANVAS_AGENT: ${CREATIVE_CANVAS_AGENT:-true}
+      # Public deployment rejects private/loopback upstreams.
       CANVAS_ALLOW_PRIVATE_UPSTREAMS: "false"
       CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: ${CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS:-}
       TOS_BUCKET: ${TOS_BUCKET:?set TOS_BUCKET}
@@ -62,16 +57,17 @@ services:
       TOS_SECRET_ACCESS_KEY: ${TOS_SECRET_ACCESS_KEY:?set TOS_SECRET_ACCESS_KEY}
       CANVAS_FFMPEG_PATH: /usr/bin/ffmpeg
       CANVAS_FFPROBE_PATH: /usr/bin/ffprobe
-      MEDIA_WORKER_API_URL: http://media-worker:8090
-      MEDIA_WORKER_TOKEN: ${MEDIA_WORKER_TOKEN:?set MEDIA_WORKER_TOKEN}
       TZ: ${TZ:-Asia/Shanghai}
       GIN_MODE: release
     volumes:
+      # Persistent data root holds the canvas SQLite DB, canvas assets,
+      # agent-host data, key directory and temporary work directories.
       - api-data:/data
-      # 32-byte raw key file mounted read-only; the container must not replace it.
+      # 32-byte raw model/API encryption key mounted read-only at the path
+      # creative-preview expects (<DATA_ROOT>/model-keys/.settings-key).
       - type: bind
         source: ${BEEFTV_SETTINGS_KEY_HOST_PATH:?set BEEFTV_SETTINGS_KEY_HOST_PATH}
-        target: /data/.settings-key
+        target: /data/model-keys/.settings-key
         read_only: true
         bind:
           create_host_path: false

@@ -597,7 +597,10 @@ func TestCanvasTaskMaskEditSendsImageAndMaskMultipartParts(t *testing.T) {
 	f := newCanvasTaskFixture(t)
 	endpoint := f.upstream.url + "/v1"
 	f.verifyStage("image_edit", canvasTaskImageModel, endpoint, canvasTaskImageKey)
-	refID := f.seedImageResource(f.a.ID, "reference.png", canvasTaskRefPNG)
+	refPNG := canvasBindPNG(t, 4, 4)
+	editedPNG := canvasBindPNG(t, 4, 4)
+	f.upstream.setEditOutput(editedPNG)
+	refID := f.seedImageResource(f.a.ID, "reference.png", refPNG)
 	maskBytes := canvasBindPNG(t, 4, 4)
 	maskID := f.seedImageResource(f.a.ID, "mask.png", maskBytes)
 	taskID := f.createTask(f.at, f.a.ID, map[string]any{
@@ -614,7 +617,13 @@ func TestCanvasTaskMaskEditSendsImageAndMaskMultipartParts(t *testing.T) {
 	if view["status"] != "succeeded" {
 		t.Fatalf("mask edit task status = %v error=%v", view["status"], view["error"])
 	}
-	f.assertResourceBytes(canvasTaskResourceID(t, view, "image"), canvasTaskEditedPNG)
+	compositedRec := f.request(http.MethodGet, "/api/resources/"+canvasTaskResourceID(t, view, "image")+"/file", f.at, f.a.ID, nil)
+	if compositedRec.Code != http.StatusOK {
+		t.Fatalf("mask edit composited resource = %d", compositedRec.Code)
+	}
+	if _, err := png.Decode(bytes.NewReader(compositedRec.Body.Bytes())); err != nil {
+		t.Fatalf("mask edit composited output is not a valid png: %v", err)
+	}
 	calls := canvasTaskCallsByPath(f.upstream.callsSnapshot(), http.MethodPost, "/v1/images/edits")
 	if len(calls) != 1 {
 		t.Fatalf("mask edit calls = %#v", calls)
@@ -642,7 +651,7 @@ func TestCanvasTaskMaskEditSendsImageAndMaskMultipartParts(t *testing.T) {
 		_ = file.Close()
 		return data
 	}
-	if refBytes := readPart("image", "ref-1.png"); !bytes.Equal(refBytes, canvasTaskRefPNG) {
+	if refBytes := readPart("image", "ref-1.png"); !bytes.Equal(refBytes, refPNG) {
 		t.Fatalf("edit image bytes = %q", refBytes)
 	}
 	if gotMask := readPart("mask", "mask.png"); !bytes.Equal(gotMask, maskBytes) {

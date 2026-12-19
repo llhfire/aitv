@@ -35,9 +35,9 @@ func sampleScriptPlan() ScriptPlan {
 		{Label: "成分证明", DurationSec: 5, CameraNote: "微距", ActionNote: "展示检测报告", SpokenText: "经口无毒无色无味", OverlayText: "权威检测", SoundEffect: "强调"},
 		{Label: "引导成交", DurationSec: 4, CameraNote: "中近景", ActionNote: "指向购物车", SpokenText: "点击下方链接立即抢购", OverlayText: "点击抢购", SoundEffect: "收尾"},
 	}
-	versions := make([]ScriptVersion, 0, 5)
-	angles := []string{"痛点开场", "强反差测评", "成分可视化", "场景代入", "强促销转化"}
-	for index, angle := range angles {
+	versions := make([]ScriptVersion, 0, 3)
+	angles := []string{"机制向", "养肤向", "遮瑕向"}
+	for _, angle := range angles {
 		versions = append(versions, ScriptVersion{
 			ID:          "",
 			Name:        angle + "版",
@@ -46,9 +46,13 @@ func sampleScriptPlan() ScriptPlan {
 			DurationSec: 21,
 			Shots:       shots,
 		})
-		_ = index
 	}
+	shots[2].CertificateNote = "画面右下角展示检测报告"
 	return ScriptPlan{
+		Summary:         "文档强调宝宝家庭场景、免洗无毒卖点与 59 元到手价。",
+		OralScript:      "家里有娃的注意了，玩具细菌真的很难搞。贝可食消毒喷雾免洗无毒无色无味，经口无毒，现在点击下方链接立即抢购。",
+		PublishCopies:   []string{"宝妈必备消毒喷雾", "免洗无毒太省心", "经口无毒检测更安心", "家里有娃快囤", "59 元到手冲冲冲"},
+		Topics:          ScriptTopics{Required: []string{"#母婴好物"}, Optional: []string{"#消毒喷雾", "#宝妈日常"}},
 		StrategySummary: "以宝妈痛点切入，结合成分证明与促销转化",
 		ShootPrep: ShootPrep{
 			Scenes:        []string{"家庭客厅"},
@@ -68,6 +72,7 @@ func TestGenerateProjectPlanStrictJSONAndValidation(t *testing.T) {
 	goods := GoodsInfo{
 		ProductID: "3672003964410397034",
 		Title:     "贝可食消毒喷雾",
+		Category:  "母婴用品",
 		SalePrice: 59,
 		SKUs:      []GoodsSKU{{SKUID: "1", Name: "300ml", Price: 59, DealPrice: 59}},
 	}
@@ -95,8 +100,12 @@ func TestGenerateProjectPlanStrictJSONAndValidation(t *testing.T) {
 	if fake.calls != 1 || !strings.Contains(fake.user, "贝可食消毒喷雾") || !strings.Contains(fake.user, "口播要突出宝宝安全") {
 		t.Fatalf("prompt missing context: %s", fake.user)
 	}
-	if !strings.Contains(fake.system, "5 套") || !strings.Contains(fake.system, "complianceTips") {
+	if !strings.Contains(fake.system, "3 套") || !strings.Contains(fake.system, "complianceTips") ||
+		!strings.Contains(fake.system, "oralScript") || !strings.Contains(fake.system, "publishCopies") {
 		t.Fatalf("system prompt missing instructions: %s", fake.system)
+	}
+	if !strings.Contains(fake.user, "非美妆类目") {
+		t.Fatalf("non-beauty direction hint missing: %s", fake.user)
 	}
 	if profile.CreatorPersona != "成分党宝妈测评" || len(profile.MustMentionPrice) != 1 || profile.MustMentionPrice[0] != "59元到手" {
 		t.Fatalf("profile merge failed: %#v", profile)
@@ -104,11 +113,28 @@ func TestGenerateProjectPlanStrictJSONAndValidation(t *testing.T) {
 	if len(profile.TargetAudience) != 1 || profile.TargetAudience[0] != "有宝宝的家庭" || len(profile.CoreSellingPoints) != 2 {
 		t.Fatalf("generated profile lost: %#v", profile)
 	}
-	if len(plan.Versions) != 5 || plan.Versions[0].ID != "version-1" || plan.Versions[4].Name != "强促销转化版" {
+	if len(plan.Versions) != 3 || plan.Versions[0].ID != "version-1" || plan.Versions[2].Name != "遮瑕向版" {
 		t.Fatalf("versions normalized wrong: %#v", plan.Versions)
 	}
 	if len(plan.ShootPrep.Scenes) != 1 || len(plan.ComplianceTips) != 2 {
 		t.Fatalf("shoot prep/compliance missing: %#v", plan)
+	}
+	if plan.Summary == "" || plan.OralScript == "" || len(plan.PublishCopies) != 5 || len(plan.Topics.Required) != 1 {
+		t.Fatalf("new script plan fields missing: %#v", plan)
+	}
+	if plan.Versions[0].Shots[2].CertificateNote == "" {
+		t.Fatalf("certificate note lost: %#v", plan.Versions[0].Shots[2])
+	}
+}
+
+func TestGenerateProjectPlanBeautyDirectionHint(t *testing.T) {
+	beauty := GoodsInfo{Title: "轻透控油持妆粉底液", Category: "美妆护肤"}
+	if hint := plannerDirectionHint(beauty); !strings.Contains(hint, "机制向") || !strings.Contains(hint, "养肤向") || !strings.Contains(hint, "遮瑕向") {
+		t.Fatalf("beauty hint = %q", hint)
+	}
+	other := GoodsInfo{Title: "厨房收纳架", Category: "家居日用"}
+	if hint := plannerDirectionHint(other); !strings.Contains(hint, "自适应") || strings.Contains(hint, "遮瑕向") {
+		t.Fatalf("non-beauty hint = %q", hint)
 	}
 }
 
@@ -125,9 +151,11 @@ func TestGenerateProjectPlanRejectsInvalidOrIncompleteJSON(t *testing.T) {
 		{name: "llm error", reply: "", err: errors.New("timeout")},
 		{name: "not json", reply: "我觉得这样写比较好"},
 		{name: "empty object", reply: `{}`},
-		{name: "missing versions", reply: `{"profile":{"targetAudience":["宝妈"],"coreSellingPoints":["无毒"],"creatorPersona":"宝妈"},"scriptPlan":{"strategySummary":"策略","shootPrep":{"scenes":["客厅"]},"complianceTips":["合规"],"versions":[]}}`},
-		{name: "missing compliance", reply: `{"profile":{"targetAudience":["宝妈"],"coreSellingPoints":["无毒"],"creatorPersona":"宝妈"},"scriptPlan":{"strategySummary":"策略","shootPrep":{"scenes":["客厅"]},"versions":[{"name":"版本","summary":"摘要","durationSec":5,"shots":[{"label":"镜头","durationSec":5,"spokenText":"口播"}]}]}}`},
-		{name: "shot without duration", reply: `{"profile":{"targetAudience":["宝妈"],"coreSellingPoints":["无毒"],"creatorPersona":"宝妈"},"scriptPlan":{"strategySummary":"策略","shootPrep":{"scenes":["客厅"]},"complianceTips":["合规"],"versions":[{"name":"版本","summary":"摘要","durationSec":5,"shots":[{"label":"镜头","durationSec":0,"spokenText":"口播"}]}]}}`},
+		{name: "missing versions", reply: `{"profile":{"targetAudience":["宝妈"],"coreSellingPoints":["无毒"],"creatorPersona":"宝妈"},"scriptPlan":{"summary":"总结","oralScript":"口播","strategySummary":"策略","shootPrep":{"scenes":["客厅"]},"complianceTips":["合规"],"publishCopies":["a","b","c","d","e"],"topics":{"required":["#必带"]},"versions":[]}}`},
+		{name: "missing summary", reply: `{"profile":{"targetAudience":["宝妈"],"coreSellingPoints":["无毒"],"creatorPersona":"宝妈"},"scriptPlan":{"oralScript":"口播","strategySummary":"策略","shootPrep":{"scenes":["客厅"]},"complianceTips":["合规"],"publishCopies":["a","b","c","d","e"],"topics":{"required":["#必带"]},"versions":[{"name":"版本","summary":"摘要","durationSec":5,"shots":[{"label":"镜头","durationSec":5,"spokenText":"口播"}]}]}}`},
+		{name: "missing publish copies", reply: `{"profile":{"targetAudience":["宝妈"],"coreSellingPoints":["无毒"],"creatorPersona":"宝妈"},"scriptPlan":{"summary":"总结","oralScript":"口播","strategySummary":"策略","shootPrep":{"scenes":["客厅"]},"complianceTips":["合规"],"topics":{"required":["#必带"]},"versions":[{"name":"版本","summary":"摘要","durationSec":5,"shots":[{"label":"镜头","durationSec":5,"spokenText":"口播"}]}]}}`},
+		{name: "missing compliance", reply: `{"profile":{"targetAudience":["宝妈"],"coreSellingPoints":["无毒"],"creatorPersona":"宝妈"},"scriptPlan":{"summary":"总结","oralScript":"口播","strategySummary":"策略","shootPrep":{"scenes":["客厅"]},"publishCopies":["a","b","c","d","e"],"topics":{"required":["#必带"]},"versions":[{"name":"版本","summary":"摘要","durationSec":5,"shots":[{"label":"镜头","durationSec":5,"spokenText":"口播"}]}]}}`},
+		{name: "shot without duration", reply: `{"profile":{"targetAudience":["宝妈"],"coreSellingPoints":["无毒"],"creatorPersona":"宝妈"},"scriptPlan":{"summary":"总结","oralScript":"口播","strategySummary":"策略","shootPrep":{"scenes":["客厅"]},"complianceTips":["合规"],"publishCopies":["a","b","c","d","e"],"topics":{"required":["#必带"]},"versions":[{"name":"版本","summary":"摘要","durationSec":5,"shots":[{"label":"镜头","durationSec":0,"spokenText":"口播"}]}]}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

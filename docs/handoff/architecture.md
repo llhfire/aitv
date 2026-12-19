@@ -58,12 +58,12 @@ flowchart LR
   ONE --> MODELS
 ```
 
-> 图中 `-.-` 表示可选独立进程。当前 `deploy/docker-compose.prod.yml` 将 `api` 构建为 `cmd/server`、将 `media-worker` 以 HTTP 模式运行；运营后台、双轨账号、带货与工具箱等路由只由 `cmd/creative-preview` 组装，生产切换入口与现状说明见 [operations.md](operations.md) 与 [`deploy/README.md`](../../deploy/README.md)。
+> 图中 `-.-` 表示可选独立进程。当前 `deploy/docker-compose.prod.yml` 与 `deploy/Dockerfile.api` 将 `api` 构建为 `cmd/creative-preview`（打包 Vite 构建产物与 `agent-host`，使用 PostgreSQL、TOS 私有配置文件与 `/api/health/ready` 健康检查），并将 `media-worker` 以 HTTP 模式运行；运营后台、双轨账号、企业入驻、推广员、积分流水、带货与工具箱等路由只由 `cmd/creative-preview` 组装，生产对接与现状说明见 [operations.md](operations.md) 与 [`deploy/README.md`](../../deploy/README.md)。
 
 ### 运行时事实与边界
 
-- **组合入口（SaaS 路径）**：`backend/cmd/creative-preview` 是当前仓库唯一引用 `internal/creativepreview` 的包；它组合了双轨账号、运营后台、画布运行时、画布任务、素材 API、一键制作、达人带货、创作工具箱、创意历史与内置助手桥接。
-- **与主仓官方本地应用是不同组合路径**：`backend/cmd/desktop`（Wails 本地单用户工作区，经 `bootstrap.Open` 启动）、`backend/cmd/server`（通用 BeefTV 服务端，`bootstrap.ProfileServer` / `ProfileWeb`；`deploy/Dockerfile.api` 当前构建目标）和 `backend/cmd/beeftv`（连接运行中本地工作区的 CLI/MCP）都不组合 `internal/creativepreview`，不挂载 `/admin/*`、`/api/admin/*`、`/api/commerce/*`、`/api/creative-tools/*`。它们的身份模型（无多租户账号/邀请码）、数据目录与模型配置方式与 `creative-preview` 不同，不能把一方的部署当作另一方已上线。以上只说明本地源码组合关系；时间线空白上传与助手 `directMedia` 等本轮新入口尚未部署，此前 Sub2API 视频协议、画布角色修复、模型绑定与生产 HTTPS 入口已在目标服务器部署并有真实运行记录，目标环境实际版本须核对，仓库本身不构成部署证明。
+- **组合入口（SaaS 路径）**：`backend/cmd/creative-preview` 是当前仓库唯一引用 `internal/creativepreview` 的包；它组合了双轨账号、企业入驻申请、平台角色与推广员工作台、积分流水、运营后台、画布运行时、画布任务、素材 API、一键制作、达人带货、创作工具箱、创意历史与内置助手桥接。
+- **与主仓官方本地应用是不同组合路径**：`backend/cmd/desktop`（Wails 本地单用户工作区，经 `bootstrap.Open` 启动）、`backend/cmd/server`（通用 BeefTV 服务端，`bootstrap.ProfileServer` / `ProfileWeb`；仍可独立构建部署）和 `backend/cmd/beeftv`（连接运行中本地工作区的 CLI/MCP）都不组合 `internal/creativepreview`，不挂载 `/admin/*`、`/api/admin/*`、`/api/commerce/*`、`/api/creative-tools/*`。它们的身份模型（无多租户账号/邀请码）、数据目录与模型配置方式与 `creative-preview` 不同，不能把一方的部署当作另一方已上线。以上只说明本地源码组合关系；阶段五（时间线、模型协议、长视频、运营待核对）与阶段六（移动 H5、企业入驻、推广员、积分流水、脚本方案、任务提醒）目前位于本地分支，是否已部署到目标环境须以实际发布记录为准，仓库本身不构成部署证明。
 - **主数据库范围**：`creative-preview` 的 `-database-url`（`postgres://...`）会让**账号/组织/邀请码/审计/积分账本/模型与定价/外部配置、一键任务与预算、带货项目与商品缓存、TOS 元数据与旧归档映射、画布任务**共用同一个 PostgreSQL 库；但没有 `-database-url` 时这些数据分散在 `accounts.sqlite`、`media-import.sqlite`（仅启用 TOS 旧归档时）、`canvas-tasks.sqlite`。
 - **画布文档库**：BeefTV 画布运行时仍以 `bootstrap.Open(ProfileServer, DataDir=<root>/canvas)` 启动，默认使用本地 SQLite `<root>/canvas/open_ai_canvas.db`，即使传入 `-database-url` 也不会自动把画布文档库切到 PostgreSQL（详见 [migration.md](migration.md)）。
 - **素材与模型凭据**：媒体对象在私有 TOS，按用户隔离对象键；模型渠道密钥、阶段模型密钥、TikHub/JustOneAPI Token 使用 `<root>/model-keys/.settings-key`（AES-GCM）加密后落库，明文只在服务端处理请求时短暂解密。
@@ -93,34 +93,39 @@ flowchart LR
 
 | 路由 | 页面/能力 |
 | --- | --- |
-| `/`（未登录） | 内置登录/注册页（服务端 HTML，展示注册模式与邀请码/企业字段）；已登录且挂载前端时跳转 `/canvas` |
+| `/`（未登录） | 内置登录/注册页（服务端 HTML，展示注册模式与邀请码/企业字段、企业入驻申请标签、登录方式诚实占位）；已登录且挂载前端时跳转 `/canvas` |
 | `/canvas`、`/canvas/:id` | BeefTV 画布工作区；`/projects`、`/project` 等画布入口保留 |
 | `/studio/oneclick` | 重定向到 `/studio/marketing` |
 | `/studio/marketing` | 产品口播广告（首帧自动合成或复用已有首帧，上传商品/人物素材） |
 | `/studio/drama` | 短剧创作（剧本初稿/审稿/修订、角色服化道、分镜并发、拼接） |
 | `/studio/skit` | 搞笑带货小剧场（15 秒钩子广告、脚本生成/编辑、商品图最多 4 张） |
-| `/studio/reference` | 参考广告创作（reference 新片模式：1–5 个参考视频 + 最多 4 张人物/商品参考；edit 原片编辑模式：1 个 4–30 秒原视频 + 明确编辑指令，参考图片最多 4 张、参考音频最多 4 段且合计 ≤15 秒，均可选；超过 15 秒或带参考素材须整秒） |
+| `/studio/reference` | 参考广告创作（reference 新片模式：1–5 个参考视频 + 最多 4 张人物/商品参考；edit 原片编辑模式：1 个 4–30 秒原视频 + 明确编辑指令，参考图片最多 4 张、参考音频最多 4 段且合计 ≤15 秒，均可选；超过 15 秒或带参考素材须整秒；30–180 秒自动分段合成） |
 | `/studio/tools` | 创作工具箱：视频抽帧、横转竖改比例、字幕与剧本拆解、爆款提示词广场 |
-| `/studio/commerce`、`/studio/commerce/:projectId` | 达人带货四阶段工作台（项目列表/详情） |
+| `/studio/commerce`、`/studio/commerce/:projectId` | 达人带货四阶段工作台（项目列表/详情）；移动端仅展示阶段 1–3，阶段 4 隐藏并提示电脑端打开 |
 | `/tasks` | 任务中心（一键任务、画布任务与只读历史） |
 | `/library` | 素材库；`/archive` 旧作品；`/assets` 通用资产页 |
+| `/credits` | 当前账号自己的积分流水与余额（分页） |
+| `/promoter` | 推广员工作台（仅 `role=promoter` 可访问；我的推广商品、关联项目/视频数、待接入线索/成交占位） |
 | `/admin`、`/admin/*` | 独立运营控制台（`/admin` 重定向到 `/admin/analytics`）；`/operations` 重定向 `/admin` |
 | `/admin/analytics` | 数据分析（今日/7 天/30 天、KPI、趋势、失败原因、场景/模型、Top 消费者、CSV 导出） |
-| `/admin/users` | 用户管理（查询/筛选、新建、详情、积分、重置密码、踢下线、禁用/启用） |
-| `/admin/orgs` | 企业与邀请码（注册策略、企业列表、成员、积分、邀请码） |
+| `/admin/users` | 用户管理（查询/筛选、新建、详情、积分、重置密码、踢下线、禁用/启用、调整平台角色） |
+| `/admin/orgs` | 企业与邀请码（注册策略、公司企业列表、成员、积分、邀请码、企业入驻申请审核） |
 | `/admin/pricing` | 定价管理（20 个业务场景、积分/成本/计费单位/毛利率预警） |
-| `/admin/tasks` | 任务监控（三来源、汇总、恢复/取消退积分/重试、诊断抽屉） |
+| `/admin/promotions` | 推广归属分配（按推广员/关键词筛选、分配/删除推广商品） |
+| `/admin/tasks` | 任务监控（三来源、汇总、待核对处理台、恢复/取消退积分/重试、诊断抽屉） |
 | `/admin/models` | 模型配置（上游渠道池、平台模型池、业务阶段路由、外部数据接口） |
 | `/admin/audits` | 审计日志（动作、操作者、目标、详情、分页） |
 
-`creative-preview` 模式下工作区侧栏为：画布；一键创作（带货项目、产品口播广告、短剧创作、搞笑带货小剧场、参考广告创作、创作工具箱）；资产与管理（素材库、任务中心、管理员可见的运营后台）。旧作品归档不在侧栏展示，仍可通过 `/archive` 访问。详细页面操作见 [admin-and-accounts.md](admin-and-accounts.md) 与 [commerce-and-toolbox.md](commerce-and-toolbox.md)。
+`creative-preview` 模式下工作区侧栏为：画布；一键创作（带货项目、产品口播广告、短剧创作、搞笑带货小剧场、参考广告创作、创作工具箱）；资产与管理（素材库、任务中心、积分流水、管理员可见的运营后台）；推广员账号额外显示「推广工作台 → 我的推广商品」。移动端 `≤767px` 使用底部五栏导航替代旧顶栏；普通/推广员/管理员页面入口由服务端 `canvas_ui.go` 白名单与角色校验控制。旧作品归档不在侧栏展示，仍可通过 `/archive` 访问。详细页面操作见 [admin-and-accounts.md](admin-and-accounts.md) 与 [commerce-and-toolbox.md](commerce-and-toolbox.md)。
 
 ### 后端挂载的主要接口前缀（`backend/internal/creativepreview/server.go`）
 
 | 前缀/路径 | 模块 |
 | --- | --- |
-| `/api/auth/config`、`/api/auth/register`、`/creative-auth/*` | 公开注册策略/注册、登录/登出/当前用户/改密等 |
-| `/api/admin/*` | 用户、企业、邀请码、注册设置、定价、任务干预、分析、审计、模型中心 |
+| `/api/auth/config`、`/api/auth/register`、`/api/auth/enterprise-applications`、`/creative-auth/*` | 公开注册策略/登录方式占位、注册、企业入驻申请提交、登录/登出/当前用户/改密等 |
+| `/api/credits/ledger` | 当前登录账号自己的积分流水（分页，无目标账号参数） |
+| `/api/promoter/assignments`、`/api/promoter/stats` | 推广员自己的推广商品与统计数据（仅 `role=promoter`，身份仅从会话取） |
+| `/api/admin/*` | 用户/角色、企业、企业入驻审核、邀请码、注册设置、定价、推广归属分配、任务干预、分析、审计、模型中心 |
 | `/api/workspace/bootstrap`、`/api/web/model-config`、`/api/workspace/logout` | 工作区引导、托管模型只读配置、退出 |
 | `/api/tasks`、`/api/tasks/:id/*` | 画布任务创建/查询/日志/文本事件 SSE/取消/重试/取回 |
 | `/api/resources/*`、`/file`、`/thumbnail` | 素材上传/列表/读取/缩略图（TOS） |
@@ -166,7 +171,7 @@ flowchart LR
 1. **身份、租户与请求边界**
    - 会话为服务端签发的不透明 `creative_session` Cookie（HttpOnly、SameSite=Strict；HTTPS 下 Secure；12 小时 TTL）；账号禁用/改密/踢下线/企业停用会吊销对应会话。
    - 入口校验 `Host` 等于配置的公网主机；业务请求要求会话与 `X-Creative-Workspace-Id == 当前账号 ID` 一致（不一致返回 409 `workspace_session_changed`），并拒绝带桌面端/Agent 请求头（`X-Beeftv-*`、`X-Desktop-Token`、`Authorization` 等）；写请求校验 `Origin`，拒绝 `Sec-Fetch-Site: cross-site`；响应设置 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cross-Origin-Resource-Policy: same-origin`，默认 `Cache-Control: no-store`。
-   - 前端挂载由 `-canvas-dist` 指定；未认证访问页面被重定向到 `/`，非管理员访问 `/admin*`、`/operations` 返回 403。HTML 使用 CSP（nonce + strict-dynamic，`connect-src 'self'`）。服务端按账号归属校验所有资源、项目、任务、历史与带货读写，管理员校验在 service 层通过 `requireAdmin` 二次确认，不能依赖前端隐藏按钮；时间线 `directMedia` 的归属、素材关联与 Agent 资源校验见上文对应小节。
+   - 前端挂载由 `-canvas-dist` 指定；未认证访问页面被重定向到 `/`，非管理员访问 `/admin*`、`/operations` 返回 403，非推广员访问 `/promoter` 返回 403。HTML 使用 CSP（nonce + strict-dynamic，`connect-src 'self'`）。服务端按账号归属校验所有资源、项目、任务、历史与带货读写，管理员校验在 service 层通过 `requireAdmin` 二次确认，不能依赖前端隐藏按钮；时间线 `directMedia` 的归属、素材关联与 Agent 资源校验见上文对应小节。
    - 公开注册接口按 IP 滑动窗口限流（30 次/10 分钟，最多 4096 个条目）；登录失败有独立限流。转发头仅在直连对端为回环或私网代理时受信。
 
 2. **模型与密钥零前端分发**
@@ -182,4 +187,4 @@ flowchart LR
    - 媒体与素材：后端仅用账号归属的资源 ID 从 TOS 下载到临时目录后交给 FFmpeg/模型，不接受浏览器传入任意 URL；给模型引用的资源使用后端签发的短时签名链接（普通读取 15 分钟，模型引用 12 小时）。
 
 4. **写路径与审计**
-   - 强校验写路径（生成、激活、审批、删除、上传、配额、账务、密钥操作）不使用默认用户/权限/额度兜底；所有管理员操作（创建/禁用/重置密码/踢下线/调积分、企业/成员/邀请码、注册设置、场景定价、模型渠道/目录/阶段/外部配置、任务干预/取消/重试/恢复）写入 `creative_audits`，并记录操作者与目标。账本变动使用幂等 `operationId` 防止重复加扣。
+   - 强校验写路径（生成、激活、审批、删除、上传、配额、账务、密钥操作）不使用默认用户/权限/额度兜底；所有管理员操作（创建/禁用/重置密码/踢下线/调积分、企业/成员/邀请码、注册设置、场景定价、模型渠道/目录/阶段/外部配置、任务干预/取消/重试/恢复、平台角色调整、企业入驻审核、推广归属分配）写入 `creative_audits`，并记录操作者与目标。账本变动使用幂等 `operationId` 防止重复加扣。

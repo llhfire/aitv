@@ -76,6 +76,8 @@ export type CommerceScriptShot = {
     action: string;
     spokenText: string;
     overlayHint: string;
+    soundEffect?: string;
+    certificateNote?: string;
 };
 
 export type CommerceScriptVersion = {
@@ -87,10 +89,19 @@ export type CommerceScriptVersion = {
     shots: CommerceScriptShot[];
 };
 
+export type CommerceScriptTopics = {
+    required: string[];
+    optional: string[];
+};
+
 export type CommerceScriptPlan = {
+    summary?: string;
+    oralScript?: string;
     strategySummary: string;
     shootPrep: CommerceShootPrep;
     complianceTips: string[];
+    publishCopies?: string[];
+    topics?: CommerceScriptTopics;
     versions: CommerceScriptVersion[];
 };
 

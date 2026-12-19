@@ -188,6 +188,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     const { pathname } = useLocation();
     const features = useUserStore((state) => state.features);
     const isAdmin = useUserStore((state) => state.user?.role === "admin");
+    const role = useUserStore((state) => state.user?.role);
     const settingsOpen = useSettingsModalStore((state) => state.open);
     const autoDownloadUpdates = useWorkspaceSettingsStore((state) => state.preferences.autoDownloadUpdates !== false);
     const updater = useDesktopUpdate();
@@ -213,7 +214,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
             ),
         [rawPluginSidebarEntries, pluginSurfaceVisibility, allowPluginSidebarByDefault],
     );
-    const { groups: baseGroups } = useMemo(() => buildWorkspaceNavGroups(features, isAdmin), [features, isAdmin]);
+    const { groups: baseGroups } = useMemo(() => buildWorkspaceNavGroups(features, isAdmin, role), [features, isAdmin, role]);
     const groups = useMemo(() => {
         if (!pluginSidebarEntries.length) return baseGroups;
         return [

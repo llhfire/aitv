@@ -126,6 +126,7 @@ type canvasTaskUpstream struct {
 	videoSeq              int
 	videoFailure          map[string]any
 	videoTransientFailure []map[string]any
+	editOutput            []byte
 	hang                  bool
 }
 
@@ -150,6 +151,11 @@ func (u *canvasTaskUpstream) setVideoFailure(failure map[string]any) {
 func (u *canvasTaskUpstream) setTransientVideoFailures(failures ...map[string]any) {
 	u.mu.Lock()
 	u.videoTransientFailure = append([]map[string]any(nil), failures...)
+	u.mu.Unlock()
+}
+func (u *canvasTaskUpstream) setEditOutput(output []byte) {
+	u.mu.Lock()
+	u.editOutput = append([]byte(nil), output...)
 	u.mu.Unlock()
 }
 func (u *canvasTaskUpstream) callsSnapshot() []canvasTaskUpstreamCall {
@@ -190,7 +196,13 @@ func (u *canvasTaskUpstream) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/images/generations":
 		writeCanvasTaskJSON(w, map[string]any{"data": []any{map[string]any{"b64_json": base64.StdEncoding.EncodeToString(canvasTaskPNGOutput)}}})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/images/edits":
-		writeCanvasTaskJSON(w, map[string]any{"data": []any{map[string]any{"b64_json": base64.StdEncoding.EncodeToString(canvasTaskEditedPNG)}}})
+		u.mu.Lock()
+		output := u.editOutput
+		u.mu.Unlock()
+		if output == nil {
+			output = canvasTaskEditedPNG
+		}
+		writeCanvasTaskJSON(w, map[string]any{"data": []any{map[string]any{"b64_json": base64.StdEncoding.EncodeToString(output)}}})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/contents/generations/tasks":
 		u.mu.Lock()
 		u.videoSeq++

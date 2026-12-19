@@ -68,6 +68,14 @@ export function saveBriefArchiveForProject(
     return updateCommerceProject(projectId, payload, signal);
 }
 
+export function saveScriptPlanForProject(
+    projectId: string,
+    scriptPlan: CommerceProject["scriptPlan"],
+    signal?: AbortSignal,
+): Promise<CommerceProject> {
+    return updateCommerceProject(requiredText(projectId, "缺少带货项目 ID"), { scriptPlan }, signal);
+}
+
 export function generatePlanForProject(projectId: string, extraRequirements: string, signal?: AbortSignal): Promise<CommerceProject> {
     const extra = (extraRequirements ?? "").trim();
     return generateCommercePlan(projectId, extra ? { extraRequirements: extra } : {}, signal);

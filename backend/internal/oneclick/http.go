@@ -197,6 +197,9 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 				switch {
 				case errors.As(err, &validation):
 					http.Error(w, "无法补跑："+validation.Error(), http.StatusBadRequest)
+				case errors.Is(err, ErrTooManyActive):
+					w.Header().Set("Retry-After", "30")
+					http.Error(w, "当前账号排队或制作中的任务过多，请稍后再试", http.StatusTooManyRequests)
 				case errors.Is(err, creativestudio.ErrInsufficientCredits):
 					http.Error(w, "积分不足，请联系运营人员", http.StatusPaymentRequired)
 				case errors.Is(err, ErrNotFound):
@@ -265,6 +268,9 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 				job, err := budget.Confirm(r.Context(), owner, offer.ID)
 				if err != nil {
 					switch {
+					case errors.Is(err, ErrTooManyActive):
+						w.Header().Set("Retry-After", "30")
+						http.Error(w, "当前账号排队或制作中的任务过多，请稍后再试", http.StatusTooManyRequests)
 					case errors.Is(err, creativestudio.ErrInsufficientCredits):
 						http.Error(w, "积分不足，请联系运营人员", http.StatusPaymentRequired)
 					case errors.Is(err, ErrNotFound):

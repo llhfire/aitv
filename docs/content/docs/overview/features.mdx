@@ -443,9 +443,11 @@ Windows 与 macOS 安装包随包内置 FFmpeg 视频处理工具，无需另外
 
 - **双轨账号与多租户会话**：支持个人账号（`personal`）与企业账号（`enterprise`）双轨注册；每个账号独立拥有会话（`creative_session` Cookie，HttpOnly / SameSite=Strict）、积分账本、素材库与项目空间。写请求统一校验会话身份、工作区绑定头（`X-Creative-Workspace-Id`）与同源 `Origin`，请求体拒绝未知字段并限制为 1 MiB。
 - **企业组织与席位配额**：企业账号以公司名归一化后查重建组织（`creative_organizations`），支持组织成员角色（`org_owner` / `org_manager` / `org_member`）、席位上限 `seat_limit`、成员月额度 `monthly_quota` / `monthly_used`、组织积分池与折扣基点 `discount_bps`、并发上限 `concurrency_limit`。
-- **邀请码注册与注册策略**：平台可在运营后台配置注册模式（`invite_only` 默认 / `open` / `admin_only`）、注册赠送积分、企业默认席位与积分汇率；支持批量生成邀请码（个人 / 企业 / 组织绑定、次数、有效期、备注），注册失败返回明确的业务原因（`registration_closed`、`invite_code_invalid`、`org_name_taken`、`username_taken`、`org_seat_limit` 等）。
-- **积分账本与生成预留**：所有生成与工具调用按运营定价的场景积分扣费，经原子预扣/结算/退款记录在 `creative_ledger` 与 `creative_generation_reservations`；支持管理员人工调账（带操作幂等编号）、账号禁用 / 解禁 / 踢下线 / 重置密码。
+- **邀请码注册、注册策略与企业入驻**：平台可在运营后台配置注册模式（`invite_only` 默认 / `open` / `admin_only`）、注册赠送积分、企业默认席位与积分汇率；支持批量生成邀请码（个人 / 企业 / 组织绑定、次数、有效期、备注），注册失败返回明确的业务原因（`registration_closed`、`invite_code_invalid`、`org_name_taken`、`username_taken`、`org_seat_limit` 等）。未登录用户可在登录/注册页「企业入驻」提交公司名称、联系人与联系方式；管理员在 `/admin/orgs → 企业入驻申请` 通过或驳回，通过时自动创建活跃企业组织并生成指定企业成员邀请码。登录页对账号密码、手机短信验证码与微信扫码三种方式按配置展示，未接入外部供应商的方式明确标注暂未开通。
+- **积分账本与生成预留**：所有生成与工具调用按运营定价的场景积分扣费，经原子预扣/结算/退款记录在 `creative_ledger` 与 `creative_generation_reservations`；支持管理员人工调账（带操作幂等编号）、账号禁用 / 解禁 / 踢下线 / 重置密码；登录用户可在 `/credits` 查看自己的分页积分流水与余额（`GET /api/credits/ledger`），不接受目标账号参数。
+- **推广员工作台与推广归属**：平台角色支持 `admin`、`user`、`promoter`，管理员可在用户管理调整平台角色，并在 `/admin/promotions` 为推广员分配或移除推广商品。推广员登录后侧栏进入「推广工作台」，在 `/promoter` 查看自己的推广商品、关联项目数与关联视频数；接口仅从会话读取账号身份，普通用户与管理员不能访问推广员数据，推广员之间互相隔离。线索/成交/GMV 在电商回调接入前以明确占位状态展示，不伪造成交数据。
 - **隔离画布与只读历史**：保留画布工作区、素材库 `/library`、任务中心 `/tasks`、旧作品归档 `/archive` 与加密只读历史查询 `/api/creative-history/*`；历史原始错误与日志加密存储，接口仅返回脱敏过滤结果。
+- **移动端 H5 与任务提醒**：窄屏（`≤767px`）使用底部五栏导航替代旧顶栏，平台登录/注册页、创作与带货阶段 1–3 可操作，带货阶段 4 隐藏并提示「请在电脑端打开进行剪辑」；提词器与分享按钮适配触控，成片支持复制分享链接与长按保存提示。工作区壳定时汇总 `needs_attention` 与 `failed` 任务数量并展示可关闭提醒，直达 `/tasks` 任务中心。
 - **前台模型“只选不配”强隔离**：模型渠道、目录、阶段绑定、积分定价与外部集成密钥全部由平台运营后台配置并加密保管；前台只能从服务端下发的托管模型目录中选择，写入 `/api/web/model-config` 或访问 `/api/ai/custom*` 一律返回 `403 managed_models_only`，浏览器与任务正文不持有上游密钥。
 
 ### 四大一键创作工坊
@@ -465,7 +467,7 @@ Windows 与 macOS 安装包随包内置 FFmpeg 视频处理工具，无需另外
 面向抖音带货口播的端到端项目工作台（项目列表 `/studio/commerce`、项目详情 `/studio/commerce/:projectId`），按四阶段推进并持久化项目档案（`commerce_projects`）：
 
 1. **选品与建档**：粘贴抖音分享文案或商品 ID 解析商品信息（TikHub / JustOneAPI 外部集成，24 小时商品缓存 `commerce_goods_cache` 并自动导入商品图片为本地素材），抓取公开飞书文档作为 Brief（`fetch-feishu`，明确区分鉴权、超时与抓取失败原因）。
-2. **脚本与拍摄指引**：AI 生成 5 套脚本矩阵、拍摄准备与合规提示（`generate-plan`），可选定脚本版本（`select-version`）并展开全屏提词器（`commerce-teleprompter-modal.tsx`）。
+2. **脚本与拍摄指引**：AI 生成 3 套差异化方向脚本（美妆护肤类默认「机制向 / 养肤向 / 遮瑕向」，其他类目按商品特征自适应）、单段口播稿、5 条发布文案与必提/可选话题、文档总结、拍摄准备与合规提示（`generate-plan`），可选定脚本版本（`select-version`）、复制或导出 TXT/Markdown，并展开全屏提词器（`commerce-teleprompter-modal.tsx`）。
 3. **镜头编排与 AI 钩子**：按四段式结构（开头钩子 Hook、产品引入 Intro、实测背书 Proof、促销收口 CTA）编排分镜（`storyboard`），支持真人实拍、AI 风格化生成、商品图画中画等槽位；调用 AI 风格化钩子建议（`suggest-hooks`）、提交槽位异步生成（`generate-slot`）并同步候选素材状态（`sync-slots`）。
 4. **口播上传与一键成片**：上传实拍口播原片（`analyze-raw`，最多 20 条素材），本机 FFmpeg + VAD 去气口与 ASR 对齐生成剪辑决策表 EDL（`PUT .../edl`，可逐条审阅保留片段、倍速、花字与画中画），最后以 `render` 一键或批量换钩子成片（最多同时 5 个钩子变体），成片记录进入项目 `outputs` 与素材库。
 
@@ -481,26 +483,28 @@ Windows 与 macOS 安装包随包内置 FFmpeg 视频处理工具，无需另外
 
 ### 独立 SaaS 运营管理后台（`/admin/*`）
 
-独立部署的运营控制台（`web/src/pages/admin/`，路由 `adminConsoleRoutes`，旧 `/operations` 重定向至 `/admin`），仅平台 `role = admin` 且会话有效、工作区绑定的管理员可访问，写操作强制同源校验，前端 7 个页面独立懒加载：
+独立部署的运营控制台（`web/src/pages/admin/`，路由 `adminConsoleRoutes`，旧 `/operations` 重定向至 `/admin`），仅平台 `role = admin` 且会话有效、工作区绑定的管理员可访问，写操作强制同源校验，前端 8 个页面独立懒加载：
 
 - **数据分析**（`/admin/analytics`）：按今日 / 7 天 / 30 天查看用户、组织、任务成功率、积分充耗与估算收入 / 成本 / 毛利率，提供每日趋势、失败原因、场景与模型分布、消费排行图表，并支持导出带 UTF-8 BOM 的 CSV 报表。
-- **用户管理**（`/admin/users`）：分页搜索与筛选（关键词、账号类型、状态、组织），创建个人 / 企业账号、查看详情（组织关系、活跃会话、最近账本）、禁用 / 解禁、重置密码、强制踢下线与人工调账。
-- **企业与邀请码**（`/admin/orgs`）：管理组织资料、状态、席位上限、折扣基点、并发上限与联系人；组织积分调账与成员角色 / 月额度维护；批量生成与停用邀请码；维护注册策略与默认注册赠送。
+- **用户管理**（`/admin/users`）：分页搜索与筛选（关键词、账号类型、状态、组织、平台角色），创建个人 / 企业账号、查看详情（组织关系、活跃会话、最近账本）、禁用 / 解禁、重置密码、强制踢下线、人工调账与调整平台角色（`user` / `promoter` / `admin`）。
+- **企业与邀请码**（`/admin/orgs`）：管理组织资料、状态、席位上限、折扣基点、并发上限与联系人；组织积分调账与成员角色 / 月额度维护；批量生成与停用邀请码；维护注册策略与默认注册赠送；在「企业入驻申请」页签审核公开提交的入驻申请，通过时自动开通企业并生成指定成员邀请码。
 - **定价管理**（`/admin/pricing`）：按画布、一键工坊、创作工具箱、达人带货四类场景维护积分售价、成本（分）、计费单位（按次 / 按秒 / 按分）与启用状态，实时展示毛利率。
-- **任务监控**（`/admin/tasks`）：统一聚合画布任务（`canvas`）、一键创作（`oneclick`）与达人带货（`commerce`）三源实时任务，默认展示待处理（进行中 + 待核对），单独统计 `needs_attention` 待核对任务及其预留/待核对积分，展示阶段、模型、耗时与超时标记；支持待核对任务安全取回（仅重放已记录上游提交）、核对后退款（已结算阶段不退回并写入唯一退款流水）、取消、重试与恢复干预（写入审计日志）。
+- **推广归属分配**（`/admin/promotions`）：按推广员与关键词筛选、分页查看推广商品分配，新增或移除推广员与商品的归属关系。
+- **任务监控**（`/admin/tasks`）：统一聚合画布任务（`canvas`）、一键创作（`oneclick`）与达人带货（`commerce`）三源实时任务，默认展示待处理（进行中 + 待核对），单独统计 `needs_attention` 待核对任务及其预留/待核对积分，展示阶段、模型、耗时与超时标记；支持待核对任务安全取回（仅重放已记录上游提交）、核对后退款（已结算阶段不退回并写入唯一退款流水）、取消、重试与恢复干预（写入审计日志）。用户工作区壳同步提供异常任务数量提醒并直达 `/tasks`。
 - **模型配置中心**（`/admin/models`）：三层模型配置——渠道（协议、Base URL、密钥加密保存、并发与超时，可探测模型列表）、模型目录（能力、成本、倍率、积分提示与标签）、阶段绑定与验证（文本、视觉、图像、视频、语音等阶段）；同时管理 TikHub / JustOneAPI 外部集成凭据。
 - **审计日志**（`/admin/audits`）：按动作与关键词检索管理员操作与任务干预记录，展示操作者、目标与原因。
 - **运维指标**：`/api/operations/metrics` 向管理员提供进程内 HTTP 与任务运行快照（`Cache-Control: private, no-store`）。
 
 ### 相关实现
 
-- `backend/cmd/creative-preview/`、`backend/internal/creativepreview/`：隔离创意工作台组合根、HTTP 路由（画布、任务、素材、工具箱、带货、运营后台、认证注册）。
-- `backend/internal/creativestudio/`：账号、会话、组织、邀请码、注册策略、模型渠道目录与阶段绑定、场景定价、外部集成、积分预留与历史导入。
+- `backend/cmd/creative-preview/`、`backend/internal/creativepreview/`：隔离创意工作台组合根、HTTP 路由（画布、任务、素材、工具箱、带货、运营后台、认证注册、企业入驻、推广员、积分流水）。
+- `backend/internal/creativestudio/`：账号/平台角色、会话、组织、企业入驻申请、推广归属、邀请码、注册策略、模型渠道目录与阶段绑定、场景定价、外部集成、积分账本与预留、历史导入。
 - `backend/internal/oneclick/`：一键任务队列、预算报价、步骤执行器与 Worker 适配。
 - `backend/internal/commerce/`：带货项目持久化、抖音选品解析、飞书文档抓取、脚本策划、口播去气口与 EDL 对齐。
 - `backend/internal/mediatools/`：FFmpeg / ffprobe 抽帧、改比例、VAD、ASR、自动剪辑等本地媒体工具。
 - `backend/internal/tosassets/`：对象存储素材元数据、签名读取、Range 与缩略图。
 - `backend/internal/creativehistory/`：只读历史归档摘要与加密明细。
-- `web/src/pages/creative/`：四大工坊、创作工具箱、达人带货四阶段工作台、任务中心与画布历史页面。
-- `web/src/pages/admin/`：独立运营后台 7 个页面与图表、弹窗组件。
-- `web/src/services/api/creative-admin.ts`、`creative-commerce.ts`、`creative-tools.ts`、`creative-oneclick.ts`、`creative-history.ts`、`creative-library.ts`、`creative-operations.ts`、`creative-archive.ts`：创意工作台与运营后台 API 客户端。
+- `web/src/pages/creative/`：四大工坊、创作工具箱、达人带货四阶段工作台、任务中心、积分流水 `/credits`、推广员工作台 `/promoter` 与画布历史页面。
+- `web/src/pages/admin/`：独立运营后台 8 个页面（含推广归属分配、企业入驻申请页签）与图表、弹窗组件。
+- `web/src/services/api/creative-admin.ts`、`creative-commerce.ts`、`creative-tools.ts`、`creative-oneclick.ts`、`creative-history.ts`、`creative-library.ts`、`creative-operations.ts`、`creative-archive.ts`、`creative-credits.ts`、`creative-promoter.ts`：创意工作台与运营后台 API 客户端。
+- `web/src/components/layout/workspace-mobile-bottom-nav.tsx`、`web/src/components/creative/task-alert-toast.tsx`：移动端底部导航与任务异常提醒。

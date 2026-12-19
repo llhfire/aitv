@@ -140,6 +140,7 @@ func TestConcurrentClaimsNeverDuplicateJobs(t *testing.T) {
 		assertUniqueClaims(t, q, claimed, jobs)
 	})
 	t.Run("claim-quoted", func(t *testing.T) {
+		t.Setenv("CREATIVE_MAX_ACTIVE_ONECLICK_JOBS", "100")
 		budget, q := budgetFixture(t, 1000)
 		ctx := context.Background()
 		const jobs = 6

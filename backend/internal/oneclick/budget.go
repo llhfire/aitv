@@ -325,6 +325,9 @@ func (s *BudgetService) confirm(ctx context.Context, owner, id string) (*Job, er
 		if quote.Status != "offered" || !s.queue.now().Before(quote.ExpiresAt) {
 			return ErrConflict
 		}
+		if err := checkActiveJobLimit(tx, owner, ""); err != nil {
+			return err
+		}
 		var lines []BudgetLine
 		if err := tx.Where("quote_id = ?", id).Find(&lines).Error; err != nil {
 			return err

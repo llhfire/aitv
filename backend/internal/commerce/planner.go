@@ -41,6 +41,8 @@ JSON 必须包含 profile 与 scriptPlan 两个字段，字段名使用 camelCas
     "forbiddenWords": ["禁用/敏感词"]
   },
   "scriptPlan": {
+    "summary": "基于飞书/商品文档与卖点的简短文字总结",
+    "oralScript": "一段式完整口播稿：开头钩子 → 痛点 → 核心机制 → 质地/体验 → 效果 → 引导直播间，自然连贯可直接照读",
     "strategySummary": "整体策略摘要",
     "shootPrep": {
       "scenes": ["拍摄场景"],
@@ -51,10 +53,15 @@ JSON 必须包含 profile 与 scriptPlan 两个字段，字段名使用 camelCas
       "props": ["道具清单"]
     },
     "complianceTips": ["投流合规提示，避免绝对化、医疗功效与虚假宣传"],
+    "publishCopies": ["发布文案 1", "发布文案 2", "发布文案 3", "发布文案 4", "发布文案 5"],
+    "topics": {
+      "required": ["必带话题"],
+      "optional": ["可选话题"]
+    },
     "versions": [
       {
         "id": "v1",
-        "name": "策略名称",
+        "name": "方向名称",
         "angle": "切入角度",
         "summary": "版本摘要",
         "durationSec": 35,
@@ -66,7 +73,8 @@ JSON 必须包含 profile 与 scriptPlan 两个字段，字段名使用 camelCas
             "actionNote": "动作与画面",
             "spokenText": "口播文案",
             "overlayText": "花字/字幕重点",
-            "soundEffect": "音效或配乐提示"
+            "soundEffect": "音效或配乐提示",
+            "certificateNote": "证书/检测报告出现位置，没有则留空"
           }
         ]
       }
@@ -74,10 +82,24 @@ JSON 必须包含 profile 与 scriptPlan 两个字段，字段名使用 camelCas
   }
 }
 要求：
-1. versions 必须给出 5 套差异化策略版本（至少包含痛点开场、强反差测评、成分/原理可视化、场景代入、强促销转化等不同角度）。
-2. 每套版本 4–8 个镜头，首镜必须抓人，尾镜必须明确引导成交；口播自然口语化。
-3. 严格遵守广告合规，不使用“最”“第一”“根治”“治愈”等绝对化或医疗承诺用语。
-4. 所有内容使用中文，时长单位为秒。`
+1. versions 必须根据商品类目与特征自适应给出恰好 3 套差异化方向脚本；美妆护肤类默认使用「机制向」「养肤向」「遮瑕向」三个方向，其他类目按商品特征生成 3 个有区分度的方向，不能只换标题。
+2. oralScript 必须是一段式连贯口播稿，覆盖开头钩子、痛点、核心机制、质地/体验、效果与引导直播间；publishCopies 必须恰好 5 条可直接发布的中文文案，各有不同切入；topics 必须给出必带话题与可选话题；summary 用 2–4 句总结文档与核心要求。
+3. 每套版本 4–8 个镜头，首镜必须抓人，尾镜必须明确引导成交；口播自然口语化；涉及证书/检测报告时在 certificateNote 标明出现位置。
+4. 严格遵守广告合规，不使用“最”“第一”“根治”“治愈”等绝对化或医疗承诺用语。
+5. 所有内容使用中文，时长单位为秒。`
+
+// plannerDirectionHint tells the model which adaptive directions to produce.
+// Beauty/skincare goods use the confirmed mechanism/skincare/coverage trio;
+// all other categories adapt from their own attributes.
+func plannerDirectionHint(goods GoodsInfo) string {
+	probe := strings.ToLower(strings.Join(append([]string{goods.Category, goods.Title, goods.ShortTitle, goods.VideoDesc}, goods.CommentTags...), " "))
+	for _, keyword := range []string{"美妆", "护肤", "彩妆", "化妆品", "精华", "面霜", "乳液", "粉底", "遮瑕", "口红", "唇釉", "面膜", "防晒", "眼影", "腮红"} {
+		if strings.Contains(probe, keyword) {
+			return "美妆护肤类：默认按「机制向」「养肤向」「遮瑕向」三个方向生成差异化脚本。"
+		}
+	}
+	return "非美妆类目：请根据商品类目与卖点自适应生成 3 个差异化方向（例如实用场景向、性价比/机制向、对比测评向等），不要套用美妆专属方向。"
+}
 
 func compactGoodsForPrompt(goods GoodsInfo) string {
 	summary := map[string]any{
@@ -120,7 +142,8 @@ func GenerateProjectPlan(ctx context.Context, llm TextCompleter, goods GoodsInfo
 	}
 	profileJSON, _ := json.Marshal(profile)
 	userPrompt := strings.Join([]string{
-		"请基于以下商品信息、创作简报与已有画像，输出完整的商品画像与 5 套短视频策略脚本。",
+		"请基于以下商品信息、创作简报与已有画像，输出完整的商品画像、简短文档总结、一段式口播稿、5 条发布文案与话题，以及 3 套差异化方向短视频脚本。",
+		"方向要求：" + plannerDirectionHint(goods),
 		"商品信息：" + compactGoodsForPrompt(goods),
 		"创作简报：" + brief,
 		"已有画像：" + string(profileJSON),
@@ -186,8 +209,13 @@ func mergeProfile(fallback, generated ProductBriefProfile) ProductBriefProfile {
 }
 
 func normalizeScriptPlan(plan *ScriptPlan) {
+	plan.Summary = strings.TrimSpace(plan.Summary)
+	plan.OralScript = strings.TrimSpace(plan.OralScript)
 	plan.StrategySummary = strings.TrimSpace(plan.StrategySummary)
 	plan.ComplianceTips = cleanStringList(plan.ComplianceTips)
+	plan.PublishCopies = cleanStringList(plan.PublishCopies)
+	plan.Topics.Required = cleanStringList(plan.Topics.Required)
+	plan.Topics.Optional = cleanStringList(plan.Topics.Optional)
 	for index := range plan.Versions {
 		version := &plan.Versions[index]
 		version.Name = strings.TrimSpace(version.Name)
@@ -205,6 +233,7 @@ func normalizeScriptPlan(plan *ScriptPlan) {
 			shot.SpokenText = strings.TrimSpace(shot.SpokenText)
 			shot.OverlayText = strings.TrimSpace(shot.OverlayText)
 			shot.SoundEffect = strings.TrimSpace(shot.SoundEffect)
+			shot.CertificateNote = strings.TrimSpace(shot.CertificateNote)
 			if shot.Label == "" {
 				shot.Label = fmt.Sprintf("镜头 %d", shotIndex+1)
 			}
@@ -220,6 +249,12 @@ func validatePlan(profile ProductBriefProfile, plan ScriptPlan) error {
 	if len(profile.TargetAudience) == 0 || len(profile.CoreSellingPoints) == 0 || strings.TrimSpace(profile.CreatorPersona) == "" {
 		return errors.New("商品画像缺少目标人群、核心卖点或达人人设")
 	}
+	if strings.TrimSpace(plan.Summary) == "" {
+		return errors.New("缺少文档总结")
+	}
+	if strings.TrimSpace(plan.OralScript) == "" {
+		return errors.New("缺少一段式口播稿")
+	}
 	if strings.TrimSpace(plan.StrategySummary) == "" {
 		return errors.New("缺少整体策略摘要")
 	}
@@ -230,8 +265,14 @@ func validatePlan(profile ProductBriefProfile, plan ScriptPlan) error {
 	if len(plan.ComplianceTips) == 0 {
 		return errors.New("缺少投流合规提示")
 	}
-	if len(plan.Versions) == 0 {
-		return errors.New("缺少脚本版本")
+	if len(plan.PublishCopies) != 5 {
+		return errors.New("发布文案必须恰好 5 条")
+	}
+	if len(plan.Topics.Required) == 0 {
+		return errors.New("缺少必带话题")
+	}
+	if len(plan.Versions) != 3 {
+		return errors.New("必须生成 3 套差异化方向脚本")
 	}
 	for index, version := range plan.Versions {
 		if version.Name == "" || version.Summary == "" {

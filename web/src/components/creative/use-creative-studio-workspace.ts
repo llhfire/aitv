@@ -110,6 +110,34 @@ export function useCreativeStudioWorkspace(options: {
         return () => controller.abort();
     }, [filterKind, loadDetail, loadResources]);
 
+    const serviceUnavailable = Boolean(filterKind && owner && !loading && !available[filterKind]);
+    useEffect(() => {
+        if (!serviceUnavailable) return;
+        let cancelled = false;
+        const refresh = () => {
+            void getOneClickCapabilities()
+                .then((caps) => {
+                    if (!cancelled) setAvailable(caps);
+                })
+                .catch(() => {
+                    // 服务重启或队列启动期间保持当前提示，等待下一次自动检查
+                });
+        };
+        const timer = window.setInterval(refresh, 10000);
+        const onFocus = () => refresh();
+        const onVisibility = () => {
+            if (document.visibilityState === "visible") refresh();
+        };
+        window.addEventListener("focus", onFocus);
+        document.addEventListener("visibilitychange", onVisibility);
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+            window.removeEventListener("focus", onFocus);
+            document.removeEventListener("visibilitychange", onVisibility);
+        };
+    }, [serviceUnavailable]);
+
     const hasActiveJob = useMemo(
         () => visibleJobs.some((job) => isActiveOneClickStatus(job.status)),
         [visibleJobs],

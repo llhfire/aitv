@@ -576,3 +576,117 @@
 .agent-mcp-drawer .agent-mcp-tool-desc { font-size: 12px; line-height: 18px; color: var(--user-ink-muted); overflow-wrap: anywhere; }
 .agent-mcp-drawer .agent-mcp-drawer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 8px; }
 .agent-mcp-drawer .agent-mcp-drawer-footer-left { display: flex; align-items: center; gap: 8px; }
+
+/* Mobile H5 navigation and task attention toast (preview workbench chrome). */
+.app-user-workspace.app-product-workspace .app-workspace-mobile-bottom-nav {
+    display: none;
+}
+@media (max-width: 767px) {
+    .app-user-workspace.app-product-workspace .app-workspace-shell[data-mobile-bottom-nav] .app-workspace-mobile-bar {
+        display: none;
+    }
+    .app-user-workspace.app-product-workspace .app-workspace-shell[data-mobile-bottom-nav] .app-workspace-mobile-bottom-nav {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        flex-shrink: 0;
+        gap: 2px;
+        padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
+        border-top: 1px solid var(--user-border);
+        background: var(--user-page-bg);
+    }
+    .app-user-workspace.app-product-workspace .app-workspace-mobile-nav-item {
+        display: flex;
+        min-height: 48px;
+        min-width: 0;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 2px;
+        padding: 4px 2px;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--user-ink-muted);
+        font-size: 12px;
+        line-height: 16px;
+        font-weight: 500;
+        text-decoration: none;
+        cursor: pointer;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .app-user-workspace.app-product-workspace .app-workspace-mobile-nav-item.is-active {
+        background: var(--user-surface-hover);
+        color: var(--user-ink);
+    }
+    .app-user-workspace.app-product-workspace .app-workspace-mobile-nav-item:focus-visible {
+        outline: 2px solid var(--product-focus-ring);
+        outline-offset: -2px;
+    }
+}
+
+.task-alert-toast {
+    position: fixed;
+    right: max(16px, env(safe-area-inset-right, 0px));
+    bottom: max(16px, env(safe-area-inset-bottom, 0px));
+    z-index: var(--z-toast);
+    display: flex;
+    width: min(360px, calc(100vw - 24px));
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--user-border);
+    border-radius: 12px;
+    background: var(--user-surface-raised);
+    color: var(--user-ink);
+    box-shadow: 0 16px 42px color-mix(in srgb, var(--user-ink) 14%, transparent);
+}
+.task-alert-toast-icon {
+    display: inline-flex;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    background: var(--user-surface-hover);
+    color: var(--user-ink);
+}
+.task-alert-toast-body { min-width: 0; flex: 1; }
+.task-alert-toast-title { margin: 0; font-size: 14px; line-height: 22px; font-weight: 600; }
+.task-alert-toast-text { margin: 2px 0 6px; color: var(--user-ink-muted); font-size: 12px; line-height: 18px; }
+.task-alert-toast-link {
+    display: inline-flex;
+    min-height: 32px;
+    align-items: center;
+    gap: 4px;
+    color: var(--user-ink);
+    font-size: 12px;
+    line-height: 18px;
+    font-weight: 600;
+    text-decoration: none;
+}
+.task-alert-toast-link:hover { text-decoration: underline; }
+.task-alert-toast-close {
+    display: inline-flex;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--user-ink-muted);
+    cursor: pointer;
+}
+.task-alert-toast-close:hover { background: var(--user-surface-hover); color: var(--user-ink); }
+@media (max-width: 767px) {
+    .app-user-workspace.app-product-workspace .app-workspace-shell[data-mobile-bottom-nav] ~ .task-alert-toast,
+    .app-workspace-shell[data-mobile-bottom-nav] .task-alert-toast {
+        bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .task-alert-toast { transition: none; }
+}

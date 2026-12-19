@@ -1,4 +1,5 @@
 import type {
+    AdminAccountRole,
     AdminAccountType,
     AdminAnalyticsRange,
     AdminBillingUnit,
@@ -16,6 +17,16 @@ export const ADMIN_ACCOUNT_TYPE_LABELS: Record<AdminAccountType, string> = {
     personal: "个人账号",
     enterprise: "企业账号",
 };
+
+export const ADMIN_ROLE_LABELS: Record<AdminAccountRole, string> = {
+    admin: "平台管理员",
+    user: "普通用户",
+    promoter: "推广员",
+};
+
+export function formatAdminRole(role: string): string {
+    return ADMIN_ROLE_LABELS[role as AdminAccountRole] ?? role;
+}
 
 export const ADMIN_ORG_ROLE_LABELS: Record<AdminOrgRole, string> = {
     org_owner: "企业主账号",

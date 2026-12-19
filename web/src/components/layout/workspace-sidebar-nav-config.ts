@@ -1,8 +1,10 @@
 import {
     Clapperboard,
     ClipboardList,
+    Coins,
     Film,
     Images,
+    Megaphone,
     PanelsTopLeft,
     Plus,
     ShieldCheck,
@@ -40,7 +42,21 @@ function toolItem(slug: NavigationToolSlug, to: string): WorkspaceNavItem {
 export function buildWorkspaceNavGroups(
     features: { pluginCenterEnabled?: boolean },
     isAdmin: boolean,
+    role?: string,
 ): { groups: WorkspaceNavGroup[] } {
+    if (isCreativePreviewMode() && role === "promoter") {
+        return {
+            groups: [
+                {
+                    heading: "推广工作台",
+                    items: [
+                        { id: "promoter", title: "我的推广商品", icon: Megaphone, to: "/promoter" },
+                        { id: "credits", title: "积分流水", icon: Coins, to: "/credits" },
+                    ],
+                },
+            ],
+        };
+    }
     if (isCreativePreviewMode()) {
         return {
             groups: [
@@ -63,6 +79,7 @@ export function buildWorkspaceNavGroups(
                     items: [
                         { id: "library", title: "素材库", icon: Images, to: "/library" },
                         { id: "tasks", title: "任务中心", icon: ClipboardList, to: "/tasks" },
+                        { id: "credits", title: "积分流水", icon: Coins, to: "/credits" },
                         ...(isAdmin ? [{ id: "admin", title: "运营后台", icon: ShieldCheck, to: "/admin" }] : []),
                     ],
                 },
