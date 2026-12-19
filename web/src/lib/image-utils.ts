@@ -76,13 +76,18 @@ export function readImageMeta(dataUrl: string, signal?: AbortSignal) {
     });
 }
 
-export function dataUrlToFile(image: ReferenceImage) {
-    const [header, content] = image.dataUrl.split(",", 2);
-    const mimeType = header.match(/data:(.*?);base64/)?.[1] || image.type || "image/png";
+export function dataUrlToBlob(dataUrl: string, fallbackMimeType = "application/octet-stream") {
+    const [header, content] = dataUrl.split(",", 2);
+    const mimeType = header.match(/data:(.*?);base64/i)?.[1] || fallbackMimeType;
     const binary = atob(content || "");
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index += 1) {
         bytes[index] = binary.charCodeAt(index);
     }
-    return new File([bytes], image.name || "reference.png", { type: mimeType });
+    return new Blob([bytes], { type: mimeType });
+}
+
+export function dataUrlToFile(image: ReferenceImage) {
+    const blob = dataUrlToBlob(image.dataUrl, image.type || "image/png");
+    return new File([blob], image.name || "reference.png", { type: blob.type });
 }

@@ -536,6 +536,16 @@ func (s *Server) execCanvasImage(ctx context.Context, userID string, row canvasT
 			maskID = maskIDs[0]
 		}
 	}
+	var maskSource, maskImage stdimage.Image
+	if maskID != "" {
+		if len(refIDs) != 1 {
+			return canvasTaskExecResult{}, errors.New("局部重绘需要一张原图和一张蒙版")
+		}
+		maskSource, maskImage, err = s.loadCanvasMaskInputs(ctx, userID, refIDs[0], maskID)
+		if err != nil {
+			return canvasTaskExecResult{}, err
+		}
+	}
 	stage := "image_generate"
 	if len(refIDs) > 0 {
 		stage = "image_edit"
@@ -611,6 +621,12 @@ func (s *Server) execCanvasImage(ctx context.Context, userID string, row canvasT
 	}
 	if len(image) == 0 || int64(len(image)) > canvasMaxImageBytes {
 		return canvasTaskExecResult{}, errors.New("模型返回的图片无效")
+	}
+	if maskImage != nil {
+		image, err = compositeCanvasMaskResult(ctx, maskSource, maskImage, image)
+		if err != nil {
+			return canvasTaskExecResult{}, err
+		}
 	}
 	mime := canvasDetectImageMIME(image)
 	if mime == "" {
