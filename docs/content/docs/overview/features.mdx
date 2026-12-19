@@ -396,6 +396,7 @@ Windows 与 macOS 安装包随包内置 FFmpeg 视频处理工具，无需另外
 ### 当前能力
 
 - **画布多轨时间线「精简审片 / 高级剪辑」双模式与 Agent 一键粗剪**：弹窗顶部默认停留在清爽的 **「精简审片」** 视图（保留播放预览、多轨选切、撤销/重做、添加素材、分割、字幕与导出成片），点击顶部的 **「高级剪辑」**、**「调整规格」** 或 **「调音量与转场（高级剪辑）」** 即可原地展开吸附、波纹剪辑「自动左移」、「收紧空隙」、缩放、输出画幅/帧率、**9 档原生变速（`0.25x`–`4x`）**、视觉片段 **入场转场（无 / 叠化 / 黑场过渡及自定义毫秒时长）**、独立 **音量（0–200%）与淡入淡出（0–3000ms）** 及 **导出剪辑工程**，并开放 `timeline.toolbar` 与 `timeline.export` 插件挂点；也可在顶栏直接点击 **「Agent 一键粗剪与过审」** 让助手自动完成检片、转场、平衡音量与字幕校对。支持在视频/音频/图片节点右键 **「发送到多轨时间线」**，多选画布节点后还可在右键菜单一键 **「存为可复用工作流」**。
+- **视频轨空白单击上传本地视频**：在未锁定的视频轨空白处单击（不点在片段、时间刻度或按钮上），播放头会定位到点击时刻，并在该轨点击位置显示「上传视频」按钮；点击按钮选择一个本地视频文件（`MP4 / MOV / M4V / MKV / WEBM / AVI`）后，经现有时间线上传流程保存为时间线直连媒体（`directMedia`，同时写入素材记录并关联 `assetId`）后入轨，不新建画布节点。片段落到点击时记录的轨道与时间附近，按视频真实时长（未知时回退 4 秒）占用，遇到已有片段冲突会自动寻找最近空位而不覆盖；关闭或切换画布/节点会取消待上传位置并丢弃进行中的上传结果，取消选择、选到非视频文件或上传失败不会写入片段。
 - **创作助手自动排查报错（`workspace.diagnose`）**：当生图/生视频、预览或本地导出出现异常时，可直接问助手排查原因——助手只读调用 `workspace.diagnose` 综合检测磁盘空间、写入权限、本机 FFmpeg 与代理设置以及最近诊断日志，用白话列出明确修复建议。
 - **一键自动字幕（范围可控）、精细编辑与 5 套预设**：自动字幕跳过静音与隐藏轨，支持切换 **「未静音 / 仅选中 / 仅音频 / 仅视频」** 识别范围；内置经典白字（加强描边）、电影黄字、黑底半透、活力橙边、极简柔影 5 套烧录字幕样式，支持竖屏中文均衡换行防孤字、一键 **「拆分为两条」** 及精细编辑弹窗（`.srt` 导入导出、长句智能重分与 AI 关键词高亮）。
 - **响度均衡、MP4 本地渲染与 FCPXML 工程导出**：预览区支持勾选 **「响度均衡」**（`-15 LUFS / -1.5 dBFS`），通过随包原生 FFmpeg 渲染导出完整 MP4 成片（附实时编码进度与卡死中止保护），也支持「导出剪辑工程」（输出标准 `FCPXML v1.10` + 有序素材 + `SRT` 字幕包，可直接导入 DaVinci Resolve、Final Cut Pro 或 Premiere Pro 精剪）。
@@ -407,7 +408,7 @@ Windows 与 macOS 安装包随包内置 FFmpeg 视频处理工具，无需另外
 
 ### 相关实现
 
-- `web/src/components/canvas/canvas-timeline-dialog.tsx`、`web/src/components/canvas/canvas-subtitle-dialog.tsx`、`web/src/components/canvas/canvas-transcription-controls.tsx`：画布时间线、字幕与转写交互入口。
+- `web/src/components/canvas/canvas-timeline-dialog.tsx`、`web/src/components/canvas/use-timeline-track-video-upload.ts`、`web/src/lib/timeline/timeline-media-insertion.ts`、`web/src/components/canvas/canvas-subtitle-dialog.tsx`、`web/src/components/canvas/canvas-transcription-controls.tsx`：画布时间线、视频轨空白单击上传落位、字幕与转写交互入口。
 - `web/src/services/local-executor-session.ts`：本地转写、渲染与深度捕捉任务会话与幂等提交控制。
 - `web/src/lib/timeline/`：时间线模型、命令状态机、导出计划与 FFmpeg 编排。
 - `web/src/services/api/timeline-tasks.ts`：转写、渲染任务与只读渲染计划客户端。
@@ -435,3 +436,71 @@ Windows 与 macOS 安装包随包内置 FFmpeg 视频处理工具，无需另外
 - `backend/internal/operations/cloud_sync.go`、`backend/internal/operations/canvas_ui_control.go`、`backend/internal/agentops/scope.go`：统一操作注册、高风险确认卡保护与画布面板控制。
 - `agent-host/tool-namespaces.mjs`、`agent-host/durable-approval.mjs`：Pi 原生 `workspace` 命名空间延迟发现与审批拦截。
 - `web/src/components/cloud-sync/`、`web/src/pages/canvas/use-canvas-ui-command-bridge.ts`：桌面端云同步弹窗、应用内升级与画布指令桥接。
+
+## 独立创意工作台模式与多账号 / 企业空间
+
+除桌面单机模式外，仓库内置独立创意工作台运行形态（`backend/cmd/creative-preview/`，前端 `web/src/pages/creative/`、`web/src/pages/admin/` 与 `web/src/services/api/creative-*.ts`），覆盖多账号创作、企业团队空间与平台运营后台：
+
+- **双轨账号与多租户会话**：支持个人账号（`personal`）与企业账号（`enterprise`）双轨注册；每个账号独立拥有会话（`creative_session` Cookie，HttpOnly / SameSite=Strict）、积分账本、素材库与项目空间。写请求统一校验会话身份、工作区绑定头（`X-Creative-Workspace-Id`）与同源 `Origin`，请求体拒绝未知字段并限制为 1 MiB。
+- **企业组织与席位配额**：企业账号以公司名归一化后查重建组织（`creative_organizations`），支持组织成员角色（`org_owner` / `org_manager` / `org_member`）、席位上限 `seat_limit`、成员月额度 `monthly_quota` / `monthly_used`、组织积分池与折扣基点 `discount_bps`、并发上限 `concurrency_limit`。
+- **邀请码注册与注册策略**：平台可在运营后台配置注册模式（`invite_only` 默认 / `open` / `admin_only`）、注册赠送积分、企业默认席位与积分汇率；支持批量生成邀请码（个人 / 企业 / 组织绑定、次数、有效期、备注），注册失败返回明确的业务原因（`registration_closed`、`invite_code_invalid`、`org_name_taken`、`username_taken`、`org_seat_limit` 等）。
+- **积分账本与生成预留**：所有生成与工具调用按运营定价的场景积分扣费，经原子预扣/结算/退款记录在 `creative_ledger` 与 `creative_generation_reservations`；支持管理员人工调账（带操作幂等编号）、账号禁用 / 解禁 / 踢下线 / 重置密码。
+- **隔离画布与只读历史**：保留画布工作区、素材库 `/library`、任务中心 `/tasks`、旧作品归档 `/archive` 与加密只读历史查询 `/api/creative-history/*`；历史原始错误与日志加密存储，接口仅返回脱敏过滤结果。
+- **前台模型“只选不配”强隔离**：模型渠道、目录、阶段绑定、积分定价与外部集成密钥全部由平台运营后台配置并加密保管；前台只能从服务端下发的托管模型目录中选择，写入 `/api/web/model-config` 或访问 `/api/ai/custom*` 一律返回 `403 managed_models_only`，浏览器与任务正文不持有上游密钥。
+
+### 四大一键创作工坊
+
+前置一键报价 → 预算确认 → 队列执行 → 结果交付，统一经 `POST /api/oneclick/jobs/quotes` 与 `POST /api/oneclick/jobs/quotes/:id/confirm` 结算积分（`creative_oneclick_jobs` / `creative_oneclick_steps` 等表），任务状态在 `/tasks` 任务中心统一追踪：
+
+- **产品口播广告**（`/studio/marketing` 列表、`/studio/marketing/new` 新建、`/studio/marketing/:jobId` 详情，kind `marketing-studio`）：上传产品或出镜人物素材，选择自动生成首帧或复用已有首帧，配置比例、分辨率与时长后直接生成口播带货视频。
+- **漫剧短剧工坊**（`/studio/drama` 列表、`/studio/drama/new` 新建、`/studio/drama/:jobId` 详情，kind `drama-studio`）：按「策划剧本 → 角色与分镜编辑 → 定妆场景 → 分镜成片拼接」四步推进，支持分步精控或一键全自动，内置反转爽剧、都市职场、情感共鸣、古风悬疑、喜剧带货等风格预设。
+- **小剧场**（`/studio/skit` 列表、`/studio/skit/new` 新建、`/studio/skit/:jobId` 详情，kind `ad-skit`）：输入卖点与搞笑风格，确认并微调反转脚本后一键生成 15 秒强钩子带货短片。
+- **参考视频二创**（`/studio/reference` 列表、`/studio/reference/new` 新建、`/studio/reference/:jobId` 详情，kind `ad-reference`）：以爆款参考视频的节奏与镜头语言生成新片（`reference` 模式，支持 4–180 秒自定义画幅与时长），或在原片基础上局部编辑（`edit` 模式）：可只按文字指令修改目标，也可附加最多 4 张参考图片与最多 4 段参考音频（合计不超过 15 秒）；原片需为 4–180 秒且由服务端探测时长与比例，超过 15 秒或带参考素材时须为整秒，不会自动取整。超过 30 秒的新片或原片会自动均分为每段不超过 15 秒的整秒分段（最多 12 段），逐段生成/编辑后在本地合并成片（编辑模式保留原片音轨），按分段与合并步骤分别报价、按段计费；已完成分段不会重复收费，失败任务可按未完成步骤单独补跑。编辑支持 Seedance 2.5 / 2.5 Flash 同步成片，保留原镜头、剪辑与原声（提示词明确要求修改的除外）。
+- **独立配音**（kind `voice-only`）：按文本生成配音素材，结果通过 `audioResourceId` 指向当前账号素材库。
+
+四类工坊列表统一提供状态筛选、标题搜索、服务端分页、任务详情与归档；详情页展示安全参数摘要与阶段记录，并支持复制文字参数新建（需重新选择素材）。`/studio/oneclick` 重定向至 `/studio/marketing`。
+
+### 达人带货口播短视频全流程（`/studio/commerce`）
+
+面向抖音带货口播的端到端项目工作台（项目列表 `/studio/commerce`、项目详情 `/studio/commerce/:projectId`），按四阶段推进并持久化项目档案（`commerce_projects`）：
+
+1. **选品与建档**：粘贴抖音分享文案或商品 ID 解析商品信息（TikHub / JustOneAPI 外部集成，24 小时商品缓存 `commerce_goods_cache` 并自动导入商品图片为本地素材），抓取公开飞书文档作为 Brief（`fetch-feishu`，明确区分鉴权、超时与抓取失败原因）。
+2. **脚本与拍摄指引**：AI 生成 5 套脚本矩阵、拍摄准备与合规提示（`generate-plan`），可选定脚本版本（`select-version`）并展开全屏提词器（`commerce-teleprompter-modal.tsx`）。
+3. **镜头编排与 AI 钩子**：按四段式结构（开头钩子 Hook、产品引入 Intro、实测背书 Proof、促销收口 CTA）编排分镜（`storyboard`），支持真人实拍、AI 风格化生成、商品图画中画等槽位；调用 AI 风格化钩子建议（`suggest-hooks`）、提交槽位异步生成（`generate-slot`）并同步候选素材状态（`sync-slots`）。
+4. **口播上传与一键成片**：上传实拍口播原片（`analyze-raw`，最多 20 条素材），本机 FFmpeg + VAD 去气口与 ASR 对齐生成剪辑决策表 EDL（`PUT .../edl`，可逐条审阅保留片段、倍速、花字与画中画），最后以 `render` 一键或批量换钩子成片（最多同时 5 个钩子变体），成片记录进入项目 `outputs` 与素材库。
+
+### 创作工具箱（`/studio/tools`）
+
+围绕二次创作前置处理提供一站式工具，运行于服务端 FFmpeg / ASR 能力之上（并发上限 2，超限 `429 tool_busy`），能力探测走 `GET /api/creative-tools/capabilities`：
+
+- **视频抽帧**（`/api/creative-tools/keyframes`）：按场景或固定间隔抽帧，生成可继续用于参考图/分镜的图片素材。
+- **多比例重构**（`reframe`）：将视频按 `9:16`、`16:9`、`1:1`、`3:4`、`4:3` 等比例重排，支持模糊填充、裁切、黑边等适配方式。
+- **字幕与音视频转写**（`transcribe`）：优先使用阶段绑定或环境配置的转写模型输出带时间轴文本。
+- **AI 剧本拆解**（`script-breakdown`）：结合抽帧与视觉能力输出标题、摘要、钩子、角色与分镜场景。
+- **爆款提示词广场**：内置分类检索与一键复制的提示词模板库（前端静态数据）。
+
+### 独立 SaaS 运营管理后台（`/admin/*`）
+
+独立部署的运营控制台（`web/src/pages/admin/`，路由 `adminConsoleRoutes`，旧 `/operations` 重定向至 `/admin`），仅平台 `role = admin` 且会话有效、工作区绑定的管理员可访问，写操作强制同源校验，前端 7 个页面独立懒加载：
+
+- **数据分析**（`/admin/analytics`）：按今日 / 7 天 / 30 天查看用户、组织、任务成功率、积分充耗与估算收入 / 成本 / 毛利率，提供每日趋势、失败原因、场景与模型分布、消费排行图表，并支持导出带 UTF-8 BOM 的 CSV 报表。
+- **用户管理**（`/admin/users`）：分页搜索与筛选（关键词、账号类型、状态、组织），创建个人 / 企业账号、查看详情（组织关系、活跃会话、最近账本）、禁用 / 解禁、重置密码、强制踢下线与人工调账。
+- **企业与邀请码**（`/admin/orgs`）：管理组织资料、状态、席位上限、折扣基点、并发上限与联系人；组织积分调账与成员角色 / 月额度维护；批量生成与停用邀请码；维护注册策略与默认注册赠送。
+- **定价管理**（`/admin/pricing`）：按画布、一键工坊、创作工具箱、达人带货四类场景维护积分售价、成本（分）、计费单位（按次 / 按秒 / 按分）与启用状态，实时展示毛利率。
+- **任务监控**（`/admin/tasks`）：统一聚合画布任务（`canvas`）、一键创作（`oneclick`）与达人带货（`commerce`）三源实时任务，默认展示待处理（进行中 + 待核对），单独统计 `needs_attention` 待核对任务及其预留/待核对积分，展示阶段、模型、耗时与超时标记；支持待核对任务安全取回（仅重放已记录上游提交）、核对后退款（已结算阶段不退回并写入唯一退款流水）、取消、重试与恢复干预（写入审计日志）。
+- **模型配置中心**（`/admin/models`）：三层模型配置——渠道（协议、Base URL、密钥加密保存、并发与超时，可探测模型列表）、模型目录（能力、成本、倍率、积分提示与标签）、阶段绑定与验证（文本、视觉、图像、视频、语音等阶段）；同时管理 TikHub / JustOneAPI 外部集成凭据。
+- **审计日志**（`/admin/audits`）：按动作与关键词检索管理员操作与任务干预记录，展示操作者、目标与原因。
+- **运维指标**：`/api/operations/metrics` 向管理员提供进程内 HTTP 与任务运行快照（`Cache-Control: private, no-store`）。
+
+### 相关实现
+
+- `backend/cmd/creative-preview/`、`backend/internal/creativepreview/`：隔离创意工作台组合根、HTTP 路由（画布、任务、素材、工具箱、带货、运营后台、认证注册）。
+- `backend/internal/creativestudio/`：账号、会话、组织、邀请码、注册策略、模型渠道目录与阶段绑定、场景定价、外部集成、积分预留与历史导入。
+- `backend/internal/oneclick/`：一键任务队列、预算报价、步骤执行器与 Worker 适配。
+- `backend/internal/commerce/`：带货项目持久化、抖音选品解析、飞书文档抓取、脚本策划、口播去气口与 EDL 对齐。
+- `backend/internal/mediatools/`：FFmpeg / ffprobe 抽帧、改比例、VAD、ASR、自动剪辑等本地媒体工具。
+- `backend/internal/tosassets/`：对象存储素材元数据、签名读取、Range 与缩略图。
+- `backend/internal/creativehistory/`：只读历史归档摘要与加密明细。
+- `web/src/pages/creative/`：四大工坊、创作工具箱、达人带货四阶段工作台、任务中心与画布历史页面。
+- `web/src/pages/admin/`：独立运营后台 7 个页面与图表、弹窗组件。
+- `web/src/services/api/creative-admin.ts`、`creative-commerce.ts`、`creative-tools.ts`、`creative-oneclick.ts`、`creative-history.ts`、`creative-library.ts`、`creative-operations.ts`、`creative-archive.ts`：创意工作台与运营后台 API 客户端。

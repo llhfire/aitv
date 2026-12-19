@@ -2,6 +2,8 @@
 
 BeefTV 是一个本地优先、轻量、AI Native 的视频工作台（Pro / Studio 会员亦可通过 [BeefTV 网页版（web.beeftv.cn）](https://web.beeftv.cn) 浏览器直连云端画布）。本页只收录公开使用、开发和维护所需的文档。
 
+> **源码与运维完整交接**：[源码与运维完整交接手册](handoff/README.md) — 面向接手开发者与运维团队，覆盖 Day-1 上手、运营后台与双轨账号手册、达人带货与创作工具箱手册、生产部署说明（独立创意工作台 `/studio/*`、运营管理后台 `/admin/*` 与 PostgreSQL 生产编排）。
+
 ## 开始使用
 
 - [项目首页与快速开始](../README.md)
