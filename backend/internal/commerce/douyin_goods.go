@@ -28,12 +28,21 @@ var (
 	ErrShareInputInvalid   = errors.New("未识别到有效的抖音分享链接或商品 ID")
 	ErrDouyinGoodsNotFound = errors.New("该视频未挂载购物车商品")
 	ErrDouyinUpstream      = errors.New("抖音商品数据服务异常")
+	ErrDouyinAuth          = fmt.Errorf("%w: 商品数据接口授权无效", ErrDouyinUpstream)
+	ErrDouyinQuota         = fmt.Errorf("%w: 商品数据接口额度不足", ErrDouyinUpstream)
+	ErrDouyinRateLimit     = fmt.Errorf("%w: 商品数据接口请求限流", ErrDouyinUpstream)
 )
 
 var (
-	shortDouyinURLRe = regexp.MustCompile(`https?://v\.douyin\.com/[A-Za-z0-9\-_]+/?`)
-	longDouyinURLRe  = regexp.MustCompile(`https?://(?:www\.|m\.)?douyin\.com/(?:video|note)/[0-9]+[^\s]*`)
-	pureProductIDRe  = regexp.MustCompile(`^[0-9]{15,22}$`)
+	shortDouyinURLRe     = regexp.MustCompile(`(?i)https?://v\.douyin\.com/[A-Za-z0-9\-_]+/?`)
+	longDouyinURLRe      = regexp.MustCompile(`(?i)https?://(?:www\.|m\.)?douyin\.com/(?:share/)?(?:video|note)/[0-9]+[!-~]*`)
+	iesDouyinShareURLRe  = regexp.MustCompile(`(?i)https?://(?:www\.|m\.)?iesdouyin\.com/share/(video|note)/([0-9]+)`)
+	douyinModalIDURLRe   = regexp.MustCompile(`(?i)https?://(?:www\.|m\.)?douyin\.com/[!-~]*?[?&]modal_id=([0-9]+)`)
+	douyinProductURLRe   = regexp.MustCompile(`(?i)https?://(?:www\.|m\.)?douyin\.com/product/([0-9]{15,22})`)
+	jinritemaiURLRe      = regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*jinritemai\.com/[!-~]*`)
+	pureProductIDRe      = regexp.MustCompile(`^[0-9]{15,22}$`)
+	labeledProductIDRe   = regexp.MustCompile(`(?i)(?:商品\s*(?:id|编号)|product[_\s-]?id|item[_\s-]?id)\s*[:：=]?\s*([0-9]{15,22})`)
+	schemeLessDouyinHost = regexp.MustCompile(`(?i)(^|[^a-z0-9._/\-])((?:[a-z0-9-]+\.)*(?:douyin|iesdouyin|jinritemai)\.com)`)
 )
 
 // DouyinGoodsClient chains the TikHub share-link lookup with the JustOneAPI
@@ -81,28 +90,167 @@ func (c *DouyinGoodsClient) retryDelay() time.Duration {
 }
 
 func classifyDouyinInput(input string) (productID, shareURL string, err error) {
-	trimmed := strings.TrimSpace(input)
+	trimmed := sanitizeShareInput(input)
 	if trimmed == "" {
 		return "", "", ErrShareInputInvalid
 	}
 	if pureProductIDRe.MatchString(trimmed) {
 		return trimmed, "", nil
 	}
-	if match := shortDouyinURLRe.FindString(trimmed); match != "" {
+	normalized := schemeLessDouyinHost.ReplaceAllString(trimmed, "${1}https://${2}")
+	if match := shortDouyinURLRe.FindString(normalized); match != "" {
 		return "", trimSharePunctuation(match), nil
 	}
-	if match := longDouyinURLRe.FindString(trimmed); match != "" {
+	if match := longDouyinURLRe.FindString(normalized); match != "" {
 		return "", trimSharePunctuation(match), nil
+	}
+	if parts := iesDouyinShareURLRe.FindStringSubmatch(normalized); len(parts) == 3 {
+		return "", fmt.Sprintf("https://www.douyin.com/%s/%s", strings.ToLower(parts[1]), parts[2]), nil
+	}
+	if parts := douyinModalIDURLRe.FindStringSubmatch(normalized); len(parts) == 2 {
+		return "", "https://www.douyin.com/video/" + parts[1], nil
+	}
+	if parts := douyinProductURLRe.FindStringSubmatch(normalized); len(parts) == 2 {
+		return parts[1], "", nil
+	}
+	if match := jinritemaiURLRe.FindString(normalized); match != "" {
+		if id := productIDFromJinritemaiURL(trimSharePunctuation(match)); id != "" {
+			return id, "", nil
+		}
+	}
+	if parts := labeledProductIDRe.FindStringSubmatch(trimmed); len(parts) == 2 {
+		return parts[1], "", nil
 	}
 	return "", "", ErrShareInputInvalid
 }
 
-func trimSharePunctuation(raw string) string {
-	return strings.TrimRight(strings.TrimSpace(raw), ",.;:!?)）】。，；：")
+func sanitizeShareInput(input string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case '\u200b', '\u200c', '\u200d', '\ufeff':
+			return -1
+		}
+		return r
+	}, input)
+	return strings.TrimSpace(cleaned)
 }
 
-// FetchGoods resolves a Douyin share text, long video/note link or bare 15–22
-// digit product ID into normalized goods information.
+func productIDFromJinritemaiURL(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	for _, key := range []string{"id", "product_id", "productId", "item_id", "itemId"} {
+		value := strings.TrimSpace(parsed.Query().Get(key))
+		if pureProductIDRe.MatchString(value) {
+			return value
+		}
+	}
+	for _, segment := range strings.Split(parsed.Path, "/") {
+		if segment = strings.TrimSpace(segment); pureProductIDRe.MatchString(segment) {
+			return segment
+		}
+	}
+	return ""
+}
+
+func productIDFromShareURL(rawURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Hostname() == "" {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "douyin.com" || strings.HasSuffix(host, ".douyin.com") {
+		parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+		if len(parts) == 2 && parts[0] == "product" && pureProductIDRe.MatchString(parts[1]) {
+			return parts[1]
+		}
+		return ""
+	}
+	if host == "jinritemai.com" || strings.HasSuffix(host, ".jinritemai.com") {
+		return productIDFromJinritemaiURL(parsed.String())
+	}
+	return ""
+}
+
+func isDouyinHost(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	return host == "douyin.com" || strings.HasSuffix(host, ".douyin.com") ||
+		host == "iesdouyin.com" || strings.HasSuffix(host, ".iesdouyin.com")
+}
+
+// resolveShortLinkProductID follows a v.douyin.com short link just far enough
+// to detect 抖音商城 product redirects (e.g. haohuo.jinritemai.com?id=...).
+// Video share short links return "" so they continue through the TikHub path.
+func (c *DouyinGoodsClient) resolveShortLinkProductID(ctx context.Context, shareURL string) (string, error) {
+	if c == nil || !shortDouyinURLRe.MatchString(shareURL) {
+		return "", nil
+	}
+	if strings.HasPrefix(strings.ToLower(shareURL), "http://") {
+		shareURL = "https://" + shareURL[len("http://"):]
+	}
+	client := *c.httpClient()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	current := shareURL
+	for hop := 0; hop < 5; hop++ {
+		requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, current, nil)
+		if err != nil {
+			cancel()
+			return "", nil
+		}
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		req.Header.Set("User-Agent", douyinMobileUA)
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "", nil
+		}
+		location := strings.TrimSpace(resp.Header.Get("Location"))
+		finalURL := current
+		baseURL, _ := url.Parse(current)
+		if resp.Request != nil && resp.Request.URL != nil {
+			finalURL = resp.Request.URL.String()
+			baseURL = resp.Request.URL
+		}
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		cancel()
+		if location == "" {
+			return productIDFromShareURL(finalURL), nil
+		}
+		if baseURL == nil {
+			return "", nil
+		}
+		next, err := baseURL.Parse(location)
+		if err != nil {
+			return "", nil
+		}
+		nextRaw := next.String()
+		if id := productIDFromShareURL(nextRaw); id != "" {
+			return id, nil
+		}
+		if longDouyinURLRe.MatchString(nextRaw) || iesDouyinShareURLRe.MatchString(nextRaw) || douyinModalIDURLRe.MatchString(nextRaw) {
+			return "", nil
+		}
+		if !strings.EqualFold(next.Scheme, "https") || !isDouyinHost(next.Hostname()) {
+			return "", nil
+		}
+		current = nextRaw
+	}
+	return "", nil
+}
+
+func trimSharePunctuation(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), ",.;:!?)）】」』》>。，；：")
+}
+
+// FetchGoods resolves a Douyin share text, long video/note link, 抖音商城 short
+// link or bare 15–22 digit product ID into normalized goods information.
 func (c *DouyinGoodsClient) FetchGoods(ctx context.Context, input string) (GoodsInfo, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -110,6 +258,13 @@ func (c *DouyinGoodsClient) FetchGoods(ctx context.Context, input string) (Goods
 	productID, shareURL, err := classifyDouyinInput(input)
 	if err != nil {
 		return GoodsInfo{}, err
+	}
+	if productID == "" {
+		resolvedProductID, resolveErr := c.resolveShortLinkProductID(ctx, shareURL)
+		if resolveErr != nil {
+			return GoodsInfo{}, resolveErr
+		}
+		productID = resolvedProductID
 	}
 	var anchor douyinAnchorSummary
 	if productID == "" {
@@ -134,7 +289,11 @@ func (c *DouyinGoodsClient) FetchGoods(ctx context.Context, input string) (Goods
 		goods := anchor.goodsInfo()
 		goods.ProductID = productID
 		goods.Partial = true
-		goods.Notice = "该商品暂不支持详情扩展，已保留挂车摘要信息"
+		if goods.Title != "" || goods.MainImage != "" || len(goods.Images) > 0 {
+			goods.Notice = "该商品暂不支持详情扩展，已保留挂车摘要信息"
+		} else {
+			goods.Notice = "该商品暂不支持详情扩展，请手动填写商品信息"
+		}
 		return goods, nil
 	}
 	goods, err := buildGoodsInfo(data, anchor, productID)
@@ -202,6 +361,14 @@ func (c *DouyinGoodsClient) fetchJustOneDetail(ctx context.Context, productID st
 			case <-timer.C:
 			}
 			continue
+		}
+		switch code {
+		case 100, 401, 600:
+			return nil, code, message, fmt.Errorf("%w: JustOneAPI 返回 code=%d %s", ErrDouyinAuth, code, message)
+		case 302:
+			return nil, code, message, fmt.Errorf("%w: JustOneAPI 返回 code=%d %s", ErrDouyinRateLimit, code, message)
+		case 303, 601, 602:
+			return nil, code, message, fmt.Errorf("%w: JustOneAPI 返回 code=%d %s", ErrDouyinQuota, code, message)
 		}
 		return nil, code, message, fmt.Errorf("%w: JustOneAPI 返回 code=%d %s", ErrDouyinUpstream, code, message)
 	}
@@ -401,6 +568,14 @@ func buildGoodsInfo(data map[string]any, anchor douyinAnchorSummary, productID s
 	if len(data) == 0 {
 		return GoodsInfo{}, fmt.Errorf("%w: 商品详情为空", ErrDouyinUpstream)
 	}
+	salePrice := floatValue(data["salePrice"])
+	if salePrice <= 0 {
+		salePrice = floatValue(data["price_verified"])
+	}
+	sold := int64Value(data["sellNum"])
+	if sold <= 0 {
+		sold = int64Value(data["sell_num_verified"])
+	}
 	goods := GoodsInfo{
 		ProductID:     idString(data["id"]),
 		PromotionID:   anchor.PromotionID,
@@ -409,9 +584,9 @@ func buildGoodsInfo(data map[string]any, anchor douyinAnchorSummary, productID s
 		Title:         stringValue(data["name"]),
 		ShortTitle:    anchor.ShortTitle,
 		Category:      strings.TrimSpace(stringValue(data["category"])),
-		SalePrice:     floatValue(data["salePrice"]) / 100,
+		SalePrice:     salePrice / 100,
 		OriginalPrice: floatValue(data["originalPrice"]) / 100,
-		Sold:          int64Value(data["sellNum"]),
+		Sold:          sold,
 		MainImage:     stringValue(data["mainImg"]),
 		Images:        []string{},
 		DetailImages:  []string{},
@@ -427,9 +602,6 @@ func buildGoodsInfo(data map[string]any, anchor douyinAnchorSummary, productID s
 	}
 	if goods.ProductID == "" {
 		goods.ProductID = productID
-	}
-	if goods.Title == "" {
-		goods.Title = anchor.Title
 	}
 	if goods.ShopID == "" {
 		goods.ShopID = anchor.ShopID
@@ -448,6 +620,12 @@ func buildGoodsInfo(data map[string]any, anchor douyinAnchorSummary, productID s
 	}
 
 	promotionH5 := mapValue(data["promotion_h5"])
+	if goods.Title == "" {
+		goods.Title = stringValue(mapValue(mapValue(promotionH5["basic_info_data"])["title_info"])["title"])
+	}
+	if goods.Title == "" {
+		goods.Title = anchor.Title
+	}
 	shopBasic := mapValue(mapValue(promotionH5["shop_info"])["basic_info"])
 	if shopName := stringValue(shopBasic["shop_name"]); shopName != "" {
 		goods.ShopName = shopName
@@ -461,6 +639,9 @@ func buildGoodsInfo(data map[string]any, anchor douyinAnchorSummary, productID s
 	goods.Services = extractSupportTexts(supportInfo["safety_content"])
 	goods.Logistics = extractSupportTexts(supportInfo["logistics_content"])
 	goods.Images = extractHeadImages(promotionH5)
+	if goods.MainImage == "" && len(goods.Images) > 0 {
+		goods.MainImage = goods.Images[0]
+	}
 	if len(goods.Images) == 0 {
 		if goods.MainImage != "" {
 			goods.Images = []string{goods.MainImage}
@@ -605,24 +786,19 @@ func extractSKUs(raw any) []GoodsSKU {
 }
 
 func extractSKUName(sku map[string]any) string {
-	labels := []string{}
-	properties := sliceValue(sku["salePropertyValues"])
-	for _, property := range properties {
+	for _, property := range sliceValue(sku["salePropertyValues"]) {
 		propMap := mapValue(property)
 		value := mapValue(propMap["value"])
-		label := stringValue(value["ValueName"])
+		label := stringValue(value["DisplayValueName"])
 		if label == "" {
-			label = stringValue(value["DisplayValueName"])
+			label = stringValue(value["ValueName"])
 		}
 		if label == "" {
 			label = stringValue(propMap["ValueName"])
 		}
-		if label := strings.TrimSpace(label); label != "" {
-			labels = append(labels, label)
+		if label = strings.TrimSpace(label); label != "" {
+			return label
 		}
-	}
-	if len(labels) > 0 {
-		return strings.Join(labels, " / ")
 	}
 	if name := strings.TrimSpace(stringValue(sku["name"])); name != "" {
 		return name

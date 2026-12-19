@@ -129,6 +129,24 @@ func (s *Store) GetProject(ctx context.Context, ownerID, id string) (CommercePro
 	return project, nil
 }
 
+// GetProjectByShareToken returns the project that owns a public share token.
+// A missing token or unknown project returns ErrInvalid / ErrNotFound.
+func (s *Store) GetProjectByShareToken(ctx context.Context, token string) (CommerceProject, error) {
+	token = strings.TrimSpace(token)
+	if s == nil || s.db == nil || token == "" || len(token) > 64 || strings.TrimSpace(token) != token {
+		return CommerceProject{}, ErrInvalid
+	}
+	var project CommerceProject
+	err := s.db.WithContext(ctx).Where("share_token = ?", token).Take(&project).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return CommerceProject{}, ErrNotFound
+	}
+	if err != nil {
+		return CommerceProject{}, err
+	}
+	return project, nil
+}
+
 func (s *Store) UpdateProject(ctx context.Context, ownerID string, project CommerceProject) (CommerceProject, error) {
 	if s == nil || s.db == nil || !validOwner(ownerID) || project.ID == "" {
 		return CommerceProject{}, ErrInvalid

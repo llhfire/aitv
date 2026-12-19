@@ -1,16 +1,22 @@
 import { buildTeleprompterScript, formatHookStyleLabel, type TeleprompterScript } from "./commerce-timeline-bridge";
 import type {
+    CommerceAIInsertion,
     CommerceBriefProfile,
     CommerceEDL,
     CommerceEDLItem,
     CommerceHookSuggestion,
+    CommerceMediaKind,
     CommerceProject,
     CommerceScriptPlan,
+    CommerceScriptSection,
+    CommerceScriptShot,
+    CommerceScriptSlotType,
     CommerceScriptVersion,
     CommerceSlotCandidate,
     CommerceStoryboardSection,
     CommerceStoryboardShot,
     CommerceStoryboardSlotType,
+    CommerceVideoSlot,
 } from "@/services/api/creative-commerce";
 import { ApiError } from "@/services/api/request";
 import { errorMessageOf } from "@/services/api/creative-oneclick";
@@ -101,6 +107,23 @@ export const COMMERCE_SLOT_TYPE_OPTIONS: Array<{ value: CommerceStoryboardSlotTy
     { value: "live_action", label: "真人实拍" },
     { value: "ai_generated", label: "AI 风格化生成" },
     { value: "product_pip", label: "商品图画中画" },
+];
+
+export const COMMERCE_AI_POSITION_OPTIONS: Array<{ value: string; label: string }> = [
+    { value: "opening_hook", label: "开头钩子" },
+    { value: "selling_point", label: "卖点可视化" },
+    { value: "proof", label: "卖点证明" },
+    { value: "promo_hook", label: "促销钩子" },
+    { value: "cta", label: "收尾转化" },
+    { value: "custom", label: "自定义植入" },
+];
+
+export const COMMERCE_AI_STYLE_OPTIONS: Array<{ value: string; label: string }> = [
+    { value: "live_contrast", label: "真人反差对比" },
+    { value: "anime", label: "二次元动画" },
+    { value: "3d_visual", label: "3D 立体视觉" },
+    { value: "promo_hook", label: "促销钩子" },
+    { value: "custom", label: "自定义风格" },
 ];
 
 export const COMMERCE_EDL_SPEED_OPTIONS = [
@@ -446,24 +469,284 @@ export function resolveSelectedScriptVersion(
     return versions.find((version) => version.id === selectedId) ?? versions[0];
 }
 
+export function normalizeSlotDurationSec(value?: number | null): number {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 3;
+    return Math.max(1, Math.min(180, Math.round(value)));
+}
+
+export function formatScriptTimeRange(startSec: number, durationSec: number): string {
+    const start = Math.max(0, Math.round(Number.isFinite(startSec) ? startSec : 0));
+    const duration = normalizeSlotDurationSec(durationSec);
+    const end = start + duration;
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${pad(Math.floor(start / 60))}:${pad(start % 60)}-${pad(Math.floor(end / 60))}:${pad(end % 60)}`;
+}
+
+export function sectionForShotIndex(index: number, total: number): CommerceStoryboardSection {
+    if (total <= 1 || index === 0) return "hook";
+    if (index === total - 1) return "cta";
+    if (total >= 4 && index === 1) return "intro";
+    return "proof";
+}
+
+export function normalizeScriptSectionValue(
+    raw: string | null | undefined,
+    index: number,
+    total: number,
+): CommerceStoryboardSection {
+    const value = (raw ?? "").trim().toLowerCase();
+    if ((COMMERCE_SECTION_ORDER as string[]).includes(value)) return value as CommerceStoryboardSection;
+    return sectionForShotIndex(index, total);
+}
+
+export function normalizeScriptSlotTypeValue(
+    raw: string | null | undefined,
+    _section?: string | null,
+): CommerceStoryboardSlotType {
+    const value = (raw ?? "").trim().toLowerCase();
+    if (value === "live_action" || value === "ai_generated" || value === "product_pip") return value;
+    return "live_action";
+}
+
+export function normalizeMediaKindValue(raw: string | null | undefined): CommerceMediaKind | "" {
+    const value = (raw ?? "").trim().toLowerCase();
+    if (value === "image" || value === "video") return value;
+    return "";
+}
+
+export function defaultAIStyleForSection(section: string | null | undefined): string {
+    switch ((section ?? "").trim().toLowerCase()) {
+        case "hook":
+            return "live_contrast";
+        case "proof":
+            return "3d_visual";
+        case "cta":
+            return "promo_hook";
+        default:
+            return "anime";
+    }
+}
+
+export function defaultAIPositionForSection(section: string | null | undefined): { position: string; positionLabel: string } {
+    switch ((section ?? "").trim().toLowerCase()) {
+        case "hook":
+            return { position: "opening_hook", positionLabel: "开头钩子" };
+        case "proof":
+            return { position: "proof", positionLabel: "卖点证明" };
+        case "cta":
+            return { position: "promo_hook", positionLabel: "促销钩子" };
+        case "intro":
+            return { position: "selling_point", positionLabel: "卖点可视化" };
+        default:
+            return { position: "custom", positionLabel: "自定义植入" };
+    }
+}
+
+export function aiPositionLabel(position: string | null | undefined): string {
+    const key = (position ?? "").trim();
+    return COMMERCE_AI_POSITION_OPTIONS.find((option) => option.value === key)?.label ?? "自定义植入";
+}
+
+export function defaultAIPromptForSlot(slot: Pick<CommerceVideoSlot, "title" | "description" | "section">): string {
+    const meta = commerceSectionMeta(slot.section);
+    const title = slot.title.trim() || `${meta.shortLabel}画面`;
+    const description = slot.description.trim() || title;
+    return `竖屏 9:16 抖音带货短视频画面：${title}。${description}。画面主体清晰、节奏紧凑，符合「${meta.shortLabel}」段落情绪。`;
+}
+
+export function buildAIInsertionFromSlot(
+    slot: CommerceVideoSlot,
+    existing: CommerceAIInsertion[] = [],
+): CommerceAIInsertion {
+    const positionInfo = defaultAIPositionForSection(slot.section);
+    const style = slot.aiStyle.trim() || defaultAIStyleForSection(slot.section);
+    const existingIds = new Set(existing.map((item) => item.id));
+    let id = `ai-${slot.id}`;
+    let suffix = 2;
+    while (existingIds.has(id)) {
+        id = `ai-${slot.id}-${suffix}`;
+        suffix += 1;
+    }
+    return {
+        id,
+        slotId: slot.id,
+        shotNo: slot.shotNo,
+        position: positionInfo.position,
+        positionLabel: positionInfo.positionLabel,
+        style,
+        styleLabel: formatHookStyleLabel(style),
+        title: `AI ${positionInfo.positionLabel}`,
+        reason: `在「${slot.title.trim() || commerceSectionMeta(slot.section).shortLabel}」槽位插入 AI 生成画面，强化停留与卖点表达。`,
+        prompt: slot.aiPrompt.trim(),
+        mediaKind: normalizeMediaKindValue(slot.mediaKind) || "video",
+        durationSec: normalizeSlotDurationSec(slot.durationSec),
+    };
+}
+
+export function deriveVideoSlotsFromShots(version: CommerceScriptVersion): CommerceVideoSlot[] {
+    const shots = version.shots ?? [];
+    let cursor = 0;
+    return shots.map((shot, index) => {
+        const section = normalizeScriptSectionValue(shot.section, index, shots.length);
+        const slotType = normalizeScriptSlotTypeValue(shot.slotType, section);
+        const duration = normalizeSlotDurationSec(shot.durationSec);
+        const startSec = cursor;
+        cursor += duration;
+        const title = shot.action?.trim() || shot.camera?.trim() || `${commerceSectionMeta(section).shortLabel}镜头`;
+        const description = [shot.camera?.trim(), shot.action?.trim()].filter(Boolean).join(" · ");
+        const slot: CommerceVideoSlot = {
+            id: `slot-${index + 1}`,
+            order: index + 1,
+            shotNo: shot.shotNo?.trim() || String(index + 1).padStart(2, "0"),
+            section,
+            startSec,
+            endSec: cursor,
+            timeRange: formatScriptTimeRange(startSec, duration),
+            durationSec: duration,
+            slotType,
+            title,
+            description,
+            spokenText: shot.spokenText ?? "",
+            overlayText: shot.overlayHint ?? "",
+            mediaKind: slotType === "ai_generated" ? "video" : "",
+            aiStyle: "",
+            aiPrompt: "",
+        };
+        if (slotType === "ai_generated") {
+            slot.aiStyle = shot.aiStyle?.trim() || defaultAIStyleForSection(section);
+            slot.aiPrompt = shot.aiPrompt?.trim() || defaultAIPromptForSlot(slot);
+        }
+        return slot;
+    });
+}
+
+export function versionVideoSlots(version: CommerceScriptVersion): CommerceVideoSlot[] {
+    const rawSlots = version.videoSlots ?? [];
+    if (rawSlots.length === 0) return deriveVideoSlotsFromShots(version);
+    const shots = version.shots ?? [];
+    const usedIds = new Set<string>();
+    let cursor = 0;
+    return rawSlots.map((rawSlot, index) => {
+        const shot = shots.find((item) => item.shotNo && item.shotNo === rawSlot.shotNo) ?? shots[index];
+        const section = normalizeScriptSectionValue(rawSlot.section || shot?.section, index, rawSlots.length);
+        const slotType = normalizeScriptSlotTypeValue(rawSlot.slotType || shot?.slotType, section);
+        const duration = normalizeSlotDurationSec(rawSlot.durationSec || shot?.durationSec);
+        const startSec = cursor;
+        cursor += duration;
+        let id = rawSlot.id?.trim() || `slot-${index + 1}`;
+        let suffix = 2;
+        while (usedIds.has(id)) {
+            id = `${rawSlot.id?.trim() || `slot-${index + 1}`}-${suffix}`;
+            suffix += 1;
+        }
+        usedIds.add(id);
+        const title =
+            rawSlot.title?.trim() ||
+            shot?.action?.trim() ||
+            shot?.camera?.trim() ||
+            `${commerceSectionMeta(section).shortLabel}镜头`;
+        const description =
+            rawSlot.description?.trim() ||
+            [shot?.camera?.trim(), shot?.action?.trim()].filter(Boolean).join(" · ");
+        const slot: CommerceVideoSlot = {
+            id,
+            order: index + 1,
+            shotNo: rawSlot.shotNo?.trim() || shot?.shotNo?.trim() || String(index + 1).padStart(2, "0"),
+            section,
+            startSec,
+            endSec: cursor,
+            timeRange: formatScriptTimeRange(startSec, duration),
+            durationSec: duration,
+            slotType,
+            title,
+            description,
+            spokenText: rawSlot.spokenText ?? shot?.spokenText ?? "",
+            overlayText: rawSlot.overlayText ?? shot?.overlayHint ?? "",
+            mediaKind: slotType === "ai_generated" ? normalizeMediaKindValue(rawSlot.mediaKind) || "video" : "",
+            aiStyle: "",
+            aiPrompt: "",
+        };
+        if (slotType === "ai_generated") {
+            slot.aiStyle = rawSlot.aiStyle?.trim() || shot?.aiStyle?.trim() || defaultAIStyleForSection(section);
+            slot.aiPrompt = rawSlot.aiPrompt?.trim() || shot?.aiPrompt?.trim() || "";
+        }
+        return slot;
+    });
+}
+
+export function versionOralScript(version: CommerceScriptVersion): string {
+    const text = version.oralScript?.trim();
+    if (text) return text;
+    return (version.shots ?? [])
+        .map((shot) => shot.spokenText?.trim() ?? "")
+        .filter(Boolean)
+        .join("\n");
+}
+
+export function versionAIInsertions(version: CommerceScriptVersion): CommerceAIInsertion[] {
+    const slots = versionVideoSlots(version);
+    const rawInsertions = version.aiInsertions ?? [];
+    if (rawInsertions.length > 0) {
+        return rawInsertions.map((insertion, index) => {
+            const slot =
+                slots.find((item) => item.id === insertion.slotId) ??
+                slots.find((item) => item.shotNo === insertion.shotNo) ??
+                slots[index];
+            const section = slot?.section ?? "proof";
+            const style = (insertion.style || slot?.aiStyle || "").trim() || defaultAIStyleForSection(section);
+            const position = (insertion.position || defaultAIPositionForSection(section).position).trim();
+            const positionLabel =
+                insertion.positionLabel?.trim() || aiPositionLabel(position);
+            return {
+                ...insertion,
+                slotId: insertion.slotId || slot?.id || "",
+                shotNo: insertion.shotNo || slot?.shotNo || "",
+                position,
+                positionLabel,
+                style,
+                styleLabel: insertion.styleLabel?.trim() || formatHookStyleLabel(style),
+                title: insertion.title?.trim() || `AI ${positionLabel}`,
+                reason: insertion.reason?.trim() || "",
+                prompt: insertion.prompt?.trim() || slot?.aiPrompt?.trim() || "",
+                mediaKind:
+                    normalizeMediaKindValue(insertion.mediaKind) ||
+                    normalizeMediaKindValue(slot?.mediaKind) ||
+                    "video",
+                durationSec: normalizeSlotDurationSec(insertion.durationSec || slot?.durationSec),
+            };
+        });
+    }
+    const derived: CommerceAIInsertion[] = [];
+    for (const slot of slots) {
+        if (slot.slotType !== "ai_generated") continue;
+        derived.push(buildAIInsertionFromSlot(slot, derived));
+    }
+    return derived;
+}
+
 export function scriptShotsToStoryboardShots(version: CommerceScriptVersion): CommerceStoryboardShot[] {
-    return (version.shots ?? []).map((shot, index) => ({
-        id: `${version.id}-shot-${index + 1}`,
-        order: index + 1,
-        section: "intro",
-        label: [shot.shotNo, shot.timeRange].filter((part) => part && part.trim()).join(" · ") || `镜头 ${index + 1}`,
-        durationSec: shot.durationSec,
-        cameraNote: shot.camera,
-        actionNote: shot.action,
-        spokenText: shot.spokenText,
-        overlayText: shot.overlayHint,
-        soundEffect: "",
-        slotType: "live_action",
-        aiSuggestions: [],
-        candidates: [],
-        selectedAssetId: "",
-        productImageResourceId: "",
-    }));
+    const shots = version.shots ?? [];
+    return shots.map((shot, index) => {
+        const section = normalizeScriptSectionValue(shot.section, index, shots.length);
+        const slotType = normalizeScriptSlotTypeValue(shot.slotType, section);
+        return {
+            id: `${version.id}-shot-${index + 1}`,
+            order: index + 1,
+            section,
+            label: [shot.shotNo, shot.timeRange].filter((part) => part && part.trim()).join(" · ") || `镜头 ${index + 1}`,
+            durationSec: shot.durationSec,
+            cameraNote: shot.camera,
+            actionNote: shot.action,
+            spokenText: shot.spokenText,
+            overlayText: shot.overlayHint,
+            soundEffect: shot.soundEffect ?? "",
+            slotType,
+            aiSuggestions: [],
+            candidates: [],
+            selectedAssetId: "",
+            productImageResourceId: "",
+        };
+    });
 }
 
 /** 阶段 2 提词器复用分镜提词器规则（时长估算、语速、字数统计同源）。 */
@@ -543,12 +826,37 @@ export function buildScriptPlainText(plan: CommerceScriptPlan, version: Commerce
     return lines.join("\n").trim();
 }
 
+function buildBriefDigestLines(plan: CommerceScriptPlan): string[] {
+    const digest = plan.briefDigest;
+    if (!digest) return [];
+    const lines: string[] = [];
+    if (digest.brandName.trim()) lines.push(`- 品牌：${digest.brandName.trim()}`);
+    if (digest.productName.trim()) lines.push(`- 商品：${digest.productName.trim()}`);
+    if (digest.productLink.trim()) lines.push(`- 商品链接：${digest.productLink.trim()}`);
+    const listLines: Array<[string, string[]]> = [
+        ["必讲卖点", digest.requiredSellingPoints],
+        ["可选卖点", digest.optionalSellingPoints],
+        ["必拍镜头", digest.mustShootShots],
+        ["创作方向", digest.directions],
+        ["发布要求", digest.publishNotes],
+        ["格式规格", digest.formatSpecs],
+        ["合规要求", digest.complianceRules],
+    ];
+    for (const [label, items] of listLines) {
+        const values = (items ?? []).map((item) => item.trim()).filter(Boolean);
+        if (values.length > 0) lines.push(`- ${label}：${values.join("；")}`);
+    }
+    return lines;
+}
+
 export function buildScriptMarkdown(plan: CommerceScriptPlan, version: CommerceScriptVersion): string {
     const lines: string[] = [];
     lines.push(`# ${version.name}`, "");
     if (version.angle.trim()) lines.push(`切入角度：${version.angle.trim()}`);
     if (version.summary.trim()) lines.push(`版本摘要：${version.summary.trim()}`);
     lines.push(`预计总时长：约 ${version.durationSec || 0} 秒`, "");
+    const briefLines = buildBriefDigestLines(plan);
+    if (briefLines.length > 0) lines.push("## 商品 Brief 提炼", ...briefLines, "");
     const summary = scriptPlanSummary(plan);
     if (summary) lines.push("## 文档总结", summary, "");
     const oral = scriptPlanOralScript(plan);
@@ -574,10 +882,15 @@ export function buildScriptMarkdown(plan: CommerceScriptPlan, version: CommerceS
         if (topics.optional.length > 0) lines.push(`- 可选：${topics.optional.join(" ")}`);
         lines.push("");
     }
-    lines.push("## 分镜脚本");
-    for (const shot of version.shots) {
+    const oralScript = versionOralScript(version);
+    lines.push("## 一、达人口播文案脚本", oralScript.trim() || oral || "—", "");
+    lines.push("## 二、达人拍摄视频执行脚本", "### 分镜安排");
+    version.shots.forEach((shot, index) => {
+        const section = commerceSectionMeta(
+            normalizeScriptSectionValue(shot.section, index, version.shots.length),
+        ).shortLabel;
         lines.push(
-            `【${shot.shotNo}】${shot.timeRange || `${shot.durationSec}s`}（${shot.durationSec} 秒）`,
+            `【${shot.shotNo}】${shot.timeRange || `${shot.durationSec}s`}（${shot.durationSec} 秒｜${section}）`,
             `景别运镜：${shot.camera || "—"}`,
             `画面动作：${shot.action || "—"}`,
             `口播文案：${shot.spokenText || "—"}`,
@@ -585,6 +898,33 @@ export function buildScriptMarkdown(plan: CommerceScriptPlan, version: CommerceS
             `证书位置：${(shot.certificateNote ?? "").trim() || "—"}`,
             "",
         );
+    });
+    const slots = versionVideoSlots(version);
+    lines.push("### 槽位规划（时间轴）");
+    if (slots.length > 0) {
+        for (const slot of slots) {
+            const meta = commerceSectionMeta(slot.section);
+            const slotLabel = COMMERCE_SLOT_TYPE_OPTIONS.find((option) => option.value === slot.slotType)?.label ?? slot.slotType;
+            lines.push(
+                `- ${slot.timeRange}｜镜号 ${slot.shotNo}｜${meta.shortLabel}｜${slotLabel}｜${slot.title || "—"}${slot.description ? ` — ${slot.description}` : ""}`,
+            );
+        }
+    } else {
+        lines.push("（暂无槽位规划）");
+    }
+    lines.push("");
+    const insertions = versionAIInsertions(version);
+    lines.push("### AI 元素植入");
+    if (insertions.length > 0) {
+        for (const insertion of insertions) {
+            lines.push(
+                `- ${insertion.positionLabel}｜${insertion.styleLabel}｜${insertion.title}｜约 ${insertion.durationSec} 秒`,
+                `  原因：${insertion.reason || "—"}`,
+                `  提示词：${insertion.prompt || "—"}`,
+            );
+        }
+    } else {
+        lines.push("（本方案未规划 AI 元素植入）");
     }
     return lines.join("\n").trim();
 }

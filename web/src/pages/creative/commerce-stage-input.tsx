@@ -200,13 +200,13 @@ export function CommerceStageInput({ project, onProjectChange, onNext }: Commerc
                     <div>
                         <h2 className="text-[var(--fs-heading)] font-semibold text-foreground">抖音商品解析</h2>
                         <p className="mt-0.5 text-[var(--fs-caption)] text-muted-foreground">
-                            粘贴抖音分享文案、短链接或商品 ID，一键解析主图、价格、SKU 与服务标签。
+                            粘贴抖音分享文案、视频/商品链接或商品 ID，一键解析主图、价格、SKU 与服务标签。
                         </p>
                     </div>
 
                     <div className="space-y-2">
                         <label htmlFor="commerce-share-text" className="block text-[var(--fs-caption)] font-medium text-foreground">
-                            商品分享文案 / 短链 / 商品 ID
+                            商品分享文案 / 链接 / 商品 ID
                         </label>
                         <textarea
                             id="commerce-share-text"

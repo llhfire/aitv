@@ -315,9 +315,20 @@ func TestCommerceAnalyzeRawAndSaveEDL(t *testing.T) {
 		t.Fatalf("analyze edl items = %d: %#v", len(items), edl["items"])
 	}
 	firstItem, _ := items[0].(map[string]any)
-	if firstItem["shotId"] != "shot-1" || firstItem["sourceResourceId"] != rawID || firstItem["kind"] != "live_clip" ||
+	if firstItem["shotId"] != "shot-1" || firstItem["kind"] != "ai_clip" ||
 		firstItem["enabled"] != true || firstItem["id"] == "" {
 		t.Fatalf("analyze edl first item = %#v", firstItem)
+	}
+	liveRawMatched := false
+	for _, rawItem := range items {
+		item, _ := rawItem.(map[string]any)
+		if item["kind"] == "live_clip" && item["sourceResourceId"] == rawID {
+			liveRawMatched = true
+			break
+		}
+	}
+	if !liveRawMatched {
+		t.Fatalf("analyze edl missing live item matched to raw video: %#v", items)
 	}
 	for _, key := range []string{"id", "shotId", "section", "kind", "sourceResourceId", "startMs", "endMs", "speed", "enabled", "spokenText", "overlayText", "pipResourceId", "pipPosition"} {
 		if _, ok := firstItem[key]; !ok {

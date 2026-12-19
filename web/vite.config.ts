@@ -106,6 +106,21 @@ export default defineConfig({
                 xfwd: true,
                 ...(Object.keys(opsProxyHeaders).length > 0 ? { headers: opsProxyHeaders } : {}),
             },
+            "/s/commerce": {
+                target: apiProxyTarget,
+                changeOrigin: true,
+                xfwd: true,
+            },
+            "/commerce-share.css": {
+                target: apiProxyTarget,
+                changeOrigin: true,
+                xfwd: true,
+            },
+            "/commerce-share.js": {
+                target: apiProxyTarget,
+                changeOrigin: true,
+                xfwd: true,
+            },
             "/api": {
                 target: apiProxyTarget,
                 changeOrigin: true,

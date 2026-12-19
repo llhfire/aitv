@@ -30,6 +30,7 @@ type commerceTestEnv struct {
 	imageCalls    atomic.Int32
 	feishuCalls   atomic.Int32
 	tikhubFailure atomic.Bool
+	justoneError  atomic.Int64
 }
 
 func commerceTestPNG(t *testing.T, red, green, blue byte) []byte {
@@ -191,6 +192,10 @@ func (e *commerceTestEnv) serveMock(w http.ResponseWriter, r *http.Request) {
 		e.justoneCalls.Add(1)
 		if r.URL.Query().Get("token") != "justone-secret-token" {
 			http.Error(w, "bad token", http.StatusUnauthorized)
+			return
+		}
+		if code := e.justoneError.Load(); code != 0 {
+			writeCommerceMockJSON(w, map[string]any{"code": code, "message": "upstream failure SECRET-LEAK"})
 			return
 		}
 		writeCommerceMockJSON(w, commerceJustOnePayload())
@@ -556,6 +561,17 @@ func TestCommerceParseGoodsCacheImagesAndRedaction(t *testing.T) {
 	if foreignParse.Code != http.StatusNotFound {
 		t.Fatalf("cross-user parse goods = %d %s", foreignParse.Code, foreignParse.Body)
 	}
+
+	env.tikhubFailure.Store(false)
+	env.justoneError.Store(601)
+	quotaErr := env.parseGoods(f.at, f.a.ID, projectID, "https://v.douyin.com/NyBSJhXLO-0/?quota=1")
+	if quotaErr.Code != http.StatusServiceUnavailable || canvasBindErrorReason(t, quotaErr) != "goods_quota_exhausted" {
+		t.Fatalf("justone quota error = %d %s", quotaErr.Code, quotaErr.Body)
+	}
+	if strings.Contains(quotaErr.Body.String(), "SECRET-LEAK") {
+		t.Fatalf("quota error leaked upstream message: %s", quotaErr.Body)
+	}
+	env.justoneError.Store(0)
 }
 
 func TestCommerceFeishuImport(t *testing.T) {

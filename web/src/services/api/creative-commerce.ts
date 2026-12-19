@@ -68,6 +68,23 @@ export type CommerceShootPrep = {
     props: string[];
 };
 
+export type CommerceScriptSlotType = "live_action" | "product_pip" | "ai_generated";
+
+export type CommerceScriptSection = "hook" | "intro" | "proof" | "cta";
+
+export type CommerceBriefDigest = {
+    brandName: string;
+    productName: string;
+    productLink: string;
+    requiredSellingPoints: string[];
+    optionalSellingPoints: string[];
+    mustShootShots: string[];
+    directions: string[];
+    publishNotes: string[];
+    formatSpecs: string[];
+    complianceRules: string[];
+};
+
 export type CommerceScriptShot = {
     shotNo: string;
     timeRange: string;
@@ -78,6 +95,44 @@ export type CommerceScriptShot = {
     overlayHint: string;
     soundEffect?: string;
     certificateNote?: string;
+    section?: CommerceScriptSection | (string & {});
+    slotType?: CommerceScriptSlotType | (string & {});
+    aiStyle?: string;
+    aiPrompt?: string;
+};
+
+export type CommerceVideoSlot = {
+    id: string;
+    order: number;
+    shotNo: string;
+    section: string;
+    startSec: number;
+    endSec: number;
+    timeRange: string;
+    durationSec: number;
+    slotType: CommerceScriptSlotType | (string & {});
+    title: string;
+    description: string;
+    spokenText: string;
+    overlayText: string;
+    mediaKind: CommerceMediaKind | "";
+    aiStyle: string;
+    aiPrompt: string;
+};
+
+export type CommerceAIInsertion = {
+    id: string;
+    slotId: string;
+    shotNo: string;
+    position: string;
+    positionLabel: string;
+    style: CommerceHookStyle;
+    styleLabel: string;
+    title: string;
+    reason: string;
+    prompt: string;
+    mediaKind: CommerceMediaKind;
+    durationSec: number;
 };
 
 export type CommerceScriptVersion = {
@@ -86,7 +141,10 @@ export type CommerceScriptVersion = {
     angle: string;
     summary: string;
     durationSec: number;
+    oralScript?: string;
     shots: CommerceScriptShot[];
+    videoSlots?: CommerceVideoSlot[];
+    aiInsertions?: CommerceAIInsertion[];
 };
 
 export type CommerceScriptTopics = {
@@ -97,6 +155,7 @@ export type CommerceScriptTopics = {
 export type CommerceScriptPlan = {
     summary?: string;
     oralScript?: string;
+    briefDigest?: CommerceBriefDigest;
     strategySummary: string;
     shootPrep: CommerceShootPrep;
     complianceTips: string[];
@@ -227,6 +286,7 @@ export type CommerceProject = {
     rawVideoIds: string[];
     edl: CommerceEDL | null;
     outputs: CommerceOutputVideo[];
+    shareToken?: string;
     createdAt: string;
     updatedAt: string;
 };
@@ -378,4 +438,12 @@ export function renderCommerceVideos(id: string, payload: CommerceRenderPayload 
         signal,
         timeout: COMMERCE_RENDER_TIMEOUT_MS,
     });
+}
+
+export function createCommerceShare(id: string, signal?: AbortSignal) {
+    return http.post<CommerceProject>(`${commerceProjectPath(id)}/share`, {}, { signal });
+}
+
+export function revokeCommerceShare(id: string, signal?: AbortSignal) {
+    return http.delete<CommerceProject>(`${commerceProjectPath(id)}/share`, { signal });
 }
