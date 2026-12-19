@@ -473,7 +473,7 @@ Windows 与 macOS 安装包随包内置 FFmpeg 视频处理工具，无需另外
 面向抖音带货口播的端到端项目工作台（项目列表 `/studio/commerce`、项目详情 `/studio/commerce/:projectId`），按四阶段推进并持久化项目档案（`commerce_projects`）：
 
 1. **选品与建档**：粘贴抖音分享文案或商品 ID 解析商品信息（TikHub / JustOneAPI 外部集成，24 小时商品缓存 `commerce_goods_cache` 并自动导入商品图片为本地素材），抓取公开飞书文档作为 Brief（`fetch-feishu`，明确区分鉴权、超时与抓取失败原因）。
-2. **脚本与拍摄指引**：AI 生成 3 套差异化方向脚本（美妆护肤类默认「机制向 / 养肤向 / 遮瑕向」，其他类目按商品特征自适应）、单段口播稿、5 条发布文案与必提/可选话题、文档总结、拍摄准备与合规提示（`generate-plan`），可选定脚本版本（`select-version`）、复制或导出 TXT/Markdown，并展开全屏提词器（`commerce-teleprompter-modal.tsx`）。
+2. **脚本与拍摄指引**：AI 生成 3 套差异化方向脚本（美妆护肤类默认「机制向 / 养肤向 / 遮瑕向」，其他类目按商品特征自适应）、商品 Brief 提炼 `briefDigest`、单段口播稿、5 条发布文案与必提/可选话题、文档总结、拍摄准备与合规提示（`generate-plan`）；每套方案均包含达人口播文案脚本、达人拍摄视频执行分镜、时间轴槽位（真人实拍 / 商品图画中画 / AI 生成）与 AI 元素植入及其提示词。支持方案内联编辑（分镜、口播、槽位时间轴与 AI 植入，`commerce-plan-editor.tsx`）、预览（`commerce-plan-preview-modal.tsx`）、复制或导出 TXT/Markdown、全屏提词器（`commerce-teleprompter-modal.tsx`）、选定脚本版本（`select-version`）以及生成只读分享链接供达人预览选择（`commerce-plan-share-modal.tsx`、`/s/commerce/:token`）。
 3. **镜头编排与 AI 钩子**：按四段式结构（开头钩子 Hook、产品引入 Intro、实测背书 Proof、促销收口 CTA）编排分镜（`storyboard`），支持真人实拍、AI 风格化生成、商品图画中画等槽位；调用 AI 风格化钩子建议（`suggest-hooks`）、提交槽位异步生成（`generate-slot`）并同步候选素材状态（`sync-slots`）。
 4. **口播上传与一键成片**：上传实拍口播原片（`analyze-raw`，最多 20 条素材），本机 FFmpeg + VAD 去气口与 ASR 对齐生成剪辑决策表 EDL（`PUT .../edl`，可逐条审阅保留片段、倍速、花字与画中画），最后以 `render` 一键或批量换钩子成片（最多同时 5 个钩子变体），成片记录进入项目 `outputs` 与素材库。
 

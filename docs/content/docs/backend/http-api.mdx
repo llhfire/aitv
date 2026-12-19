@@ -141,7 +141,7 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 
 错误原因：`404 resource_not_found`（素材不存在或无权访问）、`400 invalid_media`（媒体类型不符）、`408 request_cancelled`（取消或超时）、`503 tool_unavailable`（FFmpeg 工具不可用）、`503 asr_not_configured` / `vision_not_configured`（模型未配置）、`400 invalid_params`、`429 tool_busy`。
 
-### 达人带货（`/api/commerce/*`，17 个端点）
+### 达人带货（`/api/commerce/*`，18 个端点）
 
 需登录、工作区绑定与写请求同源校验；项目按 owner 隔离，所有成功操作返回项目 DTO（或列表/能力对象）。能力探测 `GET /api/commerce/capabilities` 返回 `{ tikhubConfigured, justoneConfigured, asrConfigured, asrModel, ffmpeg, visionConfigured, videoModelConfigured, imageModelConfigured }`。
 
@@ -155,7 +155,7 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 | 6 | `DELETE /api/commerce/projects/:id` | 返回 `{ deleted: true }` |
 | 7 | `POST /api/commerce/projects/:id/parse-goods` | `{ shareText }`；解析抖音分享链接或商品 ID，命中 `commerce_goods_cache` 24 小时缓存或调用 TikHub / JustOneAPI（外部集成未配置 `503 external_config_missing`），并导入商品图片为本地素材；失败 `400 invalid_share_text`、`404 goods_not_found`、`502 goods_fetch_failed`、`504 goods_fetch_timeout` |
 | 8 | `POST /api/commerce/projects/:id/fetch-feishu` | `{ url }`；抓取公开飞书文档正文写入 `briefText`；错误 `400 invalid_feishu_url`、`422 feishu_auth_required`、`502 feishu_fetch_failed`、`504 feishu_fetch_timeout` |
-| 9 | `POST /api/commerce/projects/:id/generate-plan` | `{ extraRequirements }`；AI 生成文档摘要 `summary`、一段式口播稿 `oralScript`、5 条发布文案 `publishCopies`、必带/可选话题 `topics`、拍摄准备与合规提示，以及 3 套自适应差异化方向脚本（美妆护肤默认机制/养肤/遮瑕，其他类目按商品属性生成）；未解析商品 `400 goods_required`，文本模型未配置 `503 model_not_configured`，超时 `504 plan_generation_timeout`，失败 `502 plan_generation_failed` |
+| 9 | `POST /api/commerce/projects/:id/generate-plan` | `{ extraRequirements }`；AI 生成 `briefDigest` 商品 Brief 提炼、文档摘要 `summary`、一段式口播稿 `oralScript`、5 条发布文案 `publishCopies`、必带/可选话题 `topics`、拍摄准备与合规提示，以及 3 套自适应差异化方向脚本（美妆护肤默认机制/养肤/遮瑕，其他类目按商品属性生成）；每套脚本含 `oralScript`、`shots`（段落 `section`、槽位类型 `slotType`、`aiStyle`/`aiPrompt`、证书位置 `certificateNote`）、时间轴槽位 `videoSlots` 与 AI 元素植入 `aiInsertions`；未解析商品 `400 goods_required`，文本模型未配置 `503 model_not_configured`，超时 `504 plan_generation_timeout`，失败 `502 plan_generation_failed` |
 | 10 | `POST /api/commerce/projects/:id/select-version` | `{ versionId }`；选定脚本版本并生成分镜；不存在 `404 version_not_found` |
 | 11 | `PUT /api/commerce/projects/:id/storyboard` | `{ storyboard: []StoryboardShot }`；保存分镜（四段式镜头、槽位类型、AI 钩子建议、候选素材与选中素材） |
 | 12 | `POST /api/commerce/projects/:id/suggest-hooks` | `{ shotId }`；生成 AI 风格化钩子候选；无分镜 `400 storyboard_missing`，镜头不存在 `404 shot_not_found`，超时 `504 hook_generation_timeout`，失败 `502 hook_generation_failed` |
@@ -164,8 +164,11 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 | 15 | `POST /api/commerce/projects/:id/analyze-raw` | `{ rawVideoIds }`；对最多 20 条当前账号视频素材执行 VAD 去气口与 ASR 对齐，生成 EDL 并保存；无分镜 `400 storyboard_missing`，素材不存在 `404 resource_not_found`（带具体序号），非视频 `400 invalid_media`，对齐失败 `502 alignment_failed` |
 | 16 | `PUT /api/commerce/projects/:id/edl` | `{ edl }`；保存剪辑决策表（`aspectRatio`、`targetFps`、`removedSegments`、`items`、`subtitles`） |
 | 17 | `POST /api/commerce/projects/:id/render` | `{ hookCandidateIds, variantLabel }`；一键或批量换钩子成片，最多同时 5 个钩子变体（超限 `400 too_many_variants`）；EDL 为空 `400 edl_empty`，钩子不存在 `400 hook_candidate_not_found`，钩子未生成完成 `400 hook_candidate_not_ready`。渲染成功后成片记录追加到项目 `outputs` |
+| 18 | `POST` / `DELETE /api/commerce/projects/:id/share` | 生成或撤销项目只读分享令牌并返回项目 DTO（含 `shareToken`）；写操作保持登录、工作区绑定与同源校验 |
 
 项目不存在或不属于当前账号统一返回 `404 not_found`；参数无效 `400 invalid_params`；存储失败 `500 commerce_store_failed`。
+
+只读分享：`GET /api/commerce/share/:token` 无需登录，按有效分享令牌返回脱敏后的公开方案 DTO（令牌无效或已撤销 `404 share_not_found`）；`GET /s/commerce/:token` 返回独立只读分享页，静态资源 `/commerce-share.js` 与 `/commerce-share.css` 由后端直接提供（禁用缓存与 `nosniff`/`no-referrer` 响应头）。
 
 ### 独立运营管理后台（`/api/admin/*`）
 
