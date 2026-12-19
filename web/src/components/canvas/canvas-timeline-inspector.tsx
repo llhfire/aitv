@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Input, InputNumber, Progress, Select } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { ArrowLeftToLine, Captions, Clapperboard, FolderArchive, Scissors, Trash2, Volume2, Wand2, X } from "lucide-react";
+import { ArrowLeftToLine, Captions, Clapperboard, Download, FolderArchive, Scissors, Trash2, Volume2, Wand2, X } from "lucide-react";
 import { getWebMediaQuota, type CloudMediaQuota } from "@/services/api/web-edition";
 import { isWebWorkspaceMode } from "@/services/workspace-mode";
 
@@ -71,6 +71,7 @@ export type CanvasTimelineInspectorProps = {
     onCloseGaps?: () => void;
     onClearSelection?: () => void;
     onAbortExport: () => void;
+    archive?: { packing: boolean; onDownload: () => void };
     onExport: () => void;
     onExportFcpxml?: () => void;
     projectExportAction?: ReactNode;
@@ -114,6 +115,7 @@ export function CanvasTimelineInspector({
     onCloseGaps,
     onClearSelection,
     onAbortExport,
+    archive,
     onExport,
     onExportFcpxml,
     projectExportAction,
@@ -122,6 +124,7 @@ export function CanvasTimelineInspector({
     onSave,
 }: CanvasTimelineInspectorProps) {
     const webMode = isWebWorkspaceMode();
+    const mediaActionProps = { loading: exporting && !archive?.packing, disabled: !hasRenderableMedia || archive?.packing };
     const [cloudQuota, setCloudQuota] = useState<CloudMediaQuota | null>(null);
     useEffect(() => {
         if (!webMode) return;
@@ -264,10 +267,17 @@ export function CanvasTimelineInspector({
             {exporting ? (
                 <div className="flex items-center gap-3 border-t px-4 py-2" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
                     <div className="min-w-0 flex-1">
-                        <Progress percent={exportPercent} size="small" format={() => exportDetail} />
+                        {archive?.packing ? (
+                            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs tabular-nums">
+                                <progress aria-label="素材包打包进度" className="min-w-0 flex-1" max={100} value={exportPercent || undefined} style={{ accentColor: theme.accent.primary }} />
+                                <span>{exportDetail}{exportPercent > 0 ? ` · ${exportPercent}%` : ""}</span>
+                            </div>
+                        ) : (
+                            <Progress percent={exportPercent} size="small" format={() => exportDetail} />
+                        )}
                     </div>
                     <Button size="small" disabled={finalizingExport} onClick={onAbortExport}>
-                        取消导出
+                        {archive?.packing ? "取消打包" : "取消导出"}
                     </Button>
                 </div>
             ) : null}
@@ -633,31 +643,38 @@ export function CanvasTimelineInspector({
                         ) : null}
                     </div>
                 ) : null}
-                <div className="ml-auto flex items-center gap-2">
-                    {webMode ? (
-                        <Tooltip title="提交到云端极速合成渲染导出 MP4 成片">
-                            <Button size="small" type="primary" icon={<Clapperboard className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onExport}>
-                                导出成片
+                <div className="canvas-timeline-actions flex min-w-0 items-center gap-2">
+                    {archive ? (
+                        <Tooltip title="按时间线顺序下载完整原文件、字幕、文案和素材清单。视频保留原声和裁剪范围外的内容。">
+                            <Button
+                                size="small"
+                                icon={<Download className="size-3.5" aria-hidden="true" />}
+                                loading={archive.packing}
+                                disabled={saving || exporting || !draft.clips.length}
+                                onClick={archive.onDownload}
+                            >
+                                下载素材包
                             </Button>
                         </Tooltip>
-                    ) : (
-                        <Button size="small" type="primary" icon={<Clapperboard className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onExport}>
+                    ) : null}
+                    <Tooltip title={webMode ? "提交到云端极速合成渲染导出 MP4 成片" : undefined}>
+                        <Button size="small" type="primary" icon={<Clapperboard className="size-3.5" />} {...mediaActionProps} onClick={onExport}>
                             导出成片
                         </Button>
-                    )}
+                    </Tooltip>
                     {advancedMode ? (
                         projectExportAction !== undefined ? (
                             projectExportAction
                         ) : onExportFcpxml ? (
                             <Tooltip title="导出 FCPXML 工程 + 有序素材 + SRT 字幕包，可直接导入达芬奇 / Final Cut Pro / Premiere 精剪">
-                                <Button size="small" icon={<FolderArchive className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onExportFcpxml}>
+                                <Button size="small" icon={<FolderArchive className="size-3.5" />} {...mediaActionProps} onClick={onExportFcpxml}>
                                     导出剪辑工程
                                 </Button>
                             </Tooltip>
                         ) : null
                     ) : null}
                     <Tooltip title="把当前时间线合并渲染成一段新视频放到画布上（保留原素材）">
-                        <Button size="small" icon={<Wand2 className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onCreateAssembledNode}>
+                        <Button size="small" icon={<Wand2 className="size-3.5" />} {...mediaActionProps} onClick={onCreateAssembledNode}>
                             生成新片段
                         </Button>
                     </Tooltip>

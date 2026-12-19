@@ -160,7 +160,7 @@ func generatedMediaDescriptor(nodeType, version, label string, width, height flo
 	semantics := generatedMediaSemantics(nodeType)
 	return Descriptor{
 		Type: nodeType, Version: version, Label: label, DefaultWidth: width, DefaultHeight: height,
-		Purpose: semantics.Purpose, GoodFor: semantics.GoodFor, NotIdealFor: semantics.NotIdealFor,
+		Purpose: semantics.Purpose, GoodFor: append(semantics.GoodFor, "加入时间线后可随素材包下载完整原文件"), NotIdealFor: semantics.NotIdealFor,
 		Tradeoffs: semantics.Tradeoffs, Actions: semantics.Actions,
 		InputKind: nodeType, GenerationMode: generationMode, Connection: connection, CanUpdate: true,
 		SummaryFields:  []string{"prompt", "composerContent", "assetTags", "referenceNodeIds"},

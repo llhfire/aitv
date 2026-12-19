@@ -17,7 +17,7 @@ func FormatSRTTimestamp(ms int64) string {
 	return fmt.Sprintf("%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
 }
 
-func buildSubtitleSRT(subtitles []Subtitle) string {
+func BuildSubtitleSRT(subtitles []Subtitle) string {
 	if len(subtitles) == 0 {
 		return ""
 	}

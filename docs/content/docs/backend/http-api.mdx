@@ -16,6 +16,16 @@ title: 本地 HTTP API
 
 素材详情可用 `GET /api/materials/tags/{id}` 查询标签，向同一地址提交 `add` 或 `remove` 操作；`POST /api/materials/lineage/{id}` 以已有素材标识关联新版本。相关操作仅限资源所有者，并校验工作区绑定、同源及素材类型。
 
+画布时间线通过 `POST /api/timeline/renders` 提交成片导出。请求包含画布 ID（`projectId`）、当前时间线草稿（`timeline`）、输出选项（`options`）和可选的 `clientOperationId`。服务端校验会话、同源、工作区及画布归属，将画布节点和草稿中直接加入的素材解析为当前账号拥有的资源，随后创建 `timeline_render` 任务。重复提交同一操作编号可取回原任务。
+
+通过 `GET /api/tasks/{id}` 查询进度，或通过 `POST /api/tasks/{id}/cancel` 取消。任务成功后，从 `resultJson` 读取 `resourceId`，使用 `GET /api/resources/{resourceId}/file?download=1` 下载 MP4。服务端需要 FFmpeg 和 ffprobe，成片保存到当前账号的素材库。
+
+创意工作台通过 `POST /api/timeline/archives` 提交原始素材包任务。使用与成片相同的会话、来源及工作区校验，请求包含 `projectId`、`timeline` 和可选的 `clientOperationId`。响应返回 `timeline_archive` 任务，`estimatedBytes` 表示去重后的原文件总大小。查询、取消和重试沿用 `/api/tasks/{id}`、`/cancel` 和 `/retry`。失败时不会提供残缺 ZIP。
+
+成功后通过 `GET /api/tasks/{id}/archive` 下载，支持 HEAD 和 Range。下载按登录会话校验任务归属，其他账号不可读取。临时 ZIP 在打包完成 30 分钟后清理，过期返回 HTTP 410。任务结果包括 `fileName`、`size`、`mediaCount` 和 `expiresAt`。服务端按资源标识从 TOS 逐个读取原文件，打包不调用模型或转码工具。
+
+内置助手和外部 MCP 的 `canvas.project.export` 支持 `format: "timeline_media"`，可选传入时间线草稿 `timeline`。省略草稿时使用指定版本的已保存时间线。创意工作台返回任务编号和下载路径，本地工作区返回素材包资源。默认格式 `project` 仍导出可编辑工程。
+
 `GET /api/creative-history/tasks?page=1&pageSize=50` 按当前账号分页返回已核验归属的画布历史任务安全摘要。历史条目仅供查看，不会重新执行；原始任务详情加密归档，原始数据也保留在只读迁移源中。可通过当前账号素材 ID 和画布 ID 将一键制作视频交接到已有画布，画布保存仍执行归属检查与并发保护。
 
 `GET /api/creative-history/tasks/{id}/detail` 读取当前账号的历史错误和日志；服务端返回经过安全过滤的内容，不返回日志载荷、密文或上游标识。无法确定归属的源日志不会关联到账号。

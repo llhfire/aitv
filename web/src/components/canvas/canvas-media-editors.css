@@ -184,6 +184,12 @@
     padding: 14px 20px;
     background: var(--editor-bg) !important;
 }
+.canvas-timeline-dialog .canvas-timeline-actions {
+    margin-inline-start: auto;
+    justify-content: safe end;
+    flex-wrap: wrap;
+    flex-wrap: balance;
+}
 .canvas-timeline-dialog .canvas-timeline-inspector-controls {
     display: flex;
     flex-wrap: wrap;
@@ -220,9 +226,6 @@
     }
     .subtitle-editor-style {
         grid-column: 1 / -1;
-    }
-    .canvas-timeline-dialog .media-editor-footer > .ml-auto {
-        flex-wrap: wrap;
     }
 }
 @media (max-width: 640px) {

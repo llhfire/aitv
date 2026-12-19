@@ -244,6 +244,7 @@ mock.module("@/services/canvas-operation-journal", () => ({
 mock.module("@/services/workspace-mode", () => ({
     isLocalWorkspaceMode: () => localMode,
     isWebWorkspaceMode: () => false,
+    isCreativePreviewMode: () => false,
 }));
 
 mock.module("@/lib/user-scope", () => ({

@@ -137,6 +137,28 @@ function isLocalOrPrivateIpv4(ip: string): boolean {
     );
 }
 
+// Only server-owned endpoints reach the browser download manager. In particular,
+// never turn a URL supplied in a task result into a navigation target.
+function downloadOwnedFile(path: string, fileName: string) {
+    const prefix = String(apiBaseURL || "/api").replace(/\/+$/u, "");
+    const link = document.createElement("a");
+    link.href = `${prefix}/${path}`;
+    link.download = fileName;
+    link.rel = "noopener";
+    link.hidden = true;
+    document.body.appendChild(link);
+    try {
+        link.click();
+    } finally {
+        link.remove();
+    }
+}
+
+export function downloadTimelineArchive(taskId: string, fileName: string) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(taskId)) throw new Error("素材包任务编号无效");
+    downloadOwnedFile(`tasks/${taskId}/archive`, sanitizeDownloadFileName(fileName, "时间线-素材包.zip"));
+}
+
 /**
  * Safe browser-side single-file download used by both hosted single-save and silent auto-download.
  * Owned resources always go through authenticated blob fetch so raw loopback/API URLs never
@@ -154,18 +176,7 @@ export async function downloadBrowserMediaSafely(options: {
     const resourceId = options.resourceId?.trim() || ownedResourceIdFromMediaRef(undefined, browserUrl);
     if (resourceId) {
         if (isWebWorkspaceMode() && !options.loadResourceBlob && typeof document !== "undefined") {
-            const prefix = String(apiBaseURL || "/api").replace(/\/+$/u, "");
-            const link = document.createElement("a");
-            link.href = `${prefix}/resources/${encodeURIComponent(resourceId)}/file?download=1`;
-            link.download = fileName;
-            link.rel = "noopener";
-            link.style.display = "none";
-            document.body.appendChild(link);
-            try {
-                link.click();
-            } finally {
-                link.remove();
-            }
+            downloadOwnedFile(`resources/${encodeURIComponent(resourceId)}/file?download=1`, fileName);
             return "saved";
         }
         const op = options.showProgress
