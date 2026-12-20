@@ -165,6 +165,8 @@ export type CommerceEDLItem = {
     endMs: number;
     speed: number;
     enabled: boolean;
+    /** 原片时间；与片段一起裁剪、变速、停用，保留复选所需信息。 */
+    sourceSubtitles?: CommerceEDLSubtitle[];
     spokenText: string;
     overlayText: string;
     pipResourceId: string;

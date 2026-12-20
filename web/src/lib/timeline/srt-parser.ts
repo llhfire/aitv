@@ -74,7 +74,7 @@ export function parseSrt(content: string): SrtEntry[] {
     return entries;
 }
 
-function msToTimestamp(ms: number): string {
+export function formatSrtTimestamp(ms: number): string {
     const safeMs = Math.max(0, Math.round(ms));
     const hours = Math.floor(safeMs / 3_600_000);
     const minutes = Math.floor((safeMs % 3_600_000) / 60_000);
@@ -91,7 +91,7 @@ export function serializeSrtEntries(entries: SrtEntry[]): string {
         entries
             .map((entry, idx) => {
                 const index = Number.isInteger(entry.index) && entry.index > 0 ? entry.index : idx + 1;
-                return `${index}\n${msToTimestamp(entry.startMs)} --> ${msToTimestamp(entry.endMs)}\n${entry.text}`;
+                return `${index}\n${formatSrtTimestamp(entry.startMs)} --> ${formatSrtTimestamp(entry.endMs)}\n${entry.text}`;
             })
             .join("\n\n") + "\n"
     );

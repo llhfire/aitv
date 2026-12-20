@@ -466,6 +466,7 @@ func normalizeCommerceEDL(edl commerce.CommerceEDL, touch bool) commerce.Commerc
 	edl.RemovedSegments = removed
 	edl.Items = items
 	edl.Subtitles = subtitles
+	edl.RebuildSubtitles()
 	if touch {
 		edl.UpdatedAt = time.Now().UTC()
 	}
@@ -576,12 +577,4 @@ func commerceProjectSummaryToDTO(p commerce.CommerceProject) commerceProjectSumm
 		OutputCount:     len(p.Outputs),
 		UpdatedAt:       p.UpdatedAt,
 	}
-}
-
-func commerceCloneEDL(edl commerce.CommerceEDL) commerce.CommerceEDL {
-	clone := normalizeCommerceEDL(edl, false)
-	clone.RemovedSegments = append([]commerce.EDLRemovedSegment{}, edl.RemovedSegments...)
-	clone.Items = append([]commerce.EDLItem{}, edl.Items...)
-	clone.Subtitles = append([]commerce.EDLSubtitle{}, edl.Subtitles...)
-	return clone
 }

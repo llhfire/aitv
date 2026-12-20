@@ -508,16 +508,7 @@ export function formatHookStyle(style?: string | null): string {
     return formatHookStyleLabel(style);
 }
 
-export function updateEDLItem(
-    edl: CommerceEDL,
-    itemId: string,
-    patch: Partial<CommerceEDLItem>,
-): CommerceEDL {
-    return {
-        ...edl,
-        items: edl.items.map((item) => (item.id === itemId ? { ...item, ...patch } : item)),
-    };
-}
+export { updateEDLItem } from "./commerce-edl";
 
 export function findShotForEDLItem(item: CommerceEDLItem, shots: CommerceStoryboardShot[]): CommerceStoryboardShot | null {
     return shots.find((shot) => shot.id === item.shotId) ?? null;

@@ -63,8 +63,8 @@ func assertDeterministicAlignment(t *testing.T, edl CommerceEDL) {
 	if !edl.Subtitles[0].Highlight || edl.Subtitles[1].Highlight || !edl.Subtitles[3].Highlight {
 		t.Fatalf("subtitle highlight wrong: %#v", edl.Subtitles)
 	}
-	if edl.Subtitles[1].Text != "经口无毒，无色无味" || edl.Subtitles[1].StartMs != 4200 || edl.Subtitles[1].EndMs != 5600 {
-		t.Fatalf("subtitle should use matched transcript: %#v", edl.Subtitles[1])
+	if edl.Subtitles[1].Text != "经口无毒，无色无味" || edl.Subtitles[1].StartMs != 1800 || edl.Subtitles[1].EndMs != 3200 {
+		t.Fatalf("subtitle should use output time after removing the rejected take: %#v", edl.Subtitles[1])
 	}
 }
 
@@ -111,7 +111,7 @@ func TestAlignUsesLLMWhenCompleteAndValid(t *testing.T) {
 	if len(edl.RemovedSegments) != 1 || edl.RemovedSegments[0].Reason != "silence" {
 		t.Fatalf("llm removed segments wrong: %#v", edl.RemovedSegments)
 	}
-	if len(edl.Subtitles) != 1 || edl.Subtitles[0].Text != "自定义字幕" || !edl.Subtitles[0].Highlight {
+	if len(edl.Subtitles) != 1 || edl.Subtitles[0].StartMs != 0 || edl.Subtitles[0].EndMs != 1667 || edl.Subtitles[0].Text != "自定义字幕" || !edl.Subtitles[0].Highlight {
 		t.Fatalf("llm subtitles wrong: %#v", edl.Subtitles)
 	}
 }

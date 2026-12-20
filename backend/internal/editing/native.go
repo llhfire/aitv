@@ -2,9 +2,10 @@ package editing
 
 import (
 	"fmt"
-	"infinite-canvas/backend/internal/mediatools"
-	"math"
 	"strings"
+
+	"infinite-canvas/backend/internal/cut"
+	"infinite-canvas/backend/internal/mediatools"
 )
 
 const (
@@ -94,7 +95,7 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 		renderDursMs[i] = renderDurMs
 		duration := float64(renderDurMs) / 1000
 		seconds := fmt.Sprintf("%.3f", duration)
-		speed := EffectiveSpeed(seg.Speed)
+		speed := cut.Speed(seg.Speed)
 		srcReadSec := duration * speed
 		path := files[seg.SourceID]
 		if seg.Kind != KindGap && path == "" {
@@ -116,21 +117,18 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 			args = append(args, "-f", "lavfi", "-t", fmt.Sprintf("%.3f", max(duration, 0.050)), "-i", fmt.Sprintf("anullsrc=r=%d:cl=stereo", rate))
 		}
 		volume := seg.Volume
-		ptsExpr := "PTS-STARTPTS"
-		if seg.Kind == KindVideo && math.Abs(speed-1) > 1e-6 {
-			ptsExpr = fmt.Sprintf("(PTS-STARTPTS)/%.6f", speed)
-		}
+		ptsExpr := mediatools.VideoPTS(speed)
 		xfadeNorm := ""
 		if hasCrossfade {
 			// FFmpeg 7 can discard the frame-rate metadata after setpts;
 			// xfade requires a declared constant frame rate on both inputs.
 			xfadeNorm = fmt.Sprintf(",format=yuv420p,settb=1/%d,setpts=PTS-STARTPTS,fps=%d", fps, fps)
 		}
-		filters = append(filters, fmt.Sprintf("[%d:v]setpts=%s,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f:end_frame=%d%s%s[v%d]",
-			2*i, ptsExpr, fps, width, height, width, height, duration, duration, segmentEndFrame(renderDurMs, fps), videoFades(videoFadeInMs[i], videoFadeOutMs[i], renderDurMs), xfadeNorm, i))
+		filters = append(filters, fmt.Sprintf("[%d:v]setpts=%s,fps=%d,%s,tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f:end_frame=%d%s%s[v%d]",
+			2*i, ptsExpr, fps, mediatools.FitVideo(width, height), duration, duration, segmentEndFrame(renderDurMs, fps), videoFades(videoFadeInMs[i], videoFadeOutMs[i], renderDurMs), xfadeNorm, i))
 		tempo := ""
 		if seg.Kind == KindVideo && seg.HasAudio && !seg.Muted {
-			tempo = atempoFilterChain(speed)
+			tempo = mediatools.AudioTempoFilters(speed)
 		}
 		effFadeIn := max(seg.FadeInMs, videoFadeInMs[i])
 		effFadeOut := max(seg.FadeOutMs, videoFadeOutMs[i])
@@ -178,7 +176,7 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 		if path == "" {
 			return nil
 		}
-		speed := EffectiveSpeed(seg.Speed)
+		speed := cut.Speed(seg.Speed)
 		srcReadSec := float64(seg.DurationMs) * speed / 1000
 		args = appendFileInput(args, []string{"-ss", fmt.Sprintf("%.3f", float64(seg.SourceStartMs)/1000), "-t", fmt.Sprintf("%.3f", srcReadSec+0.200)}, path)
 		volume := seg.Volume
@@ -186,7 +184,7 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 			volume = 0
 		}
 		filters = append(filters, fmt.Sprintf("[%d:a]aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo%s,volume=%.3f,apad,asetpts=if(isnan(PTS-STARTPTS)\\,NB_CONSUMED_SAMPLES/SR/TB\\,PTS-STARTPTS),atrim=duration=%.3f%s,adelay=%d:all=1[extra%d]",
-			2*len(plan.Segments)+i, rate, atempoFilterChain(speed), volume, float64(seg.DurationMs)/1000, audioFades(seg.FadeInMs, seg.FadeOutMs, seg.DurationMs), seg.StartMs, i))
+			2*len(plan.Segments)+i, rate, mediatools.AudioTempoFilters(speed), volume, float64(seg.DurationMs)/1000, audioFades(seg.FadeInMs, seg.FadeOutMs, seg.DurationMs), seg.StartMs, i))
 		mix += fmt.Sprintf("[extra%d]", i)
 	}
 	audioPost := ""
@@ -268,24 +266,4 @@ func videoFades(fadeInMs, fadeOutMs, durationMs int64) string {
 		filters += fmt.Sprintf(",fade=t=out:st=%.3f:d=%.3f", float64(durationMs-duration)/1000, float64(duration)/1000)
 	}
 	return filters
-}
-
-// atempoFilterChain breaks speeds outside FFmpeg's single atempo [0.5, 2.0] range
-// into chained filters (e.g. 0.25 -> atempo=0.5,atempo=0.5; 4.0 -> atempo=2,atempo=2).
-func atempoFilterChain(speed float64) string {
-	s := EffectiveSpeed(speed)
-	if math.Abs(s-1) < 1e-6 {
-		return ""
-	}
-	var b strings.Builder
-	for s > 2.0+1e-6 {
-		b.WriteString(",atempo=2.000000")
-		s /= 2.0
-	}
-	for s < 0.5-1e-6 {
-		b.WriteString(",atempo=0.500000")
-		s /= 0.5
-	}
-	fmt.Fprintf(&b, ",atempo=%.6f", s)
-	return b.String()
 }

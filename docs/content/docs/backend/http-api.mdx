@@ -43,6 +43,14 @@ Seedream 单次任务的实际输出数可以多于提交时的画布目标数�
 
 Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由由 `backend/internal/handler/api.go` 统一注册，权威 OpenAPI 文件为 `backend/internal/handler/openapi.yaml`。
 
+### 剪辑清单与字幕时间
+
+达人项目的剪辑清单（EDL）用毫秒表示时间，包含起点、不包含终点。视频片段的 `startMs` 和 `endMs` 在原片上取材。图片从零开始，`endMs` 为展示时长。成片按启用顺序排列，视频播放时长为取材时长除以 `speed` 后四舍五入到毫秒。画中画沿用所属片段的成片区间。
+
+识别结果可写入 `items[].sourceSubtitles`，时间相对于对应原片。只要有片段绑定了原片字幕，保存和导出时就从这些字幕重建成片轨道 `subtitles`。先裁到取材区间，再按倍速换算并加上前面启用片段的总时长。停用片段保留原片字幕，重新启用时恢复。没有片段绑定字幕时，直接使用手写的成片轨道。渲染时如果取材终点超过实际片长，后续字幕按实际取材时长定位。
+
+前端使用 `lib/timeline/source-window.ts` 和 `pages/creative/commerce-edl.ts` 处理时间换算与清单组装，服务端使用 `internal/cut` 处理时间换算、`internal/mediatools` 处理媒体滤镜。两端共同验证 `fixtures/editing/source-cues.json`，各入口负责选择素材和镜头顺序。
+
 ## 合同规则
 
 - 无登录、Cookie 会话或租户选择；后端从本地 workspace context 解析唯一 owner。

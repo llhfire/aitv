@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"infinite-canvas/backend/internal/cut"
 	"infinite-canvas/backend/internal/outbound"
 )
 
@@ -481,12 +482,5 @@ func formatSRTTimestamp(seconds float64) string {
 	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 0 {
 		seconds = 0
 	}
-	totalMs := int64(math.Round(seconds * 1000))
-	hours := totalMs / 3_600_000
-	totalMs %= 3_600_000
-	minutes := totalMs / 60_000
-	totalMs %= 60_000
-	secs := totalMs / 1000
-	millis := totalMs % 1000
-	return fmt.Sprintf("%02d:%02d:%02d,%03d", hours, minutes, secs, millis)
+	return cut.SRTTimestamp(int64(math.Round(seconds * 1000)))
 }
