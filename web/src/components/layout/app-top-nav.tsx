@@ -331,6 +331,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                                 </Link>
                             </div>
                         ) : null}
+                        <TaskAlertToast />
                         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
                         {showMobileBottomNav ? (
                             <WorkspaceMobileBottomNav
@@ -348,7 +349,6 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                 <AppChangelogHost onRestartUpdate={() => requestDesktopUpdateRestart()} />
                 {!isWebWorkspaceMode() ? <DesktopUpdateReadyToastHost /> : null}
                 <WorkspaceArchiveToastHost />
-                <TaskAlertToast />
             </div>
         </>
     );

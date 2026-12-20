@@ -42,7 +42,7 @@
 3. **没有仓库内置的 SQLite → PostgreSQL 数据搬运命令**：`-database-url` 只负责连接并在空库上自动建表/迁移结构；现有 `creative-*-import` 命令均为 SQLite 目标。已有 SQLite 数据若需保留，必须在目标环境用一次性迁移工具/脚本把对应表行导入 PG，覆盖范围与一致性由操作者负责；或者以全新 PG 库上线，通过管理员重新初始化账号、邀请码、模型与定价（会丢失旧账号/账本/任务历史，需业务确认）。
 4. **PG 模式下的文件/密钥约定**：`-root` 仍必填且需隔离标记；PostgreSQL 模式不再要求 `accounts.sqlite`，`media-import.sqlite`、`canvas-tasks.sqlite` 也不再使用（PG 下会通过同一库自动迁移旧归档相关表）；`creative-preview` 的 `-tos-env-file` 若提供必须是私有文件，未提供则不加载 TOS 素材服务，且 `-oneclick` 在 `creative-preview` 侧只接受该文件、不能以 `TOS_*` 环境变量替代（`backend/cmd/creative-preview/main.go`）；媒体加密密钥位置仍是 `<DATA_ROOT>/model-keys/.settings-key`（不是 `cmd/server` 的 `/data/.settings-key`）。独立 `media-worker` 的 TOS/keyDir 解析规则见 2.3，不要与 `creative-preview` 混用“必须项”。
 5. **不存在双写/在线同步**：切换是停写切换。迁移窗口内产生的数据必须在停写后重新导出/导入或明确舍弃。
-6. **本地源码与目标部署可能不是同一时点**：阶段五与阶段六改动已于 2026-12-19 提交推送并部署到目标环境（见 [validation.md](validation.md) 1.3），后续源码演进或运维调整仍可能造成差异；目标环境实际代码版本、阶段配置（含 `video_protocol`/`task_type_constraints`）、新增表（`creative_enterprise_applications`、`creative_promotion_assignments`）与本地工作区可能有差异，切换/搬运前按目标环境核对；本文不记录具体主机、账号或环境细节。
+6. **本地源码与目标部署可能不是同一时点**：阶段五与阶段六改动已于 2026-12-19 提交推送并部署到目标环境，随后合并发布 `20261219-hit-edit-merge`（见 [validation.md](validation.md) 1.3/1.6/1.7），后续源码演进或运维调整仍可能造成差异；目标环境实际代码版本、阶段配置（含 `video_protocol`/`task_type_constraints` 与生产 `vision` 阶段验证状态）、新增表（`creative_enterprise_applications`、`creative_promotion_assignments`、`creative_edit_hit_plans`）及 `commerce_projects.share_token` 列与本地工作区可能有差异，切换/搬运前按目标环境核对；本文不记录具体主机、账号或环境细节。
 
 ### 2.2 推荐步骤（停机切换）
 

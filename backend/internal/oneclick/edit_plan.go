@@ -17,12 +17,13 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// EditHitPlan couples the whole-second hit ranges with detected whole-second
-// shot cut boundaries of the source video. Planning splits hit ranges at real
-// camera cuts instead of arbitrary durations.
+// EditHitPlan keeps the model’s coarse hit samples separate from exact camera
+// cuts measured on the 30 fps composition timeline.
 type EditHitPlan struct {
-	Spans    []EditHitSpan `json:"spans"`
-	ShotCuts []int         `json:"shotCuts"`
+	Spans        []EditHitSpan      `json:"spans"`
+	ShotFrames   []int              `json:"shotFrames"`
+	SpeechFrames []int              `json:"speechFrames,omitempty"`
+	Samples      []replicaHitSample `json:"samples,omitempty"`
 }
 
 // EditHitPlanner returns the hit and shot analysis shared by quoting, quote
@@ -34,7 +35,7 @@ type EditHitPlanner interface {
 
 // Bump whenever the vision prompt, hit semantics or shot planning changes so
 // cached analyses from older instructions are not reused.
-const editHitPromptVersion = "edit-hit-v2"
+const editHitPromptVersion = "edit-hit-v3"
 
 type editHitPlanRecord struct {
 	CacheKey  string    `gorm:"primaryKey;size:64"`
@@ -81,6 +82,9 @@ func editHitCacheKey(req EditHitRequest) string {
 		Images:   req.ImageRefs,
 		Duration: strconv.FormatFloat(req.Duration, 'f', 3, 64),
 	}
+	if req.DetectSpeech {
+		payload.Version += "-speech-v2"
+	}
 	data, _ := json.Marshal(payload)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -99,7 +103,7 @@ func (p *CachedEditHitPlanner) PlanHits(ctx context.Context, req EditHitRequest)
 		if cutsJSON == "" {
 			cutsJSON = "[]"
 		}
-		if json.Unmarshal([]byte(record.Spans), &plan.Spans) == nil && json.Unmarshal([]byte(cutsJSON), &plan.ShotCuts) == nil {
+		if json.Unmarshal([]byte(record.Spans), &plan.Spans) == nil && json.Unmarshal([]byte(cutsJSON), plan.cachedCuts(req.DetectSpeech)) == nil {
 			return normalizeEditHitPlan(plan), nil
 		}
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -114,7 +118,7 @@ func (p *CachedEditHitPlanner) PlanHits(ctx context.Context, req EditHitRequest)
 	if err != nil {
 		return EditHitPlan{}, ErrInvalid
 	}
-	cutsData, err := json.Marshal(plan.ShotCuts)
+	cutsData, err := json.Marshal(plan.cachedCuts(req.DetectSpeech))
 	if err != nil {
 		return EditHitPlan{}, ErrInvalid
 	}
@@ -132,8 +136,8 @@ func normalizeEditHitPlan(plan EditHitPlan) EditHitPlan {
 	if plan.Spans == nil {
 		plan.Spans = []EditHitSpan{}
 	}
-	if plan.ShotCuts == nil {
-		plan.ShotCuts = []int{}
+	if plan.ShotFrames == nil {
+		plan.ShotFrames = []int{}
 	}
 	return plan
 }
@@ -348,12 +352,23 @@ func planHitEditSegments(spans []EditHitSpan, totalSec int, shotCuts []int) ([]E
 }
 
 func hitPlanWholeVideo(plan videoPlan) bool {
-	return len(plan.EditSegments) == 1 && plan.EditSegments[0].StartSec == 0 && plan.EditSegments[0].EndSec == plan.TotalSeconds
+	if len(plan.EditSegments) != 1 || len(plan.EditWindows) != 1 || plan.EditDuration != float64(plan.TotalSeconds) {
+		return false
+	}
+	next := 0
+	for _, win := range plan.EditWindows[0] {
+		if win.StartFrame != next {
+			return false
+		}
+		next = win.EndFrame
+	}
+	return next == plan.TotalSeconds*editFPS
 }
 
-func buildHitEditLines(segments []EditHitSpan, totalSec int, planned []plannedLine) []plannedLine {
+func buildHitEditLines(plan videoPlan) []plannedLine {
+	segments, planned := plan.EditSegments, plan.Lines
 	lines := make([]plannedLine, 0, len(segments)+1+len(planned))
-	if len(segments) == 1 && segments[0].StartSec == 0 && segments[0].EndSec == totalSec {
+	if hitPlanWholeVideo(plan) {
 		lines = append(lines, plannedLine{name: "reference-edit", stage: "video_edit"})
 	} else {
 		for i := range segments {

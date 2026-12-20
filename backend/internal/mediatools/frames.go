@@ -321,11 +321,17 @@ func runKeyframeFFmpeg(ctx context.Context, ffmpegBin, inputPath, outDir, prefix
 		"-i", inputPath,
 		"-an", "-sn", "-dn",
 		"-vf", vf,
-		"-fps_mode", "vfr",
+	}
+	// The interval filter already sets a constant output rate. Only sparse
+	// scene cuts need VFR. FFmpeg 4.4 supports -vsync but not -fps_mode.
+	if parseInfo {
+		args = append(args, "-vsync", "vfr")
+	}
+	args = append(args,
 		"-frames:v", strconv.Itoa(maxFrames),
 		"-q:v", "3",
 		pattern,
-	}
+	)
 	cmd := exec.CommandContext(ctx, ffmpegBin, args...)
 	HideConsole(cmd)
 	var stderr bytes.Buffer

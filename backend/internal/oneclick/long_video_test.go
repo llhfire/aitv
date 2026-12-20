@@ -551,7 +551,7 @@ func TestExecutorLongReferenceAndPerSegmentResume(t *testing.T) {
 	if preview.Lines[0].Name != "reference-new-02" || preview.Lines[1].Name != "reference-merge" {
 		t.Fatalf("resume lines %#v", preview.Lines)
 	}
-	resumed, err := budget.Resume(ctx, "user-a", job.ID)
+	resumed, err := budget.Resume(ctx, "user-a", job.ID, nil)
 	if err != nil || resumed.Status != "queued" {
 		t.Fatalf("resume %v %v", resumed, err)
 	}

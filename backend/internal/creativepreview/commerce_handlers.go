@@ -136,8 +136,15 @@ func (s *Server) commerceGeneratePlan(w http.ResponseWriter, r *http.Request, ow
 	if !found {
 		return
 	}
-	if !commerceGoodsPresent(project.Goods) {
-		previewError(w, http.StatusBadRequest, "goods_required", "请先解析商品信息后再生成脚本方案")
+	hasProductProfile := strings.TrimSpace(project.Profile.ProductName) != ""
+	for _, point := range project.Profile.CoreSellingPoints {
+		if strings.TrimSpace(point) != "" {
+			hasProductProfile = true
+			break
+		}
+	}
+	if !commerceGoodsPresent(project.Goods) && strings.TrimSpace(project.BriefText) == "" && !hasProductProfile {
+		previewError(w, http.StatusBadRequest, "goods_required", "请先解析商品，或填写商品 Brief、商品名称或核心卖点")
 		return
 	}
 	ctx := r.Context()

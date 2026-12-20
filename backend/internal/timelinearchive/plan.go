@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"infinite-canvas/backend/internal/cut"
 	"infinite-canvas/backend/internal/editing"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/timelinesources"
@@ -103,8 +104,8 @@ func Prepare(owner string, doc map[string]any, project editing.Project, resource
 			}
 			continue
 		}
-		speed := editing.EffectiveSpeed(clip.Speed)
-		if clip.SourceStartMs < 0 || clip.SourceStartMs > editing.MaxDurationMs || speed < editing.MinSpeed || speed > editing.MaxSpeed {
+		speed := cut.Speed(clip.Speed)
+		if clip.SourceStartMs < 0 || clip.SourceStartMs > editing.MaxDurationMs || clip.Speed < 0 || speed < editing.MinSpeed || speed > editing.MaxSpeed {
 			return plan, errors.New("素材入点或倍速无效")
 		}
 		clip.Title = cleanTitle(clip.Title, cleanTitle(names[clip.NodeID], fmt.Sprintf("片段%d", len(media.Clips)+1)))
@@ -164,11 +165,11 @@ func (p *Plan) collectMedia(clips []editing.Clip, tracks map[string]editing.Trac
 		in, out := "", ""
 		if clip.Kind != editing.KindImage {
 			in = fmt.Sprint(clip.SourceStartMs)
-			out = fmt.Sprint(clip.SourceStartMs + editing.RequiredSourceDurationMs(clip.DurationMs, clip.Speed))
+			out = fmt.Sprint(clip.SourceStartMs + cut.SourceDuration(clip.DurationMs, clip.Speed))
 		}
 		_ = writer.Write([]string{
 			strconv.Itoa(index + 1), paths[id], label, fmt.Sprint(clip.StartMs), fmt.Sprint(clip.StartMs + clip.DurationMs),
-			in, out, fmt.Sprint(editing.EffectiveSpeed(clip.Speed)), fmt.Sprint(clip.Volume), strconv.FormatBool(track.Muted),
+			in, out, fmt.Sprint(cut.Speed(clip.Speed)), fmt.Sprint(clip.Volume), strconv.FormatBool(track.Muted),
 		})
 	}
 	writer.Flush()

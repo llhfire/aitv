@@ -38,7 +38,7 @@ func (w *Worker) Available(ctx context.Context, kind string) error {
 		case "ad-skit":
 			possible = possible || provider.Supports("skit_draft")
 		case "ad-reference":
-			possible = provider.Supports("video_edit") || (provider.Supports("voice_generate") && provider.Supports("lip_sync"))
+			possible = possible || provider.Supports("video_edit") || (provider.Supports("voice_generate") && provider.Supports("lip_sync"))
 		case "voice-only":
 			if !provider.Supports("voice_generate") || w.Executor.Models == nil || w.Executor.Prices == nil {
 				return ErrInvalid
@@ -101,20 +101,15 @@ func (w *Worker) check(ctx context.Context, kind string) error {
 	}
 	return nil
 }
-func (w *Worker) RunOnce(ctx context.Context) error {
-	if w == nil || w.Executor == nil || w.Executor.Queue == nil || (!w.allowUnquotedForTests && w.Executor.Budget == nil) {
-		return ErrInvalid
-	}
-	var job *Job
-	var err error
+func (w *Worker) claim(ctx context.Context) (*Job, error) {
 	if w.allowUnquotedForTests {
-		job, err = w.Executor.Queue.Claim(ctx, 30*time.Minute)
-	} else {
-		job, err = w.Executor.Queue.ClaimQuoted(ctx, 30*time.Minute)
+		return w.Executor.Queue.Claim(ctx, 30*time.Minute)
 	}
-	if err != nil || job == nil {
-		return err
-	}
+	return w.Executor.Queue.ClaimQuoted(ctx, 30*time.Minute)
+}
+
+func (w *Worker) runJob(ctx context.Context, job *Job) error {
+	var err error
 	jobCtx, cancelJob := context.WithCancelCause(ctx)
 	interval := 5 * time.Minute
 	if w.allowUnquotedForTests && w.renewIntervalForTests > 0 {
@@ -190,7 +185,7 @@ func (w *Worker) markAttention(ctx context.Context, job *Job, message string) er
 	}
 	return err
 }
-func (w *Worker) Run(ctx context.Context) error {
+func (w *Worker) Run(ctx context.Context) (result error) {
 	if w == nil || w.Executor == nil || w.Executor.Queue == nil || w.Executor.Models == nil || w.Executor.Assets == nil || w.Executor.Credits == nil || w.Executor.Prices == nil || w.Executor.Provider == nil || (!w.allowUnquotedForTests && w.Executor.Budget == nil) {
 		return ErrInvalid
 	}
@@ -198,47 +193,64 @@ func (w *Worker) Run(ctx context.Context) error {
 		return ErrConflict
 	}
 	defer w.running.Store(false)
-	var recoveryErr error
-	if w.allowUnquotedForTests {
-		_, recoveryErr = w.Executor.Queue.RecoverExpired(ctx)
-	} else {
-		_, recoveryErr = w.Executor.Queue.RecoverExpiredQuoted(ctx)
+	if err := w.recoverJobs(ctx); err != nil {
+		return err
 	}
-	if recoveryErr != nil {
-		return recoveryErr
-	}
-	if w.Executor.Budget != nil {
-		if _, err := w.Executor.Budget.ReconcileFinalized(ctx, 100); err != nil {
-			return err
+	// Claim in one place. Each running job owns its lease and reserved budget.
+	// Stop dispatch on a persistence error, but drain other paid work before
+	// returning. Shutdown cancellation still reaches every job via ctx.
+	const slots = 2
+	done := make(chan error, slots)
+	active := 0
+	defer func() {
+		for ; active > 0; active-- {
+			if err := <-done; err != nil {
+				result = errors.Join(result, err)
+			}
 		}
-	}
+	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	reconcile := time.NewTicker(time.Minute)
 	defer reconcile.Stop()
 	for {
-		if err := w.RunOnce(ctx); err != nil {
-			return err
+		for active < slots && ctx.Err() == nil {
+			job, err := w.claim(ctx)
+			if err != nil {
+				return err
+			}
+			if job == nil {
+				break
+			}
+			active++
+			go func() { done <- w.runJob(ctx, job) }()
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
-		case <-reconcile.C:
-			var err error
-			if w.allowUnquotedForTests {
-				_, err = w.Executor.Queue.RecoverExpired(ctx)
-			} else {
-				_, err = w.Executor.Queue.RecoverExpiredQuoted(ctx)
-			}
+		case err := <-done:
+			active--
 			if err != nil {
 				return err
 			}
-			if w.Executor.Budget != nil {
-				if _, err := w.Executor.Budget.ReconcileFinalized(ctx, 100); err != nil {
-					return err
-				}
+		case <-ticker.C:
+		case <-reconcile.C:
+			if err := w.recoverJobs(ctx); err != nil {
+				return err
 			}
 		}
 	}
+}
+
+func (w *Worker) recoverJobs(ctx context.Context) error {
+	var err error
+	if w.allowUnquotedForTests {
+		_, err = w.Executor.Queue.RecoverExpired(ctx)
+	} else {
+		_, err = w.Executor.Queue.RecoverExpiredQuoted(ctx)
+	}
+	if err == nil && w.Executor.Budget != nil {
+		_, err = w.Executor.Budget.ReconcileFinalized(ctx, 100)
+	}
+	return err
 }

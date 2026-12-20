@@ -2,10 +2,44 @@ package oneclick
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+// A partial retry reserves only missing steps. Reused outputs and archived
+// takes must have their own receipt from a settled quote, not a new line.
+func verifySettledTake(tx *gorm.DB, job Job, step Step) error {
+	if job.Kind != "ad-reference" || step.Status != "ready" || !externalIdentity.MatchString(step.ExternalID) {
+		return ErrConflict
+	}
+	name := step.Name
+	if original, ok := strings.CutPrefix(name, priorPrefix); ok {
+		const suffix = 37 // hyphen + canonical UUID, assigned by changeReplicaTake
+		if len(original) <= suffix || original[len(original)-suffix] != '-' {
+			return ErrConflict
+		}
+		id, err := uuid.Parse(original[len(original)-suffix+1:])
+		name = original[:len(original)-suffix]
+		if err != nil || id == uuid.Nil || !replicaMediaStep(name) {
+			return ErrConflict
+		}
+	}
+	var line BudgetLine
+	err := tx.Table("creative_oneclick_budget_lines AS l").Select("l.*").
+		Joins("JOIN creative_oneclick_budget_quotes AS q ON q.id = l.quote_id").
+		Joins("JOIN creative_oneclick_events AS e ON e.job_id = q.job_id AND e.owner = q.owner AND e.stage = l.name AND e.created_at BETWEEN q.created_at AND q.updated_at").
+		Where("q.job_id = ? AND q.owner = ? AND q.kind = ? AND q.status = ?", job.ID, job.Owner, job.Kind, "settled").
+		Where("l.name = ? AND l.status = ? AND l.model = ? AND l.model_version = ? AND l.price = ?", name, "committed", step.Model, step.ModelVersion, step.Amount).
+		Where("e.status = ? AND e.external_id = ? AND e.created_at BETWEEN ? AND ?", "submitted", step.ExternalID, step.CreatedAt, step.UpdatedAt).
+		Take(&line).Error
+	if err != nil || (isTextStage(line.Stage) && strings.TrimSpace(step.TextOutput) == "") || (!isTextStage(line.Stage) && !identity.MatchString(step.ResourceID)) {
+		return ErrConflict
+	}
+	return nil
+}
 
 // RetryKnownResults resumes an interrupted, confirmed task only when every
 // provider submission was durably journaled. Unknown submissions are never
@@ -33,9 +67,26 @@ func (q *Queue) RetryKnownResults(ctx context.Context, owner, id string) error {
 		for _, step := range steps {
 			var line BudgetLine
 			if err := tx.Where("quote_id = ? AND name = ?", quote.ID, step.Name).Take(&line).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) && verifySettledTake(tx, job, step) == nil {
+					continue
+				}
 				return ErrConflict
 			}
 			switch step.Status {
+			case "submitting":
+				// Only the local merge has no remote side effect. Keep every
+				// paid receipt and its quoted amount intact during recovery.
+				if job.Kind != "ad-reference" || job.Mode != "replica" || step.Name != "reference-merge" || line.Stage != "local_compose" || line.Status != "inflight" || step.Model != "local-ffmpeg" || step.ExternalID != "" || step.ResourceID != "" || step.Amount != line.Price {
+					return ErrSubmissionUncertain
+				}
+				reset := tx.Model(&BudgetLine{}).Where("quote_id=? AND name=? AND status=?", quote.ID, step.Name, "inflight").UpdateColumn("status", "pending")
+				if reset.Error != nil || reset.RowsAffected != 1 {
+					return ErrConflict
+				}
+				removed := tx.Where("owner=? AND job_id=? AND name=? AND status=?", owner, id, step.Name, "submitting").Delete(&Step{})
+				if removed.Error != nil || removed.RowsAffected != 1 {
+					return ErrConflict
+				}
 			case "submitted":
 				if !externalIdentity.MatchString(step.ExternalID) || line.Status != "inflight" {
 					return ErrSubmissionUncertain

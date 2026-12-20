@@ -39,6 +39,7 @@ export function coreStudioPath(kind: CoreStudioKind): string {
 export function formatJobMode(kind: OneClickKind, mode?: string): string {
     if (!mode) return "";
     if (kind === "ad-reference") {
+        if (mode === "replica") return "原片复刻（C 方案）";
         if (mode === "edit") return "编辑原视频";
         if (mode === "reference") return "参考生成新片";
     }

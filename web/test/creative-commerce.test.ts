@@ -6,7 +6,7 @@ import { matchRoutes, MemoryRouter } from "react-router";
 import { buildWorkspaceNavGroups } from "../src/components/layout/workspace-sidebar-nav-config";
 import { preloadWorkspaceRoute } from "../src/lib/workspace-route-modules";
 import { CommerceStageAutoEdit } from "../src/pages/creative/commerce-stage-autoedit";
-import { CommerceStageInput } from "../src/pages/creative/commerce-stage-input";
+import { makePersistedGoods, makeProject } from "./fixtures/commerce-project";
 import { CommerceStageScript } from "../src/pages/creative/commerce-stage-script";
 import { CommerceStageStoryboard } from "../src/pages/creative/commerce-stage-storyboard";
 import { CREATIVE_COMMERCE_PATHS, creativeCommerceRoutes } from "../src/pages/creative/creative-commerce-routes";
@@ -88,64 +88,8 @@ function makeEDL(overrides: Partial<CommerceEDL> = {}): CommerceEDL {
     };
 }
 
-function makeProject(overrides: Partial<CommerceProject> = {}): CommerceProject {
-    return {
-        id: "proj-1",
-        title: "粉底液带货",
-        status: "draft",
-        shareText: "",
-        productId: "goods-1",
-        goods: null,
-        feishuUrl: "",
-        briefText: "",
-        profile: null,
-        scriptPlan: null,
-        selectedVersionId: "",
-        storyboard: [],
-        rawVideoIds: [],
-        edl: null,
-        outputs: [],
-        createdAt: "2026-12-17T08:00:00Z",
-        updatedAt: "2026-12-17T08:30:00Z",
-        ...overrides,
-    };
-}
-
 function renderWithRouter(element: ReactNode): string {
     return renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ["/studio/commerce"] }, element));
-}
-
-function makePersistedGoods() {
-    return {
-        productId: "goods-1",
-        promotionId: "promo-1",
-        shopId: "shop-1",
-        title: "轻透控油持妆粉底液 30ml",
-        shortTitle: "控油粉底液",
-        category: "美妆护肤",
-        price: 59,
-        originalPrice: 129,
-        sold: 23500,
-        anchorSuffix: "官方旗舰店",
-        shopName: "轻妆官方旗舰店",
-        shopScore: 4.9,
-        commentCount: 1280,
-        commentTags: ["持妆久", "不卡粉"],
-        services: ["支持7天无理由", "正品保障"],
-        logistics: ["48小时内发货"],
-        attributes: { 色号: ["自然色", "象牙白"], 备案号: ["粤G妆网备字"] },
-        skus: [
-            { skuId: "sku-1", name: "自然色 30ml", price: 129, dealPrice: 59 },
-            { skuId: "sku-2", name: "象牙白 30ml", price: 129, dealPrice: 59 },
-        ],
-        images: ["https://img.example/remote.jpg"],
-        detailImages: [],
-        importedImageResourceIds: ["img-1", "img-2"],
-        videoDesc: "上脸即哑光，通勤一整天不脱妆。",
-        authorName: "小雅测评",
-        partial: true,
-        notice: "仅解析到部分字段，评价标签可能不完整",
-    };
 }
 
 const VERSION_A: CommerceScriptVersion = {
@@ -673,33 +617,6 @@ describe("阶段数据推导与交互状态", () => {
 });
 
 describe("四阶段界面渲染", () => {
-    test("阶段 1 展示商品解析结果、飞书文档与 Brief 档案字段", () => {
-        const project = makeProject({
-            goods: makePersistedGoods(),
-            briefText: "品牌要求突出 59 元到手价。",
-            profile: {
-                productName: "控油粉底液",
-                targetAudience: "通勤油皮女生",
-                coreSellingPoints: ["12 小时持妆", "不卡粉"],
-                promoMechanism: "到手价 59 元",
-                creatorPersona: "真实测评姐姐",
-                avoidWords: ["最", "根治"],
-            },
-        });
-        const html = renderWithRouter(createElement(CommerceStageInput, { project, onProjectChange: () => {}, onNext: () => {} }));
-        expect(html).toContain("一键解析商品信息");
-        expect(html).toContain("一键抓取公开飞书文档");
-        expect(html).toContain("轻透控油持妆粉底液 30ml");
-        expect(html).toContain("¥59");
-        expect(html).toContain("自然色 30ml");
-        expect(html).toContain("支持7天无理由");
-        expect(html).toContain("部分解析");
-        expect(html).toContain("/resources/img-1/file");
-        expect(html).toContain("目标人群");
-        expect(html).toContain("保存档案");
-        expect(html).toContain("下一步：AI 生成脚本矩阵与拍摄指引");
-    });
-
     test("阶段 2 展示选定版本分镜表、合规提示与提词器入口", () => {
         const project = makeProject({ scriptPlan: SCRIPT_PLAN, selectedVersionId: "v2" });
         const html = renderWithRouter(createElement(CommerceStageScript, { project, onProjectChange: () => {}, onNext: () => {} }));

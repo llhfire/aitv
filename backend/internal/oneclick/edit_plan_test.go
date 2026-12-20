@@ -193,8 +193,8 @@ func (d *countingHitDetector) DetectHits(context.Context, EditHitRequest) (EditH
 func TestCachedEditHitPlannerReusesPersistedSpans(t *testing.T) {
 	q := fixture(t)
 	detector := &countingHitDetector{plan: EditHitPlan{
-		Spans:    []EditHitSpan{{StartSec: 4, EndSec: 9}},
-		ShotCuts: []int{6},
+		Spans:      []EditHitSpan{{StartSec: 4, EndSec: 9}},
+		ShotFrames: []int{187},
 	}}
 	planner, err := NewCachedEditHitPlanner(q.db, detector)
 	if err != nil {

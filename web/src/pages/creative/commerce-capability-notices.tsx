@@ -5,24 +5,32 @@ const CONFIG_LINK_CLASS = "mx-1 font-medium text-primary underline underline-off
 
 export function CommerceCapabilityNotices({ capabilities }: { capabilities: CommerceCapabilities | null }) {
     if (!capabilities) return null;
-    const goodsMissing = !capabilities.tikhubConfigured && !capabilities.justoneConfigured;
+    const goodsMissing = !capabilities.justoneConfigured;
+    const videoLookupMissing = !capabilities.tikhubConfigured;
     const asrMissing = capabilities.asrConfigured === false;
     const mediaModelsMissing =
-        capabilities.visionConfigured === false ||
         capabilities.imageModelConfigured === false ||
         capabilities.videoModelConfigured === false;
 
-    if (!goodsMissing && !asrMissing && !mediaModelsMissing && capabilities.ffmpeg !== false) return null;
+    if (!goodsMissing && !videoLookupMissing && !asrMissing && !mediaModelsMissing && capabilities.ffmpeg !== false) return null;
 
     return (
         <div className="mt-3 space-y-2">
             {goodsMissing ? (
                 <Callout tone="warning" title="抖音商品解析服务尚未配置">
-                    阶段 1 的「一键解析商品信息」暂不可用，仍可手动填写 Brief 档案并继续后续流程。请前往
+                    可直接填写商品资料生成脚本。需要自动解析时，请联系管理员在
                     <a href="/admin/models" className={CONFIG_LINK_CLASS}>
                         模型配置（/admin/models）
                     </a>
-                    配置 TikHub 或 JustOneAPI。
+                    配置 JustOneAPI。{videoLookupMissing && "解析视频或笔记中的挂车商品还需配置 TikHub。"}
+                </Callout>
+            ) : videoLookupMissing ? (
+                <Callout tone="info" title="可直接粘贴抖音商城商品链接或商品 ID">
+                    如需解析视频或笔记中的挂车商品，请联系管理员在
+                    <a href="/admin/models" className={CONFIG_LINK_CLASS}>
+                        模型配置（/admin/models）
+                    </a>
+                    配置 TikHub。
                 </Callout>
             ) : null}
             {asrMissing ? (
@@ -36,11 +44,11 @@ export function CommerceCapabilityNotices({ capabilities }: { capabilities: Comm
             ) : null}
             {mediaModelsMissing ? (
                 <Callout tone="info" title="部分 AI 生成模型尚未配置">
-                    脚本规划或 AI 钩子素材生成可能受限，请前往
+                    AI 钩子素材生成可能受限，请前往
                     <a href="/admin/models" className={CONFIG_LINK_CLASS}>
                         模型配置（/admin/models）
                     </a>
-                    检查视觉理解、图片生成与视频生成模型。
+                    检查图片生成与视频生成模型。
                 </Callout>
             ) : null}
             {capabilities.ffmpeg === false ? (

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"infinite-canvas/backend/internal/cut"
 )
 
 const (
@@ -24,23 +26,19 @@ const (
 
 // AutoEditClip describes a single shot in a declarative one-click edit plan.
 type AutoEditClip struct {
-	Kind        string  // "live_clip", "ai_clip", "image_clip"
-	SourcePath  string  // 本地绝对路径
-	StartMs     int64   // live_clip / ai_clip 起始时间（ms）
-	EndMs       int64   // 结束时间（ms，0 表示整段；image_clip 默认 3000ms）
-	Speed       float64 // 0 或 1.0 为原速；支持 0.5–2.0（如 0.8 慢放特写）
-	PipPath     string  // 可选：画中画图片/视频本地路径
-	PipPosition string  // "bottom_right"（默认）, "top_right", "top_left"
-	OverlayText string  // 可选：该镜头顶/中部卖点花字
+	SourceSubtitles []cut.Cue // 原片时间，探测实际素材长度后再换算
+	Kind            string    // "live_clip", "ai_clip", "image_clip"
+	SourcePath      string    // 本地绝对路径
+	StartMs         int64     // live_clip / ai_clip 起始时间（ms）
+	EndMs           int64     // 结束时间（ms，0 表示整段；image_clip 默认 3000ms）
+	Speed           float64   // 0 或 1.0 为原速；支持 0.5–2.0（如 0.8 慢放特写）
+	PipPath         string    // 可选：画中画图片/视频本地路径
+	PipPosition     string    // "bottom_right"（默认）, "top_right", "top_left"
+	OverlayText     string    // 可选：该镜头顶/中部卖点花字
 }
 
 // AutoEditSubtitle is a timed subtitle or highlighted selling-point overlay.
-type AutoEditSubtitle struct {
-	StartMs   int64
-	EndMs     int64
-	Text      string
-	Highlight bool // true 表示高亮卖点花字样式（亮黄/暖橙粗体）
-}
+type AutoEditSubtitle = cut.Cue
 
 // AutoEditPlan is the declarative input for RenderAutoEdit.
 type AutoEditPlan struct {
@@ -290,12 +288,13 @@ func RenderAutoEdit(ctx context.Context, plan AutoEditPlan, workDir, outPath str
 		return result, fmt.Errorf("%w：创建输出目录失败", ErrMediaProcessFailed)
 	}
 
-	clipFiles := make([]string, 0, len(clipPlans))
+	var concat strings.Builder
 	for index, clip := range clipPlans {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		fragmentPath := filepath.Join(tmpDir, fmt.Sprintf("clip-%02d.mp4", index+1))
+		name := fmt.Sprintf("clip-%02d.mp4", index+1)
+		fragmentPath := filepath.Join(tmpDir, name)
 		args := buildAutoEditClipArgs(ffmpegBin, clip, width, height, fps, fragmentPath)
 		if err := runFFmpegInDir(ctx, tmpDir, ffmpegBin, args...); err != nil {
 			return result, err
@@ -304,10 +303,12 @@ func RenderAutoEdit(ctx context.Context, plan AutoEditPlan, workDir, outPath str
 		if statErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
 			return result, fmt.Errorf("%w：第 %d 个镜头预处理失败", ErrMediaProcessFailed, index+1)
 		}
-		clipFiles = append(clipFiles, fragmentPath)
+		// Use the same offsets as the subtitle track. MP4 container padding
+		// must not accumulate at each join. Only generated basenames enter the file.
+		fmt.Fprintf(&concat, "file '%s'\nduration %s\n", name, formatSeconds(float64(clip.outputDurMs)/1000))
 	}
 	concatPath := filepath.Join(tmpDir, "concat.txt")
-	if err := writeAutoEditConcatList(concatPath, clipFiles); err != nil {
+	if err := os.WriteFile(concatPath, []byte(concat.String()), 0o600); err != nil {
 		return result, fmt.Errorf("%w：写入拼接清单失败", ErrMediaProcessFailed)
 	}
 
@@ -324,7 +325,7 @@ func RenderAutoEdit(ctx context.Context, plan AutoEditPlan, workDir, outPath str
 			subtitleFilter = "ass=filename=subtitles.ass"
 		}
 	}
-	burned, err := renderAutoEditFinal(ctx, ffmpegBin, tmpDir, concatPath, subtitleFilter, plan.Normalize, absOut)
+	burned, err := renderAutoEditFinal(ctx, ffmpegBin, tmpDir, concatPath, subtitleFilter, plan.Normalize, totalDurMs, absOut)
 	if err != nil {
 		return result, err
 	}
@@ -412,7 +413,7 @@ func prepareAutoEditClips(ctx context.Context, clips []AutoEditClip) ([]autoEdit
 		if err != nil {
 			return nil, nil, 0, err
 		}
-		speed, err := normalizeAutoEditSpeed(raw.Speed)
+		speed, err := NormalizeAutoEditSpeed(raw.Speed)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -477,10 +478,7 @@ func prepareAutoEditClips(ctx context.Context, clips []AutoEditClip) ([]autoEdit
 			if endMs <= startMs {
 				return nil, nil, 0, fmt.Errorf("%w：第 %d 个镜头结束时间必须晚于开始时间", ErrInvalidMedia, index+1)
 			}
-			outputDurMs = int64(math.Round(float64(endMs-startMs) / speed))
-			if outputDurMs < 1 {
-				outputDurMs = 1
-			}
+			outputDurMs = cut.PlaybackDuration(endMs-startMs, speed)
 		}
 		plans = append(plans, autoEditClipPlan{
 			kind:        kind,
@@ -494,6 +492,11 @@ func prepareAutoEditClips(ctx context.Context, clips []AutoEditClip) ([]autoEdit
 			outputDurMs: outputDurMs,
 			hasAudio:    facts.HasAudio,
 		})
+		window := cut.Window{In: startMs, Out: endMs, Rate: speed, Offset: offsetMs}
+		if kind == "image_clip" {
+			window.Out, window.Rate = outputDurMs, 1
+		}
+		overlays = window.AppendCues(overlays, raw.SourceSubtitles)
 		if text := strings.TrimSpace(raw.OverlayText); text != "" {
 			overlays = append(overlays, AutoEditSubtitle{
 				StartMs:   offsetMs,
@@ -507,7 +510,7 @@ func prepareAutoEditClips(ctx context.Context, clips []AutoEditClip) ([]autoEdit
 	return plans, overlays, offsetMs, nil
 }
 
-func normalizeAutoEditSpeed(raw float64) (float64, error) {
+func NormalizeAutoEditSpeed(raw float64) (float64, error) {
 	if math.IsNaN(raw) || math.IsInf(raw, 0) {
 		return 0, fmt.Errorf("%w：片段速度无效", ErrInvalidMedia)
 	}
@@ -591,10 +594,7 @@ func buildAutoEditClipArgs(ffmpegBin string, clip autoEditClipPlan, width, heigh
 		startSec := formatSeconds(float64(clip.startMs) / 1000.0)
 		srcDurSec := formatSeconds(float64(clip.endMs-clip.startMs) / 1000.0)
 		args = append(args, "-protocol_whitelist", "file,pipe", "-ss", startSec, "-t", srcDurSec, "-i", clip.sourcePath)
-		setpts := "setpts=PTS-STARTPTS"
-		if speed != 1 {
-			setpts = fmt.Sprintf("setpts=(PTS-STARTPTS)/%s", formatSeconds(speed))
-		}
+		setpts := "setpts=" + VideoPTS(speed)
 		parts = append(parts, fmt.Sprintf(
 			"[0:v:0]%s,fps=%d,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuv420p[vbase]",
 			setpts, fps, width, height, width, height,
@@ -622,9 +622,7 @@ func buildAutoEditClipArgs(ffmpegBin string, clip autoEditClipPlan, width, heigh
 		parts = append(parts, fmt.Sprintf("anullsrc=r=48000:cl=stereo:d=%s[a]", outDurSec))
 	} else {
 		audioChain := "[0:a:0]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS"
-		if speed != 1 {
-			audioChain += ",atempo=" + formatSeconds(speed)
-		}
+		audioChain += AudioTempoFilters(speed)
 		audioChain += ",apad[a]"
 		parts = append(parts, audioChain)
 	}
@@ -652,23 +650,12 @@ func autoEditPipOverlayFilter(position string, width, height int) string {
 	}
 }
 
-func writeAutoEditConcatList(path string, clipFiles []string) error {
-	var builder strings.Builder
-	for _, clip := range clipFiles {
-		escaped := strings.ReplaceAll(filepath.ToSlash(clip), "'", `'\''`)
-		builder.WriteString("file '")
-		builder.WriteString(escaped)
-		builder.WriteString("'\n")
-	}
-	return os.WriteFile(path, []byte(builder.String()), 0o600)
-}
-
 type autoEditAttempt struct {
 	burnSubs bool
 	loudnorm bool
 }
 
-func renderAutoEditFinal(ctx context.Context, ffmpegBin, tmpDir, concatPath, subtitleFilter string, normalize bool, outPath string) (bool, error) {
+func renderAutoEditFinal(ctx context.Context, ffmpegBin, tmpDir, concatPath, subtitleFilter string, normalize bool, totalDurMs int64, outPath string) (bool, error) {
 	burnChoices := []bool{false}
 	if subtitleFilter != "" {
 		burnChoices = []bool{true, false}
@@ -691,7 +678,7 @@ func renderAutoEditFinal(ctx context.Context, ffmpegBin, tmpDir, concatPath, sub
 		args := []string{
 			"-protocol_whitelist", "file,pipe",
 			"-f", "concat", "-safe", "0",
-			"-i", concatPath,
+			"-i", concatPath, "-t", formatSeconds(float64(totalDurMs) / 1000),
 		}
 		if attempt.burnSubs && subtitleFilter != "" {
 			args = append(args, "-vf", subtitleFilter)

@@ -99,12 +99,12 @@ export function assertCanonicalPlan(plan: CanonicalTimelinePlan): void {
 
 export function effectiveClipSpeed(speed?: number): number {
     if (typeof speed !== "number" || !Number.isFinite(speed) || speed <= 0) return 1;
-    return speed;
+    return Math.abs(speed - 1) < 1e-6 ? 1 : speed;
 }
 
 export function requiredSourceDurationMs(durationMs: number, speed?: number): number {
     const s = effectiveClipSpeed(speed);
-    if (Math.abs(s - 1) < 1e-6) return durationMs;
+    if (s === 1) return durationMs;
     return Math.round(durationMs * s);
 }
 

@@ -1,3 +1,4 @@
+import { assembleEDL } from "./commerce-edl";
 import { serializeSrtEntries } from "@/lib/timeline/srt-parser";
 import { resourceFileUrl } from "@/services/api/resources";
 import type {
@@ -75,22 +76,6 @@ function roundToTenths(value: number): number {
 
 function msToTenthsSeconds(ms: number): number {
     return roundToTenths(Math.max(0, ms) / 1_000);
-}
-
-function normalizeSpeed(speed?: number): number {
-    return typeof speed === "number" && Number.isFinite(speed) && speed > 0 ? speed : 1;
-}
-
-function itemSourceSpanMs(item: CommerceEDLItem): number {
-    const start = typeof item.startMs === "number" && Number.isFinite(item.startMs) ? item.startMs : 0;
-    const end = typeof item.endMs === "number" && Number.isFinite(item.endMs) ? item.endMs : 0;
-    return Math.max(0, end - start);
-}
-
-function itemTimelineDurationMs(item: CommerceEDLItem): number {
-    const spanMs = itemSourceSpanMs(item);
-    if (spanMs <= 0) return 0;
-    return Math.max(1, Math.round(spanMs / normalizeSpeed(item.speed)));
 }
 
 function normalizeRemovedSegments(raw: unknown): CommerceEDLRemovedSegment[] {
@@ -262,13 +247,12 @@ export function summarizeEDLStats(edl: CommerceEDL | null | undefined): EDLStats
             highlightCount: 0,
         };
     }
-    const items = Array.isArray(edl.items) ? edl.items : [];
-    const enabledItems = items.filter((item) => item?.enabled);
-    const keptClipDurationMs = enabledItems.reduce((sum, item) => sum + itemTimelineDurationMs(item), 0);
-    const cues = normalizeSubtitleCues(edl.subtitles);
+    const assembled = assembleEDL(edl);
+    const enabledItems = assembled.clips.map(({ item }) => item);
+    const cues = normalizeSubtitleCues(assembled.subtitles);
     const removedSegments = normalizeRemovedSegments(edl.removedSegments);
     const removedSavedMs = removedSegments.reduce((sum, segment) => sum + (segment.endMs - segment.startMs), 0);
-    const totalDurationMs = computeEDLDurationMs(keptClipDurationMs, cues);
+    const totalDurationMs = computeEDLDurationMs(assembled.durationMs, cues);
 
     return {
         totalDurationMs,
@@ -379,23 +363,13 @@ export function buildTimelineExportDraft(project: CommerceProject): CommerceTime
 
     const shots = Array.isArray(project.storyboard) ? project.storyboard : [];
     const shotById = new Map(shots.map((shot) => [shot.id, shot]));
-    const items = Array.isArray(edl.items) ? edl.items : [];
+    const assembled = assembleEDL(edl);
     const clips: CommerceTimelineClip[] = [];
     const overlays: CommerceTimelineOverlay[] = [];
-    let cursorMs = 0;
-
-    for (const item of items) {
-        if (!item || !item.enabled) continue;
-        const durationMs = itemTimelineDurationMs(item);
-        if (durationMs <= 0) continue;
-        const startMs = cursorMs;
-        const endMs = startMs + durationMs;
-        cursorMs = endMs;
-
+    for (const { item, startMs, endMs, durationMs, sourceStartMs, sourceEndMs, speed } of assembled.clips) {
         const shot = shotById.get(item.shotId);
         const sectionLabel = formatSectionLabel(item.section);
         const label = (shot?.label ?? "").trim() || `${sectionLabel} · ${formatClipKindLabel(item.kind)}`;
-        const speed = normalizeSpeed(item.speed);
         clips.push({
             id: `clip:${item.id}`,
             itemId: item.id,
@@ -408,8 +382,8 @@ export function buildTimelineExportDraft(project: CommerceProject): CommerceTime
             startMs,
             endMs,
             durationMs,
-            sourceStartMs: Math.max(0, Math.round(Number.isFinite(item.startMs) ? item.startMs : 0)),
-            sourceEndMs: Math.max(0, Math.round(Number.isFinite(item.endMs) ? item.endMs : 0)),
+            sourceStartMs,
+            sourceEndMs,
             sourceResourceId: item.sourceResourceId,
             sourceUrl: resourceUrlFor(item.sourceResourceId),
             speed,
@@ -433,7 +407,7 @@ export function buildTimelineExportDraft(project: CommerceProject): CommerceTime
         }
     }
 
-    const cues: CommerceTimelineCue[] = normalizeSubtitleCues(edl.subtitles).map((cue, index) => ({
+    const cues: CommerceTimelineCue[] = normalizeSubtitleCues(assembled.subtitles).map((cue, index) => ({
         id: `cue:${index + 1}`,
         index: index + 1,
         startMs: cue.startMs,
@@ -445,7 +419,7 @@ export function buildTimelineExportDraft(project: CommerceProject): CommerceTime
 
     return {
         ...base,
-        durationMs: computeEDLDurationMs(cursorMs, cues),
+        durationMs: computeEDLDurationMs(assembled.durationMs, cues),
         clips,
         overlays,
         cues,
@@ -454,7 +428,7 @@ export function buildTimelineExportDraft(project: CommerceProject): CommerceTime
 
 /** 将 EDL 字幕花字轨导出为标准 SRT 文本（无有效字幕时返回空字符串）。 */
 export function exportEDLAsSRT(edl: CommerceEDL | null | undefined): string {
-    const cues = normalizeSubtitleCues(edl?.subtitles);
+    const cues = normalizeSubtitleCues(edl && assembleEDL(edl).subtitles);
     if (cues.length === 0) return "";
     const entries: SrtEntry[] = cues.map((cue, index) => ({
         index: index + 1,

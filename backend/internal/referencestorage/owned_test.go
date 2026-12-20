@@ -17,7 +17,8 @@ func TestOwnedStorageScopesKeysAndDoesNotExposeCredentials(t *testing.T) {
 	if err := os.WriteFile(path, content, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Enabled: true, Endpoint: "https://s3.example.com", PublicBaseURL: "https://cdn.example.com", Bucket: "fixture", Region: "cn-beijing", AccessKeyID: "fixture-access", SecretAccessKey: "fixture-private-secret", SignedRead: true}
+	// The transport is mocked. Use documentation addresses so endpoint validation does not depend on public DNS.
+	cfg := Config{Enabled: true, Endpoint: "https://192.0.2.20", PublicBaseURL: "https://192.0.2.21", Bucket: "fixture", Region: "cn-beijing", AccessKeyID: "fixture-access", SecretAccessKey: "fixture-private-secret", SignedRead: true}
 	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodPut {
 			data, err := io.ReadAll(r.Body)

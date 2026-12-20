@@ -1,6 +1,10 @@
 package editing
 
-import "fmt"
+import (
+	"fmt"
+
+	"infinite-canvas/backend/internal/cut"
+)
 
 // SourceFacts is the authorized probe result for one opaque source id.
 type SourceFacts struct {
@@ -36,7 +40,7 @@ func ApplySourceFacts(plan *Plan, facts map[string]SourceFacts) error {
 			if fact.DurationMs <= 0 {
 				return fmt.Errorf("%w：%s", ErrUnreadableSource, seg.ClipID)
 			}
-			if seg.SourceStartMs+RequiredSourceDurationMs(seg.DurationMs, seg.Speed) > fact.DurationMs+DurationToleranceMs {
+			if seg.SourceStartMs+cut.SourceDuration(seg.DurationMs, seg.Speed) > fact.DurationMs+DurationToleranceMs {
 				return fmt.Errorf("%w：%s", ErrInsufficientDuration, seg.ClipID)
 			}
 			seg.HasAudio = fact.HasAudio && !seg.Muted
@@ -54,7 +58,7 @@ func ApplySourceFacts(plan *Plan, facts map[string]SourceFacts) error {
 		if fact.DurationMs <= 0 {
 			return fmt.Errorf("%w：%s", ErrUnreadableSource, clip.ClipID)
 		}
-		if clip.SourceStartMs+RequiredSourceDurationMs(clip.DurationMs, clip.Speed) > fact.DurationMs+DurationToleranceMs {
+		if clip.SourceStartMs+cut.SourceDuration(clip.DurationMs, clip.Speed) > fact.DurationMs+DurationToleranceMs {
 			return fmt.Errorf("%w：%s", ErrInsufficientDuration, clip.ClipID)
 		}
 	}

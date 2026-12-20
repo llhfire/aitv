@@ -102,7 +102,11 @@ func deriveJobMeta(kind, raw string) jobMeta {
 			meta.DurationSec = 15
 		}
 	case "ad-reference":
-		if in.ReferenceMode == "reference" {
+		if in.ReferenceMode == "replica" {
+			meta.Mode = "replica"
+			meta.Title = "整片复刻 · " + snippet(firstNonEmpty(in.ProductNote, in.ExtraNote, "原片复刻"), 40)
+			meta.Summary = snippet(strings.TrimSpace(in.ProductNote+" "+in.ExtraNote), 120)
+		} else if in.ReferenceMode == "reference" {
 			meta.Mode = "reference"
 			meta.Title = "参考新片 · " + snippet(firstNonEmpty(in.ProductNote, in.ExtraNote, "参考生成新片"), 40)
 			meta.Summary = snippet(strings.TrimSpace(in.ProductNote+" "+in.ExtraNote), 120)
@@ -236,11 +240,11 @@ func safeInputSummary(kind, raw string) InputSummary {
 		summary.AvatarRefCount = 1
 	}
 	summary.ReferenceVideoCount = len(in.ReferenceVideos)
-	if in.ReferenceVideo != "" && in.ReferenceMode == "reference" {
+	if in.ReferenceVideo != "" && (in.ReferenceMode == "reference" || in.ReferenceMode == "replica") {
 		summary.ReferenceVideoCount++
 	}
 	summary.AudioRefCount = len(in.AudioRefs)
-	if kind == "ad-reference" && in.ReferenceMode != "reference" {
+	if kind == "ad-reference" && in.ReferenceMode != "reference" && in.ReferenceMode != "replica" {
 		summary.HasEditVideo = in.ReferenceVideo != ""
 		summary.EditImageCount = len(in.ProductRefs)
 		if in.AvatarRef != "" {

@@ -415,6 +415,14 @@ func TestCreativeToolsTranscribeUsesStageModel(t *testing.T) {
 }
 
 func TestCreativeToolsScriptBreakdown(t *testing.T) {
+	for _, stage := range []string{"vision", "general_text"} {
+		t.Run(stage, func(t *testing.T) {
+			testCreativeToolsScriptBreakdown(t, stage)
+		})
+	}
+}
+
+func testCreativeToolsScriptBreakdown(t *testing.T, stage string) {
 	f := newCanvasTaskFixture(t)
 	t.Setenv("CREATIVE_ASR_ENDPOINT", "")
 	video := creativeToolsTestVideo(t)
@@ -446,7 +454,10 @@ func TestCreativeToolsScriptBreakdown(t *testing.T) {
 		writeCanvasTaskJSON(w, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": content}}}})
 	}))
 	defer vlm.Close()
-	f.verifyStage("vision", "vision-model-x", vlm.URL+"/v1", "vision-key")
+	if stage == "vision" {
+		f.verifyStage("general_text", "other-model", vlm.URL+"/v1", "other-key")
+	}
+	f.verifyStage(stage, "vision-model-x", vlm.URL+"/v1", "vision-key")
 
 	rec := f.request(http.MethodPost, "/api/creative-tools/script-breakdown", f.at, f.a.ID, map[string]any{
 		"resourceId": resourceID, "style": "短剧反转", "maxFrames": 3,

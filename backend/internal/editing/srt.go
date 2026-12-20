@@ -3,19 +3,12 @@ package editing
 import (
 	"fmt"
 	"strings"
+
+	"infinite-canvas/backend/internal/cut"
 )
 
 // FormatSRTTimestamp 将毫秒时间格式化为 SRT 时间戳 hh:mm:ss,mmm。
-func FormatSRTTimestamp(ms int64) string {
-	if ms < 0 {
-		ms = 0
-	}
-	hours := ms / 3600000
-	minutes := (ms % 3600000) / 60000
-	seconds := (ms % 60000) / 1000
-	millis := ms % 1000
-	return fmt.Sprintf("%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
-}
+func FormatSRTTimestamp(ms int64) string { return cut.SRTTimestamp(ms) }
 
 func BuildSubtitleSRT(subtitles []Subtitle) string {
 	if len(subtitles) == 0 {

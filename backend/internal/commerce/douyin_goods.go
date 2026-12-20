@@ -1,12 +1,10 @@
 package commerce
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -25,6 +23,7 @@ const (
 )
 
 var (
+	ErrDouyinResolve       = errors.New("无法从抖音短链识别商品或视频")
 	ErrShareInputInvalid   = errors.New("未识别到有效的抖音分享链接或商品 ID")
 	ErrDouyinGoodsNotFound = errors.New("该视频未挂载购物车商品")
 	ErrDouyinUpstream      = errors.New("抖音商品数据服务异常")
@@ -45,27 +44,18 @@ var (
 	schemeLessDouyinHost = regexp.MustCompile(`(?i)(^|[^a-z0-9._/\-])((?:[a-z0-9-]+\.)*(?:douyin|iesdouyin|jinritemai)\.com)`)
 )
 
-// DouyinGoodsClient chains the TikHub share-link lookup with the JustOneAPI
-// SKU detail lookup. HTTPClient can be injected in tests; production defaults to
-// the strict public-HTTPS client with per-request timeouts.
+// DouyinGoodsClient looks up product details directly. Only video and note
+// links need an additional provider to resolve the shopping anchor.
 type DouyinGoodsClient struct {
-	HTTPClient   *http.Client
-	TikHubBase   string
-	JustOneBase  string
-	TikHubToken  string
-	JustOneToken string
-	RetryDelay   time.Duration
+	HTTPClient    *http.Client
+	ResolveTikHub func(context.Context) (endpoint, token string, err error)
+	JustOneBase   string
+	JustOneToken  string
+	RetryDelay    time.Duration
 }
 
 func NewDouyinGoodsClient(httpClient *http.Client) *DouyinGoodsClient {
 	return &DouyinGoodsClient{HTTPClient: httpClient, RetryDelay: 500 * time.Millisecond}
-}
-
-func (c *DouyinGoodsClient) tikHubBase() string {
-	if c != nil && strings.TrimSpace(c.TikHubBase) != "" {
-		return strings.TrimRight(strings.TrimSpace(c.TikHubBase), "/")
-	}
-	return defaultTikHubBase
 }
 
 func (c *DouyinGoodsClient) justOneBase() string {
@@ -173,78 +163,6 @@ func productIDFromShareURL(rawURL string) string {
 	return ""
 }
 
-func isDouyinHost(host string) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	return host == "douyin.com" || strings.HasSuffix(host, ".douyin.com") ||
-		host == "iesdouyin.com" || strings.HasSuffix(host, ".iesdouyin.com")
-}
-
-// resolveShortLinkProductID follows a v.douyin.com short link just far enough
-// to detect 抖音商城 product redirects (e.g. haohuo.jinritemai.com?id=...).
-// Video share short links return "" so they continue through the TikHub path.
-func (c *DouyinGoodsClient) resolveShortLinkProductID(ctx context.Context, shareURL string) (string, error) {
-	if c == nil || !shortDouyinURLRe.MatchString(shareURL) {
-		return "", nil
-	}
-	if strings.HasPrefix(strings.ToLower(shareURL), "http://") {
-		shareURL = "https://" + shareURL[len("http://"):]
-	}
-	client := *c.httpClient()
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	current := shareURL
-	for hop := 0; hop < 5; hop++ {
-		requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, current, nil)
-		if err != nil {
-			cancel()
-			return "", nil
-		}
-		req.Header.Set("Accept", "text/html,application/xhtml+xml")
-		req.Header.Set("User-Agent", douyinMobileUA)
-		resp, err := client.Do(req)
-		if err != nil {
-			cancel()
-			if ctx.Err() != nil {
-				return "", ctx.Err()
-			}
-			return "", nil
-		}
-		location := strings.TrimSpace(resp.Header.Get("Location"))
-		finalURL := current
-		baseURL, _ := url.Parse(current)
-		if resp.Request != nil && resp.Request.URL != nil {
-			finalURL = resp.Request.URL.String()
-			baseURL = resp.Request.URL
-		}
-		if resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-		cancel()
-		if location == "" {
-			return productIDFromShareURL(finalURL), nil
-		}
-		if baseURL == nil {
-			return "", nil
-		}
-		next, err := baseURL.Parse(location)
-		if err != nil {
-			return "", nil
-		}
-		nextRaw := next.String()
-		if id := productIDFromShareURL(nextRaw); id != "" {
-			return id, nil
-		}
-		if longDouyinURLRe.MatchString(nextRaw) || iesDouyinShareURLRe.MatchString(nextRaw) || douyinModalIDURLRe.MatchString(nextRaw) {
-			return "", nil
-		}
-		if !strings.EqualFold(next.Scheme, "https") || !isDouyinHost(next.Hostname()) {
-			return "", nil
-		}
-		current = nextRaw
-	}
-	return "", nil
-}
-
 func trimSharePunctuation(raw string) string {
 	return strings.TrimRight(strings.TrimSpace(raw), ",.;:!?)）】」』》>。，；：")
 }
@@ -259,18 +177,17 @@ func (c *DouyinGoodsClient) FetchGoods(ctx context.Context, input string) (Goods
 	if err != nil {
 		return GoodsInfo{}, err
 	}
-	if productID == "" {
-		resolvedProductID, resolveErr := c.resolveShortLinkProductID(ctx, shareURL)
-		if resolveErr != nil {
-			return GoodsInfo{}, resolveErr
+	if shortDouyinURLRe.MatchString(shareURL) {
+		productID, err = c.resolveShortLinkProductID(ctx, shareURL)
+		if err != nil {
+			return GoodsInfo{}, fmt.Errorf("抖音短链: %w", err)
 		}
-		productID = resolvedProductID
 	}
 	var anchor douyinAnchorSummary
 	if productID == "" {
 		aweme, fetchErr := c.fetchVideoByShareURL(ctx, shareURL)
 		if fetchErr != nil {
-			return GoodsInfo{}, fetchErr
+			return GoodsInfo{}, fmt.Errorf("TikHub: %w", fetchErr)
 		}
 		anchor, err = parseAnchorSummary(aweme)
 		if err != nil {
@@ -281,9 +198,9 @@ func (c *DouyinGoodsClient) FetchGoods(ctx context.Context, input string) (Goods
 	if productID == "" {
 		return GoodsInfo{}, ErrShareInputInvalid
 	}
-	data, code, msg, err := c.fetchJustOneDetail(ctx, productID)
+	data, code, err := c.fetchJustOneDetail(ctx, productID)
 	if err != nil {
-		return GoodsInfo{}, err
+		return GoodsInfo{}, fmt.Errorf("JustOneAPI: %w", err)
 	}
 	if code == 202 {
 		goods := anchor.goodsInfo()
@@ -300,23 +217,32 @@ func (c *DouyinGoodsClient) FetchGoods(ctx context.Context, input string) (Goods
 	if err != nil {
 		return GoodsInfo{}, err
 	}
-	_ = msg
 	return goods, nil
 }
 
 func (c *DouyinGoodsClient) fetchVideoByShareURL(ctx context.Context, shareURL string) (map[string]any, error) {
-	if c == nil || strings.TrimSpace(c.TikHubToken) == "" {
+	if c == nil || c.ResolveTikHub == nil {
+		return nil, fmt.Errorf("%w: TikHub 未配置", ErrDouyinUpstream)
+	}
+	base, token, err := c.ResolveTikHub(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if base = strings.TrimRight(strings.TrimSpace(base), "/"); base == "" {
+		base = defaultTikHubBase
+	}
+	if strings.TrimSpace(token) == "" {
 		return nil, fmt.Errorf("%w: TikHub Token 未配置", ErrDouyinUpstream)
 	}
 	query := url.Values{"share_url": {shareURL}}
-	endpoint := c.tikHubBase() + "/api/v1/douyin/app/v3/fetch_one_video_by_share_url?" + query.Encode()
-	payload, err := c.getJSON(ctx, endpoint, map[string]string{"Authorization": "Bearer " + c.TikHubToken}, 60*time.Second)
+	endpoint := base + "/api/v1/douyin/app/v3/fetch_one_video_by_share_url?" + query.Encode()
+	payload, err := c.getJSON(ctx, endpoint, map[string]string{"Authorization": "Bearer " + token}, 60*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	code, ok := intValue(payload["code"])
 	if !ok || code != 200 {
-		return nil, fmt.Errorf("%w: TikHub 返回 code=%v %s", ErrDouyinUpstream, valueOrEmpty(payload["code"]), stringValue(payload["message"]))
+		return nil, douyinBusinessError(ErrDouyinUpstream, code, ok)
 	}
 	data := mapValue(payload["data"])
 	aweme := mapValue(data["aweme_detail"])
@@ -326,86 +252,53 @@ func (c *DouyinGoodsClient) fetchVideoByShareURL(ctx context.Context, shareURL s
 	return aweme, nil
 }
 
-func (c *DouyinGoodsClient) fetchJustOneDetail(ctx context.Context, productID string) (map[string]any, int64, string, error) {
+func (c *DouyinGoodsClient) fetchJustOneDetail(ctx context.Context, productID string) (map[string]any, int64, error) {
 	if c == nil || strings.TrimSpace(c.JustOneToken) == "" {
-		return nil, 0, "", fmt.Errorf("%w: JustOneAPI Token 未配置", ErrDouyinUpstream)
+		return nil, 0, fmt.Errorf("%w: JustOneAPI Token 未配置", ErrDouyinUpstream)
 	}
 	query := url.Values{"itemId": {productID}, "token": {c.JustOneToken}}
 	endpoint := c.justOneBase() + "/api/douyin-ec/get-item-sku-info/v2?" + query.Encode()
 	for attempt := 0; attempt < 2; attempt++ {
 		payload, err := c.getJSON(ctx, endpoint, nil, 120*time.Second)
 		if err != nil {
-			return nil, 0, "", err
+			return nil, 0, err
 		}
-		code, _ := intValue(payload["code"])
-		message := stringValue(payload["message"])
-		if message == "" {
-			message = stringValue(payload["msg"])
+		code, ok := intValue(payload["code"])
+		if !ok {
+			return nil, 0, douyinBusinessError(ErrDouyinUpstream, code, false)
 		}
 		if code == 0 {
 			data := mapValue(payload["data"])
 			if len(data) == 0 {
-				return nil, 0, message, fmt.Errorf("%w: JustOneAPI 未返回商品详情", ErrDouyinUpstream)
+				return nil, 0, fmt.Errorf("%w: JustOneAPI 未返回商品详情", ErrDouyinUpstream)
 			}
-			return data, 0, message, nil
+			return data, 0, nil
 		}
 		if code == 202 {
-			return nil, 202, message, nil
+			return nil, 202, nil
 		}
 		if code == 301 && attempt == 0 {
 			timer := time.NewTimer(c.retryDelay())
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return nil, code, message, ctx.Err()
+				return nil, code, ctx.Err()
 			case <-timer.C:
 			}
 			continue
 		}
+		cause := ErrDouyinUpstream
 		switch code {
 		case 100, 401, 600:
-			return nil, code, message, fmt.Errorf("%w: JustOneAPI 返回 code=%d %s", ErrDouyinAuth, code, message)
+			cause = ErrDouyinAuth
 		case 302:
-			return nil, code, message, fmt.Errorf("%w: JustOneAPI 返回 code=%d %s", ErrDouyinRateLimit, code, message)
+			cause = ErrDouyinRateLimit
 		case 303, 601, 602:
-			return nil, code, message, fmt.Errorf("%w: JustOneAPI 返回 code=%d %s", ErrDouyinQuota, code, message)
+			cause = ErrDouyinQuota
 		}
-		return nil, code, message, fmt.Errorf("%w: JustOneAPI 返回 code=%d %s", ErrDouyinUpstream, code, message)
+		return nil, code, douyinBusinessError(cause, code, true)
 	}
-	return nil, 0, "", fmt.Errorf("%w: JustOneAPI 重试后仍失败", ErrDouyinUpstream)
-}
-
-func (c *DouyinGoodsClient) getJSON(ctx context.Context, endpoint string, headers map[string]string, timeout time.Duration) (map[string]any, error) {
-	requestCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrDouyinUpstream, err)
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", douyinMobileUA)
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("%w: 请求失败: %v", ErrDouyinUpstream, err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDouyinBodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("%w: 读取响应失败: %v", ErrDouyinUpstream, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%w: HTTP %d", ErrDouyinUpstream, resp.StatusCode)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	var payload map[string]any
-	if err := decoder.Decode(&payload); err != nil {
-		return nil, fmt.Errorf("%w: 响应 JSON 无法解析", ErrDouyinUpstream)
-	}
-	return payload, nil
+	return nil, 0, fmt.Errorf("%w: JustOneAPI 重试后仍失败", ErrDouyinUpstream)
 }
 
 type douyinAnchorSummary struct {
@@ -898,11 +791,4 @@ func floatValue(raw any) float64 {
 		return float64(value)
 	}
 	return 0
-}
-
-func valueOrEmpty(raw any) any {
-	if raw == nil {
-		return ""
-	}
-	return raw
 }

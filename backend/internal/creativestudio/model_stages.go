@@ -26,7 +26,7 @@ var stageDefinitions = []StageDefinition{
 	{"drama_draft", "短剧初稿", "text", ""}, {"drama_review", "短剧审稿", "text", ""}, {"drama_rewrite", "短剧修订", "text", ""},
 	{"skit_draft", "小剧场创意", "text", ""}, {"skit_review", "小剧场复核", "text", ""}, {"general_text", "其他文字生成", "text", ""},
 	{"vision", "图片识别", "vision", ""}, {"image_generate", "文生图", "image", ""}, {"image_edit", "参考图编辑", "image", ""},
-	{"video_generate", "视频生成", "video", "doubao-seedance-2-5-flash"}, {"voice_generate", "语音生成", "audio", ""},
+	{"video_generate", "视频生成", "video", ManagedVideoStandard}, {"voice_generate", "语音生成", "audio", ""},
 	{"voice_transcribe", "语音转写", "audio", ""},
 	{"video_edit", "视频编辑", "video", ""}, {"lip_sync", "口型同步", "video", ""}, {"motion_transfer", "动作迁移", "video", ""},
 }

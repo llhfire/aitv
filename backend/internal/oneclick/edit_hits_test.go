@@ -235,8 +235,8 @@ func TestQwenEditHitDetectorReturnsWholeSecondSpans(t *testing.T) {
 	if len(plan.Spans) != 1 || plan.Spans[0].StartSec != 3 || plan.Spans[0].EndSec != 6 {
 		t.Fatalf("spans = %#v, want [{3 6}]", plan.Spans)
 	}
-	if len(plan.ShotCuts) != 0 {
-		t.Fatalf("continuous shot produced cuts %v", plan.ShotCuts)
+	if len(plan.ShotFrames) != 0 {
+		t.Fatalf("continuous shot produced cuts %v", plan.ShotFrames)
 	}
 	if len(requests) != 1 {
 		t.Fatalf("requests = %d", len(requests))
@@ -292,10 +292,10 @@ func TestQwenEditHitDetectorDetectsShotCutsAndPlansByShot(t *testing.T) {
 	if len(plan.Spans) != 1 || plan.Spans[0] != (EditHitSpan{StartSec: 0, EndSec: 12}) {
 		t.Fatalf("spans = %#v", plan.Spans)
 	}
-	if len(plan.ShotCuts) != 2 || plan.ShotCuts[0] != 4 || plan.ShotCuts[1] != 8 {
-		t.Fatalf("shot cuts = %v, want [4 8]", plan.ShotCuts)
+	if len(plan.ShotFrames) != 2 || plan.ShotFrames[0] != 120 || plan.ShotFrames[1] != 240 {
+		t.Fatalf("shot cuts = %v, want [120 240]", plan.ShotFrames)
 	}
-	segments, err := planHitEditSegments(plan.Spans, 12, plan.ShotCuts)
+	segments, err := planHitEditSegments(plan.Spans, 12, wholeSecondCuts(plan.ShotFrames))
 	if err != nil {
 		t.Fatal(err)
 	}

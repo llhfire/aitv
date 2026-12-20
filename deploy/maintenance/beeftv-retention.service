@@ -1,0 +1,17 @@
+[Unit]
+Description=Retain the newest five BeefTV releases and trim the Go build cache
+After=beeftv.service
+ConditionPathIsDirectory=/opt/beeftv/releases
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/beeftv-retention.py --apply
+TimeoutStartSec=15min
+Nice=15
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/beeftv/releases /opt/beeftv/build/gocache /opt/beeftv/private/publish.lock

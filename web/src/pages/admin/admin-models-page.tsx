@@ -100,7 +100,7 @@ export default function AdminModelsPage() {
                               ? "管理平台模型池、能力类型、成本与价格倍率，并控制前台上下架。"
                               : tab === "stages"
                                 ? "为 15 个系统业务阶段绑定模型并执行一键连通性验证。"
-                                : "配置 TikHub 与 JustOneAPI 服务端加密 Token 与端点。"
+                                : "商城商品查询使用 JustOneAPI。解析视频或笔记中的挂车商品还需配置 TikHub。"
                     }
                 >
                     {tab === "channels" ? (

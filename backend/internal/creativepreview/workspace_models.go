@@ -19,8 +19,8 @@ var (
 	managedImageStageOrder  = []string{"image_generate", "image_edit"}
 	managedVideoStageOrder  = []string{"video_generate", "video_edit", "lip_sync", "motion_transfer"}
 	managedAudioStageOrder  = []string{"voice_generate"}
-	managedVideoFlashModel  = "doubao-seedance-2-5-flash"
-	managedVideoSeriesModel = "doubao-seedance-2-5"
+	managedVideoFlashModel  = creativestudio.ManagedVideoFlash
+	managedVideoSeriesModel = creativestudio.ManagedVideoStandard
 )
 
 type managedModelBuilder struct {

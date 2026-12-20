@@ -1,6 +1,6 @@
 # BeefTV 创意 SaaS 工作台：源码与运维交接
 
-本项目是以 BeefTV 为基础的 **商用 AI 创作 + 达人带货 SaaS 工作台**，包含独立创意工作台（`/studio/*`、`/tasks`、`/library`）、运营管理后台（`/admin/*`）、双轨账号与邀请码注册、企业入驻申请、推广员工作台、积分流水、移动端 H5 自适应壳、模型渠道/目录/分阶段定价、达人带货四阶段工作台、创作工具箱，以及 PostgreSQL + Caddy + Media Worker 的生产部署编排。分支 `feat/long-video-studio-admin-attention` 已包含阶段五与阶段六提交（阶段六见 [changes.md](changes.md) 阶段六）并已推送、部署到目标环境；具体提交与发布时点见 [validation.md](validation.md) 1.2/1.3，目标环境实际运行配置仍以线上运行检查为准。
+本项目是以 BeefTV 为基础的 **商用 AI 创作 + 达人带货 SaaS 工作台**，包含独立创意工作台（`/studio/*`、`/tasks`、`/library`）、运营管理后台（`/admin/*`）、双轨账号与邀请码注册、企业入驻申请、推广员工作台、积分流水、移动端 H5 自适应壳、模型渠道/目录/分阶段定价、达人带货四阶段工作台、创作工具箱，以及 PostgreSQL + Caddy + Media Worker 的生产部署编排。分支 `feat/long-video-studio-admin-attention` 已包含阶段五与阶段六提交（阶段六见 [changes.md](changes.md) 阶段六），并已合并时间线导出修复、带货编辑/分享与参考广告命中片段编辑分支，发布 `20261219-hit-edit-merge` 到目标环境；具体提交与发布时点见 [validation.md](validation.md) 1.2/1.3/1.6/1.7，目标环境实际运行配置仍以线上运行检查为准。
 
 - 代码仓库：<REPO_URL>（或使用本地 `git remote`），当前分支 `feat/long-video-studio-admin-attention`；阶段六及此前提交已推送至远端，远端具体提交以 `git log` 为准。
 - 运行数据（数据库备份、`.settings-key`、TOS 凭据、模型上游密钥、第三方 Token 等）不在 Git 中，须通过离线安全渠道交接（见下文清单）。
@@ -15,8 +15,8 @@
 | [architecture.md](architecture.md) | 总体架构图、技术栈、目录与依赖方向、功能入口、安全架构 |
 | [operations.md](operations.md) | 本机开发/预览参数、数据文件与备份、升级与静态资源热替换、生产速查、故障恢复 |
 | [admin-and-accounts.md](admin-and-accounts.md) | 个人/企业双轨账号、平台角色（user/admin/promoter）、积分池与配额、注册模式与邀请码、企业入驻申请、`/admin/*` 八个页面、推广归属分配、前后台模型隔离 |
-| [commerce-and-toolbox.md](commerce-and-toolbox.md) | 达人带货四阶段流程、抖音选品两步链路与缓存、飞书文档权限降级、创作工具箱四项能力与 ASR、FFmpeg 字幕差异 |
-| [validation.md](validation.md) | 可重复验证命令、最近一次基线结论、上线前仍需外部完成的项 |
+| [commerce-and-toolbox.md](commerce-and-toolbox.md) | 达人带货四阶段流程、抖音商城商品、视频挂车解析与缓存、飞书文档权限降级、创作工具箱四项能力与 ASR、FFmpeg 字幕差异 |
+| [validation.md](validation.md) | 可重复验证命令、上一版登录态验收（1.7）、带货修复版部署与公网验证（1.8）、商城商品与视频挂车分流（1.9）、待复验事项 |
 | [changes.md](changes.md) | 分阶段里程碑（含真实能力边界与已知限制） |
 | [migration.md](migration.md) | 历史导入原则与演练记录，以及本地多 SQLite 到生产统一 PostgreSQL 的迁移步骤与注意事项 |
 | [`deploy/README.md`](../../deploy/README.md) | 生产部署：Caddy HTTPS、PostgreSQL 16、Media Worker（libass + Noto CJK）、可选开源侧车、环境变量与备份回滚 |
@@ -30,7 +30,7 @@
 
 ## 阶段六改动速览（已提交并部署）
 
-以下为阶段六已提交改动；行为结论以当前源码与对应测试用例为准。该批改动已推送到远端并在 2026-12-19 更新至目标环境，部署冒烟与未验证边界见 [validation.md](validation.md) 1.2/1.3。完整规则与边界见 [architecture.md](architecture.md) 对应小节与 [changes.md](changes.md) 阶段六。
+以下为阶段六已提交改动；行为结论以当前源码与对应测试用例为准。该批改动已推送到远端并在 2026-12-19 更新至目标环境，后续合并发布与生产验收见 [validation.md](validation.md) 1.3/1.6/1.7。完整规则与边界见 [architecture.md](architecture.md) 对应小节与 [changes.md](changes.md) 阶段六。
 
 - **移动端 H5 壳与响应式流程**：`≤767px` 展示底部五栏导航（`WorkspaceMobileBottomNav`），平台登录/注册页和带货四阶段支持窄屏（阶段 4 在移动端隐藏并提示「请在电脑端打开进行剪辑」）；提词器与素材按钮适配触控尺寸，成片/分享支持复制分享链接与长按保存提示（`web/src/components/layout/workspace-mobile-bottom-nav.tsx`、`web/src/hooks/use-media-query.ts`、`web/src/pages/creative/creative-commerce.tsx`）。
 - **登录/注册页企业入驻与登录方式诚实占位**：服务端渲染登录/注册页新增「企业入驻」标签与申请表单（公司/联系人/电话/邮箱/说明），提交后进入 `/admin/orgs` 的「企业入驻申请」待审核；登录方式标签读取 `/api/auth/config` 的 `loginMethods`，当前仅开启账号password，手机短信验证码与微信扫码明确标注「暂未开通」而不伪造流程（`backend/internal/creativestudio/enterprise_applications.go`、`backend/internal/creativepreview/enterprise_api.go`、`backend/internal/creativepreview/ui/`）。
@@ -40,6 +40,27 @@
 - **带货脚本与移动 H5**：脚本方案新增 `summary`、`oral_script`（单段口播稿）、`publish_copies`（恰好 5 条发布文案）、`topics.required/optional` 与逐镜 `certificate_note`；默认按商品类别自适应生成 3 个差异方向（美妆默认机制/养肤/遮瑕等），支持复制与导出 TXT/Markdown。
 - **任务异常提醒**：工作区顶部壳新增 `TaskAlertToast`，定时汇总 `needs_attention` 与 `failed` 任务数量并给出直达 `/tasks` 的入口，按会话可关闭（`web/src/components/creative/task-alert-toast.tsx`）。
 - **组合路径与部署模板现状**：`backend/cmd/creative-preview` 是唯一组合 `internal/creativepreview` 的 SaaS 路径；`deploy/Dockerfile.api`、`deploy/creative-preview-entrypoint.sh` 与 `deploy/docker-compose.prod.yml` 已切换为 `cmd/creative-preview` 生产模板（见 [`deploy/README.md`](../../deploy/README.md)），但仓库 Docker 模板尚未完成本地镜像构建与容器联调；目标环境线上以独立发布包运行 `cmd/creative-preview`（`-prod`），不是通过该 Compose 模板部署；`cmd/server` 仍可独立构建部署。
+
+## 最新合并与生产验证速览（2026-12-19）
+
+- **合并发布 `20261219-hit-edit-merge`**：合并 `llhfire/fix-timeline-export-404`（时间线成片导出 404 修复、素材包归档与渲染）、`llhfire/fix-douyin-share-link`（带货分享链接识别、方案内联编辑/预览/TXT·MD 导出、只读分享页）与本分支的参考广告按镜头命中片段异步编辑/3 套自适应带货方案；详见 [changes.md](changes.md) 对应小节与 [validation.md](validation.md) 1.6。
+- **生产全链路测试**：6 个 Pi + WebMCP 子代理并行完成自动化回归、API 烟测、登录态工作区/管理员页面路由渲染、时间线导出/归档/持久化与带货方案生成/编辑/导出/分享/撤销；自动化与核心链路通过，详情、测试残留及待处理项见 [validation.md](validation.md) 1.7 与 [operations.md](operations.md) 3.1/5。
+- **该次发布的生产问题**：生产商品解析 502 `goods_fetch_failed`；仅手动 Brief 无商品时 `generate-plan` 返回 `goods_required` 且无手工商品入口；任务提醒横幅遮挡阶段二底部主按钮；`certificateNote` 未在预览/分享展示；登录页面 `GET /api/assets` 等组合层路由 404；生产 `vision` 阶段 `verified=0` 但 `visionConfigured` 因 `general_text` 回退为 true；反向代理暴露 nginx 版本头；`/studio/reference` 首次导航偏慢；表单字段缺少 `id`/`name`。
+- **仍未验证**：真实付费参考广告命中片段编辑、带货 `generate-slot`/`render` 付费链路、移动端 H5 真机视觉、企业入驻/邀请码/推广员/积分流水写入操作、短信/微信/电商回调与画布图文音视频付费生成。
+
+## 带货修复版（已部署，手填流程通过线上验收）
+
+带货支持手填 Brief、商品名称或核心卖点后生成脚本。商品解析补充脱敏诊断和失败分类，此前生产测试中的视频分享短链返回 502，实测应用机连接 TikHub 超时。工作区任务提醒改用页面内横幅。视觉阶段验证与工具箱剧本拆解的可用模型分开显示。详见 [带货与工具箱](commerce-and-toolbox.md) 和 [运维排查](operations.md)。
+
+上一版 `20261219-commerce-efe2f2ced930` 已完成带货流程验收。服务、数据库、静态资源和未登录页面已验证。生产已验证手填 Brief、生成脚本、选择版本、进入镜头编排和刷新恢复。验证范围见 [验证记录](validation.md) 1.8。
+
+## 商城商品查询（已部署）
+
+商品查询版 `20261219-product-ba0438ec4a46`。抖音商城商品短链、商品链接和商品 ID 只需 JustOneAPI。视频或笔记中的挂车商品还需 TikHub。无法识别的短链会提示重新分享或输入商品 ID。商品解析成功后会保存到当前项目，重新打开可查看原分享文案、商品名称和已导入图片。真实查询和浏览器测试范围见 [验证记录](validation.md) 1.9、1.10。
+
+## 参考广告视觉阶段
+
+生产「图片识别」已绑定 `qwen4-max`，已通过模型目录验证和合成视频抽帧识别。当前版本 `20261219-prompt-011d496de0be` 已上线编辑提示词优化与报价片段预览。29 秒真实广告制作完成，主体包装有替换，部分镜头与字幕仍有改动。详见 [验证记录](validation.md) 1.11、1.12。
 
 ## Day-1 快速开始
 
@@ -128,7 +149,7 @@ Git 仓库不包含任何运行数据或凭据。正式交接/上线前，请通
 | 工作区密钥 | `.settings-key`（32 字节原始二进制；`creative-preview` 为 `<DATA_ROOT>/model-keys/.settings-key`），必须与对应数据库成对保管 |
 | TOS 配置与凭据 | 私有 TOS 配置文件/environment：bucket、region、endpoint、AccessKey ID、SecretAccessKey，以及对象存储桶内已有对象/清单 |
 | 模型上游 API Key | 各上游渠道密钥、平台模型与阶段路由的导出说明；数据库里的渠道密文必须配合原 `.settings-key` 才能解密 |
-| 抖音选品 Token | TikHub Token 与 JustOneAPI Token（可在运营后台「模型配置 → 外部数据接口」加密保存，或作为 `TIKHUB_TOKEN` / `JUSTONE_TOKEN` 环境变量回退） |
+| 抖音选品 Token | 商城商品详情需要 JustOneAPI，视频或笔记挂车解析另需 TikHub（可在运营后台「模型配置 → 外部数据接口」加密保存，或作为 `TIKHUB_TOKEN` / `JUSTONE_TOKEN` 环境变量回退） |
 | 语音转写配置 | 已验证的 `voice_transcribe` 阶段模型（推荐），或可选的回退环境变量 `CREATIVE_ASR_ENDPOINT` / `CREATIVE_ASR_API_KEY` / `CREATIVE_ASR_MODEL` |
 | 域名与 HTTPS 证书 | 正式域名、DNS 解析、Caddy 自动签发所需 80/443 可达性证明，或自定义证书 |
 | 运维账号与权限 | 服务器、数据库、对象存储、域名/DNS、监控告警、飞书应用（若使用文档导入）等最小权限账号清单与应急联系人 |

@@ -4,7 +4,11 @@
 // internal/app and depends only on narrow interfaces for external services.
 package commerce
 
-import "time"
+import (
+	"time"
+
+	"infinite-canvas/backend/internal/cut"
+)
 
 // GoodsSKU is a purchasable specification extracted from JustOneAPI. Prices
 // are normalized to yuan.
@@ -231,28 +235,24 @@ type EDLRemovedSegment struct {
 
 // EDLItem is one clip in final playback order.
 type EDLItem struct {
-	ID               string  `json:"id"`
-	ShotID           string  `json:"shotId"`
-	Section          string  `json:"section"`
-	Kind             string  `json:"kind"`
-	SourceResourceID string  `json:"sourceResourceId"`
-	StartMs          int64   `json:"startMs"`
-	EndMs            int64   `json:"endMs"`
-	Speed            float64 `json:"speed"`
-	Enabled          bool    `json:"enabled"`
-	SpokenText       string  `json:"spokenText"`
-	OverlayText      string  `json:"overlayText"`
-	PipResourceID    string  `json:"pipResourceId"`
-	PipPosition      string  `json:"pipPosition"`
+	ID               string        `json:"id"`
+	ShotID           string        `json:"shotId"`
+	Section          string        `json:"section"`
+	Kind             string        `json:"kind"`
+	SourceResourceID string        `json:"sourceResourceId"`
+	StartMs          int64         `json:"startMs"`
+	EndMs            int64         `json:"endMs"`
+	Speed            float64       `json:"speed"`
+	Enabled          bool          `json:"enabled"`
+	SpokenText       string        `json:"spokenText"`
+	OverlayText      string        `json:"overlayText"`
+	PipResourceID    string        `json:"pipResourceId"`
+	PipPosition      string        `json:"pipPosition"`
+	SourceSubtitles  []EDLSubtitle `json:"sourceSubtitles,omitempty"`
 }
 
-// EDLSubtitle is one subtitle cue in the edit decision list.
-type EDLSubtitle struct {
-	StartMs   int64  `json:"startMs"`
-	EndMs     int64  `json:"endMs"`
-	Text      string `json:"text"`
-	Highlight bool   `json:"highlight"`
-}
+// EDLSubtitle uses source time on a clip and output time on the assembled track.
+type EDLSubtitle = cut.Cue
 
 // CommerceEDL is the reviewable edit decision list produced by alignment.
 type CommerceEDL struct {

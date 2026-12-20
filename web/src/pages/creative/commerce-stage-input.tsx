@@ -49,11 +49,11 @@ function goodsGalleryUrls(project: CommerceStageProps["project"]): Array<{ key: 
 
 export function CommerceStageInput({ project, onProjectChange, onNext }: CommerceStageProps) {
     const { track } = useStageRequest();
-    const [shareText, setShareText] = useState("");
+    const [shareText, setShareText] = useState(project.shareText ?? "");
     const [feishuUrl, setFeishuUrl] = useState(project.feishuUrl ?? "");
     const [briefText, setBriefText] = useState(project.briefText ?? "");
     const initialProfile = cloneProfileDefaults(project.profile);
-    const [productName, setProductName] = useState(initialProfile.productName);
+    const [editedProductName, setEditedProductName] = useState<string>();
     const [targetAudience, setTargetAudience] = useState(initialProfile.targetAudience);
     const [coreSellingPoints, setCoreSellingPoints] = useState(joinListInput(initialProfile.coreSellingPoints));
     const [promoMechanism, setPromoMechanism] = useState(initialProfile.promoMechanism);
@@ -64,6 +64,7 @@ export function CommerceStageInput({ project, onProjectChange, onNext }: Commerc
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const goods = project.goods;
+    const productName = editedProductName ?? (initialProfile.productName.trim() || goods?.shortTitle?.trim() || goods?.title?.trim() || "");
     const gallery = goodsGalleryUrls(project);
 
     function buildProfilePayload() {
@@ -85,6 +86,7 @@ export function CommerceStageInput({ project, onProjectChange, onNext }: Commerc
             const result = await track((signal) => parseGoodsForProject(project.id, shareText, signal));
             if (result.aborted) return;
             onProjectChange(result.value);
+            if (!editedProductName?.trim()) setEditedProductName(undefined);
             if (result.value.goods?.partial) {
                 setFeedback({
                     tone: "warning",
@@ -92,7 +94,6 @@ export function CommerceStageInput({ project, onProjectChange, onNext }: Commerc
                 });
             } else {
                 setFeedback({ tone: "success", text: "商品信息已解析并入库。" });
-                if (!productName.trim() && result.value.goods?.title) setProductName(result.value.goods.shortTitle || result.value.goods.title);
             }
         } catch (error) {
             setFeedback({ tone: "error", text: commerceErrorMessage(error, "商品解析失败，请稍后重试。") });
@@ -345,7 +346,7 @@ export function CommerceStageInput({ project, onProjectChange, onNext }: Commerc
                     ) : (
                         <div className="flex items-center gap-2 rounded-lg border border-dashed border-border px-3 py-6 text-[var(--fs-caption)] text-muted-foreground">
                             <Link2 className="size-4 shrink-0" aria-hidden />
-                            尚未解析商品。粘贴抖音分享文案后点击「一键解析商品信息」。
+                            没有商品链接或解析失败时，可以直接填写 Brief、商品名称或核心卖点来生成脚本。
                         </div>
                     )}
                 </section>
@@ -353,8 +354,8 @@ export function CommerceStageInput({ project, onProjectChange, onNext }: Commerc
                 <section className="space-y-4 rounded-xl border border-border bg-surface p-4 sm:p-5">
                     <div>
                         <h2 className="text-[var(--fs-heading)] font-semibold text-foreground">飞书文档 &amp; Brief 档案</h2>
-                        <p className="mt-0.5 text-[var(--fs-caption)] text-muted-foreground">
-                            抓取公开飞书文档或导入本地 .md / .txt 文档，整理目标人群、卖点机制与达人人设。
+                        <p id="commerce-brief-help" className="mt-0.5 text-[var(--fs-caption)] text-muted-foreground">
+                            可以直接填写，也可以从飞书或本地文档导入。请写明商品卖点、价格和拍摄要求，方便核对脚本。
                         </p>
                     </div>
 
@@ -391,9 +392,11 @@ export function CommerceStageInput({ project, onProjectChange, onNext }: Commerc
                             </label>
                             <input
                                 ref={fileInputRef}
+                                id="commerce-brief-file"
+                                aria-label="导入本地 Brief 文档"
                                 type="file"
                                 accept=".md,.txt,text/markdown,text/plain"
-                                className="sr-only"
+                                hidden
                                 disabled={Boolean(busy)}
                                 onChange={(event) => void handleImportLocalFile(event)}
                             />
@@ -409,6 +412,7 @@ export function CommerceStageInput({ project, onProjectChange, onNext }: Commerc
                         </div>
                         <textarea
                             id="commerce-brief-text"
+                            aria-describedby="commerce-brief-help"
                             rows={7}
                             value={briefText}
                             onChange={(event) => setBriefText(event.target.value)}
@@ -426,8 +430,8 @@ export function CommerceStageInput({ project, onProjectChange, onNext }: Commerc
                             <input
                                 id="commerce-profile-name"
                                 value={productName}
-                                onChange={(event) => setProductName(event.target.value)}
-                                placeholder="默认取解析到的商品标题"
+                                onChange={(event) => setEditedProductName(event.target.value)}
+                                placeholder="输入商品名称，或使用解析到的标题"
                                 className={COMMERCE_INPUT_CLASS}
                                 disabled={Boolean(busy)}
                             />

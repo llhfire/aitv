@@ -76,7 +76,7 @@ func setupOneClick(db *gorm.DB, accounts *creativestudio.Store, objects *tosasse
 		return nil, nil, nil, err
 	}
 	budget.EditPlanner = hitPlanner
-	executor := &oneclick.Executor{Queue: queue, Models: resolver, Assets: assets, Credits: accounts, Prices: modelregistry.Prices{Store: accounts}, Provider: router, Composer: composer, Budget: budget, EditPlanner: hitPlanner}
+	executor := &oneclick.Executor{Queue: queue, Models: resolver, Assets: assets, Credits: accounts, Prices: modelregistry.Prices{Store: accounts}, Provider: router, Composer: composer, Budget: budget, EditPlanner: hitPlanner, EditReviewer: detector}
 	worker := &oneclick.Worker{Executor: executor}
 	auth := func(r *http.Request) (string, error) {
 		account, err := accounts.AuthenticateRequest(r)

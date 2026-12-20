@@ -176,6 +176,12 @@ func commerceJustOnePayload() map[string]any {
 
 func (e *commerceTestEnv) serveMock(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
+	case "/NyBSJhXLO-0/", "/OtherVideo/":
+		http.Redirect(w, r, "https://www.douyin.com/video/7578707034951194850", http.StatusFound)
+	case "/ShopProduct/":
+		http.Redirect(w, r, "https://haohuo.jinritemai.com/views/product/item2?id=3672003964410397034", http.StatusFound)
+	case "/MissingProduct/":
+		http.Redirect(w, r, "https://haohuo.jinritemai.com/views/product/item2", http.StatusFound)
 	case "/api/v1/douyin/app/v3/fetch_one_video_by_share_url":
 		e.tikhubCalls.Add(1)
 		if r.Header.Get("Authorization") != "Bearer tikhub-secret-token" {
@@ -443,6 +449,51 @@ func TestCommerceCapabilitiesSecurityAndProjectLifecycle(t *testing.T) {
 	}
 }
 
+func TestCommerceGoodsProviderRequirements(t *testing.T) {
+	env := newCommerceTestEnv(t)
+	f := env.f
+	t.Setenv("JUSTONE_TOKEN", "justone-secret-token")
+	id := commerceProjectID(t, env.createProject(f.at, f.a.ID, ""))
+	parse := func(input string) *httptest.ResponseRecorder {
+		return env.parseGoods(f.at, f.a.ID, id, input)
+	}
+	requireProduct := func(input string) {
+		t.Helper()
+		rec := parse(input)
+		if rec.Code != http.StatusOK || decodeCanvasTaskData(t, rec)["productId"] != "3672003964410397034" {
+			t.Fatalf("product lookup failed for %s: %d %s", input, rec.Code, rec.Body)
+		}
+	}
+	requireProduct("复制商品链接 v.douyin.com/ShopProduct/")
+	requireProduct("3672003964410397034")
+
+	video := parse("https://v.douyin.com/OtherVideo/")
+	if video.Code != http.StatusServiceUnavailable || canvasBindErrorReason(t, video) != "external_config_missing" ||
+		!strings.Contains(video.Body.String(), "TikHub") || strings.Contains(video.Body.String(), "JustOneAPI") {
+		t.Fatalf("missing video config = %d %s", video.Code, video.Body)
+	}
+	if err := f.store.SaveExternalConfig(f.ctx, f.a.ID, f.server.modelKeyDir, "tikhub", "", "tikhub-secret-token"); err != nil {
+		t.Fatal(err)
+	}
+	unresolved := parse("https://v.douyin.com/MissingProduct/")
+	if unresolved.Code != http.StatusBadRequest || canvasBindErrorReason(t, unresolved) != "goods_resolve_failed" {
+		t.Fatalf("unresolved product = %d %s", unresolved.Code, unresolved.Body)
+	}
+
+	// A missing settings key breaks encrypted video credentials, but the
+	// independently configured product detail provider must still work.
+	f.server.modelKeyDir = t.TempDir()
+	requireProduct("https://www.douyin.com/product/3672003964410397034")
+	broken := parse("https://www.douyin.com/video/7578707034951194850")
+	if broken.Code != http.StatusInternalServerError || canvasBindErrorReason(t, broken) != "external_config_unavailable" ||
+		strings.Contains(broken.Body.String(), f.server.modelKeyDir) || strings.Contains(broken.Body.String(), "secret-token") {
+		t.Fatalf("broken video config = %d %s", broken.Code, broken.Body)
+	}
+	if env.tikhubCalls.Load() != 0 || env.justoneCalls.Load() != 3 {
+		t.Fatalf("unexpected requests: tikhub %d justone %d", env.tikhubCalls.Load(), env.justoneCalls.Load())
+	}
+}
+
 func TestCommerceParseGoodsCacheImagesAndRedaction(t *testing.T) {
 	env := newCommerceTestEnv(t)
 	f := env.f
@@ -452,7 +503,7 @@ func TestCommerceParseGoodsCacheImagesAndRedaction(t *testing.T) {
 	if missing.Code != http.StatusServiceUnavailable || canvasBindErrorReason(t, missing) != "external_config_missing" {
 		t.Fatalf("unconfigured goods parse = %d %s", missing.Code, missing.Body)
 	}
-	if !strings.Contains(missing.Body.String(), "/admin/models") {
+	if !strings.Contains(missing.Body.String(), "/admin/models") || !strings.Contains(missing.Body.String(), "JustOneAPI") || strings.Contains(missing.Body.String(), "TikHub") {
 		t.Fatalf("missing config message lacks admin hint: %s", missing.Body)
 	}
 	env.enableExternalConfigs()

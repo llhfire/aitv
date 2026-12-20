@@ -384,13 +384,13 @@ HTTPS 图片提交前读取同源 `/models` 元数据，仅成功响应明确声
 | `creative_oneclick_budget_quotes`、`creative_oneclick_budget_lines` | 报价 `id` PK + owner 索引；明细联合主键 `(quote_id, name)`，含 `stage`、`price`、`price_version`、`model`、`status` | 分步报价与预算核对 |
 | `creative_oneclick_openai_results` | `id` PK；唯一索引 `idx_openai_job_step(job_id, step)`；`owner` 索引；`stage`、`state`、`text`、`resource_id` | 文本/图像等阶段结果缓存与幂等 |
 | `creative_oneclick_hidden_jobs` | `job_id` PK；`owner` 索引 | 仅终态任务的列表隐藏偏好，不删除结果、历史或积分记录 |
-| `creative_edit_hit_plans` | `cache_key` PK（SHA-256）；`owner` 索引；`spans`（JSON 命中区间数组，整秒半开区间 `[startSec, endSec)`）；`shot_cuts`（JSON 整秒镜头切点数组，默认空串）；`created_at` | 编辑原片命中片段与镜头分析缓存；按所有者、原片、编辑指令、参考图、时长与提示词版本复用视觉及镜头分析结果，报价、确认、补跑与执行共用同一计划 |
+| `creative_edit_hit_plans` | `cache_key` PK（SHA-256）；`owner` 索引；`spans`（JSON 命中区间数组，整秒半开区间 `[startSec, endSec)`）；`shot_cuts`（JSON 镜头切点数组，新版缓存使用 30 fps 帧号，默认空串）；`created_at` | 编辑原片命中片段与镜头分析缓存；按所有者、原片、编辑指令、参考图、时长与提示词版本复用视觉及镜头分析结果，报价、确认、补跑与执行共用同一计划 |
 
 ### 达人带货业务表
 
 | 表 | 关键列与约束 | 用途 |
 | --- | --- | --- |
-| `commerce_projects` | `id` PK；`owner_id` 索引；`name`；`share_text`；`product_id`；`goods`、`profile`、`script_plan`、`storyboard`、`raw_video_ids`、`edl`、`outputs`（JSON 文本列）；`feishu_url`；`brief_text`；`selected_version_id`；`status`；`version` | 带货项目全量档案：商品信息、Brief、脚本矩阵、四段式分镜、原片列表、剪辑决策表 EDL 与成片输出；按 owner 隔离并以 `version` 乐观并发更新 |
+| `commerce_projects` | `id` PK；`owner_id` 索引；`share_token`（可空，索引，只读分享令牌）；`name`；`share_text`；`product_id`；`goods`、`profile`、`script_plan`、`storyboard`、`raw_video_ids`、`edl`、`outputs`（JSON 文本列）；`feishu_url`；`brief_text`；`selected_version_id`；`status`；`version` | 带货项目全量档案：商品信息、Brief、脚本矩阵（含 `briefDigest`、口播稿、发布文案、话题、时间轴槽位与 AI 植入）、四段式分镜、原片列表、剪辑决策表 EDL 与成片输出；`share_token` 生成/撤销只读分享链接；按 owner 隔离并以 `version` 乐观并发更新 |
 | `commerce_goods_cache` | `key` PK；`goods`；`expires_at` 索引 | 抖音商品解析结果 24 小时缓存 |
 
 ### 创意素材扩展与只读归档表

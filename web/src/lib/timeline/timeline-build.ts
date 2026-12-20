@@ -4,6 +4,7 @@
 import type { CanvasNodeData } from "@/types/canvas";
 import type { SrtEntry, TimelineClip, TimelineProject } from "@/types/timeline";
 import { effectiveClipSpeed, requiredSourceDurationMs } from "./timeline-canonical-plan";
+import { projectSourceRange } from "./source-window";
 import { MANUAL_SUBTITLE_NODE_ID } from "./timeline-ripple";
 import { DEFAULT_AUDIO_TRACK_ID, DEFAULT_SUBTITLE_TRACK_ID, DEFAULT_VIDEO_TRACK_ID, createDefaultTracks, getVisualTracks } from "./timeline-tracks";
 import { MIN_CLIP_DURATION_MS, getTimelineVisualEndMs, resolveNodeTimelineClipTitle } from "./timeline-view";
@@ -37,20 +38,17 @@ export function projectSourceEntriesToTimelineClip(
     const srcStart = Math.max(0, clip.sourceStartMs || 0);
     const clipDuration = Math.max(0, clip.durationMs);
     const srcSpan = requiredSourceDurationMs(clipDuration, speed);
-    const srcEnd = srcStart + srcSpan;
+    const window = { sourceStartMs: srcStart, sourceEndMs: srcStart + srcSpan, speed, startMs: clip.startMs };
     const clipEndMs = clip.startMs + clipDuration;
     const out: TimelineClip[] = [];
 
     entries.forEach((entry, index) => {
         const text = (entry.text || "").trim();
         if (!text) return;
-        const clippedStart = Math.max(srcStart, entry.startMs);
-        const clippedEnd = Math.min(srcEnd, entry.endMs);
-        if (clippedEnd <= clippedStart) return;
-        const relStartMs = Math.round((clippedStart - srcStart) / speed);
-        const relEndMs = Math.round((clippedEnd - srcStart) / speed);
-        const timelineStartMs = Math.max(0, clip.startMs + relStartMs);
-        const timelineEndMs = Math.min(clipEndMs, clip.startMs + relEndMs);
+        const range = projectSourceRange(entry, window);
+        if (!range) return;
+        const timelineStartMs = Math.max(0, range.startMs);
+        const timelineEndMs = Math.min(clipEndMs, range.endMs);
         const durationMs = timelineEndMs - timelineStartMs;
         if (durationMs < MIN_CLIP_DURATION_MS) return;
         out.push({
@@ -61,8 +59,8 @@ export function projectSourceEntriesToTimelineClip(
             startMs: timelineStartMs,
             durationMs,
             title: text.slice(0, 24),
-            sourceStartMs: clippedStart,
-            sourceDurationMs: Math.max(0, clippedEnd - clippedStart),
+            sourceStartMs: range.sourceStartMs,
+            sourceDurationMs: range.sourceEndMs - range.sourceStartMs,
             subtitleEntryIndex: entry.index ?? index,
             text,
         });

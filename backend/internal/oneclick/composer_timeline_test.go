@@ -113,6 +113,17 @@ func TestTOSComposerTimelinePreservesOriginalFramesAndAudio(t *testing.T) {
 	if !(blue[2] > 120 && blue[2] > blue[0]+60 && blue[2] > blue[1]+60) {
 		t.Fatalf("non-hit trailing range changed: %v", blue)
 	}
+	audioHash := func(path string) string {
+		t.Helper()
+		hash, err := exec.Command(ffmpeg, "-v", "error", "-i", path, "-map", "0:a:0", "-c:a", "copy", "-f", "hash", "-").Output()
+		if err != nil || len(hash) == 0 {
+			t.Fatalf("hash AAC stream: %v", err)
+		}
+		return string(hash)
+	}
+	if audioHash(source) != audioHash(mergedPath) {
+		t.Fatal("original AAC packets changed")
+	}
 	// The audio inside the edited slot must still be the original 440 Hz tone,
 	// not the 880 Hz tone embedded in the edited clip.
 	cmd := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", mergedPath, "-ss", "6", "-t", "1", "-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "-")
@@ -170,5 +181,50 @@ func TestTOSComposerTimelineRejectsInvalidInputs(t *testing.T) {
 	}
 	if _, err := composer.SplitEditRanges(ctx, "user-a", "job-hit", "source", []EditHitSpan{{StartSec: 0, EndSec: 31}}); err == nil {
 		t.Fatal("over provider max split accepted")
+	}
+}
+
+func TestTimelineChecksVideoCoverageIndependentlyOfAudio(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store := newLongComposeStore()
+	for _, item := range []struct {
+		id, shape string
+		seconds   int
+	}{
+		{"source", "160x160", 4}, {"short", "160x160", 3}, {"wide", "320x180", 4},
+	} {
+		path := filepath.Join(dir, item.id+".mp4")
+		runFFmpegFixture(t, ffmpeg, "-f", "lavfi", "-i", fmt.Sprintf("color=c=red:s=%s:r=24:d=%d", item.shape, item.seconds),
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=4",
+			"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", path)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.data[item.id] = longStored{data: data, width: 160, height: 160, durationMs: 4000}
+	}
+	composer, err := NewTOSComposer(store, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		id   string
+		end  int
+		pass bool
+	}{
+		{"short", 120, false}, {"short", 91, false}, {"wide", 120, false}, {"short", 90, true},
+	} {
+		id, err := composer.ComposeEditedTimeline(context.Background(), "user-a", "job-hit", "source", 4,
+			[]EditedTimelineClip{{StartSec: 0, EndSec: 4, Windows: []EditWindow{{0, tt.end}}, ResourceID: tt.id}})
+		if (err == nil) != tt.pass || (id != "") != tt.pass {
+			t.Fatalf("clip %+v returned %q, %v", tt, id, err)
+		}
 	}
 }

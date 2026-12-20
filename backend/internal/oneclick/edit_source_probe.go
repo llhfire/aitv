@@ -23,8 +23,10 @@ import (
 var editProbeSlots = make(chan struct{}, 2)
 
 const (
-	maxEditVideoBytes   = 200 << 20
-	maxEditImageBytes   = 20 << 20
+	maxEditVideoBytes = 200 << 20
+	maxEditImageBytes = 20 << 20
+	// The one-click edit provider accepts a source clip plus up to four images.
+	maxEditImageRefs    = 4
 	maxEditAudioBytes   = 10 << 20
 	maxEditDurationSec  = 180.0
 	minEditDurationSec  = 4.0
@@ -57,8 +59,20 @@ func (a TOSVideoAssets) ValidateEditWithDuration(ctx context.Context, owner, sou
 // ValidateEditInput keeps the original error-only signature for callers that
 // only need validation.
 func (a TOSVideoAssets) ValidateEditInput(ctx context.Context, owner, sourceID string, imageIDs, audioIDs []string) error {
-	_, err := a.validateEditInput(ctx, owner, sourceID, imageIDs, audioIDs, false)
-	return err
+	duration, err := a.validateEditInput(ctx, owner, sourceID, imageIDs, audioIDs, false)
+	if err != nil {
+		return err
+	}
+	return validateDirectEditDuration(duration, len(imageIDs)+len(audioIDs) > 0)
+}
+
+// Whole seconds are a provider requirement, not a restriction on source files
+// whose individual requests will be prepared by the hit-based range splitter.
+func validateDirectEditDuration(duration float64, hasRefs bool) error {
+	if (hasRefs || duration > 15) && math.Abs(duration-math.Round(duration)) > editDurationEpsilon {
+		return &sub2APIVideoValidationError{message: "直接提交超过 15 秒或带参考素材的视频时，时长必须为整秒"}
+	}
+	return nil
 }
 
 // ValidateEditSegmentInput validates an internally split source segment before
@@ -72,7 +86,7 @@ func (a TOSVideoAssets) validateEditInput(ctx context.Context, owner, sourceID s
 	fail := func(msg string) error {
 		return &sub2APIVideoValidationError{message: msg}
 	}
-	if len(imageIDs) > 4 || len(audioIDs) > 4 {
+	if len(imageIDs) > maxEditImageRefs || len(audioIDs) > 4 {
 		return 0, fail("参考图片与参考音频分别最多 4 个")
 	}
 	if !identity.MatchString(owner) || !identity.MatchString(sourceID) {
@@ -126,10 +140,6 @@ func (a TOSVideoAssets) validateEditInput(ctx context.Context, owner, sourceID s
 	} else {
 		if info.duration < minEditDurationSec || info.duration > maxEditDurationSec {
 			return 0, fail("原视频时长需在 4 至 180 秒之间")
-		}
-		fractional := math.Abs(info.duration-math.Round(info.duration)) > editDurationEpsilon
-		if (len(imageIDs) > 0 || len(audioIDs) > 0 || info.duration > 15) && fractional {
-			return 0, fail("原视频超过 15 秒或带参考素材时，时长必须为整秒，不能自动取整")
 		}
 		if !supportedEditRatio(info.width, info.height) {
 			return 0, fail("原视频画幅不支持，仅支持 16:9、9:16、1:1、4:3、3:4、21:9")
@@ -256,7 +266,9 @@ func (a TOSVideoAssets) probeVideoSource(ctx context.Context, reader editSourceR
 		videos++
 		width, height = stream.Width, stream.Height
 		videoDuration, err := strconv.ParseFloat(stream.Duration, 64)
-		if strictDuration && (err != nil || math.IsNaN(videoDuration) || math.IsInf(videoDuration, 0) || math.Abs(videoDuration-duration) > editDurationEpsilon) {
+		// MP4 movie timescales can round the container duration to milliseconds
+		// even when the video stream records individual frames precisely.
+		if strictDuration && (err != nil || math.IsNaN(videoDuration) || math.IsInf(videoDuration, 0) || math.Abs(videoDuration-duration) > 0.001+editDurationEpsilon) {
 			return videoSourceInfo{}, errors.New("视频实际时长不明确")
 		}
 		for _, side := range stream.SideData {
@@ -338,4 +350,16 @@ func writeProbeTemp(ctx context.Context, body io.Reader, size int64) (string, fu
 		return "", nil, errors.New("素材校验失败")
 	}
 	return path, cleanup, nil
+}
+
+// Image editing accepts less than the ordinary video-reference endpoint.
+func (a TOSVideoAssets) ValidateReplicaProduct(ctx context.Context, owner, id string) error {
+	if a.Store == nil || !identity.MatchString(owner) || !identity.MatchString(id) {
+		return ErrInvalid
+	}
+	res, err := a.Store.LookupResource(ctx, owner, id)
+	if err != nil || res == nil || res.UserID != owner || res.Kind != "image" || res.Status != model.ResourceStatusReady || res.Size <= 0 || res.Size > maxImageBytes {
+		return &sub2APIVideoValidationError{message: fmt.Sprintf("复刻商品图不可用，参考图编辑最多支持 %d MiB", maxImageBytes>>20)}
+	}
+	return nil
 }

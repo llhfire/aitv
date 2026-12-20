@@ -1,7 +1,6 @@
 package creativepreview
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -40,89 +39,6 @@ var (
 	errCreativeToolResourceNotFound = errors.New("creative tool resource not found")
 	errCreativeToolKindMismatch     = errors.New("creative tool resource kind mismatch")
 )
-
-// serveCreativeTools handles the tenant-isolated creative toolbox endpoints.
-// Every route binds the browser-tab identity gate, and POST routes require the
-// configured same-origin Origin header before touching local media tools.
-func (s *Server) serveCreativeTools(w http.ResponseWriter, r *http.Request) bool {
-	path := r.URL.Path
-	if !strings.HasPrefix(path, creativeToolsPrefix) {
-		return false
-	}
-	account, ok := s.authorizePreviewAccount(w, r)
-	if !ok {
-		return true
-	}
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	if r.Method == http.MethodPost && (s.origin == "" || r.Header.Get("Origin") != s.origin) {
-		previewError(w, http.StatusForbidden, "origin_forbidden", "请求来源无效")
-		return true
-	}
-	switch strings.TrimPrefix(path, creativeToolsPrefix) {
-	case "capabilities":
-		if r.Method != http.MethodGet {
-			previewError(w, http.StatusMethodNotAllowed, "method_not_allowed", "请求方法不支持")
-			return true
-		}
-		s.creativeToolsCapabilities(w, r)
-	case "keyframes":
-		if r.Method != http.MethodPost {
-			previewError(w, http.StatusMethodNotAllowed, "method_not_allowed", "请求方法不支持")
-			return true
-		}
-		s.creativeToolsKeyframes(w, r, account.ID)
-	case "reframe":
-		if r.Method != http.MethodPost {
-			previewError(w, http.StatusMethodNotAllowed, "method_not_allowed", "请求方法不支持")
-			return true
-		}
-		s.creativeToolsReframe(w, r, account.ID)
-	case "transcribe":
-		if r.Method != http.MethodPost {
-			previewError(w, http.StatusMethodNotAllowed, "method_not_allowed", "请求方法不支持")
-			return true
-		}
-		s.creativeToolsTranscribe(w, r, account.ID)
-	case "script-breakdown":
-		if r.Method != http.MethodPost {
-			previewError(w, http.StatusMethodNotAllowed, "method_not_allowed", "请求方法不支持")
-			return true
-		}
-		s.creativeToolsScriptBreakdown(w, r, account.ID)
-	default:
-		previewError(w, http.StatusNotFound, "not_found", "接口不存在")
-	}
-	return true
-}
-
-func (s *Server) creativeToolsCapabilities(w http.ResponseWriter, r *http.Request) {
-	ffmpeg := false
-	if _, err := exec.LookPath("ffmpeg"); err == nil {
-		if _, err := exec.LookPath("ffprobe"); err == nil {
-			ffmpeg = true
-		}
-	}
-	visionConfigured := false
-	if _, err := s.resolveCanvasStage(r.Context(), "vision"); err == nil {
-		visionConfigured = true
-	} else if _, err := s.resolveCanvasStage(r.Context(), "general_text"); err == nil {
-		visionConfigured = true
-	}
-	asrCfg, asrSource, asrOK := s.resolveCreativeASRConfig(r.Context(), "")
-	asrModel := ""
-	if asrOK {
-		asrModel = strings.TrimSpace(asrCfg.Model)
-	}
-	mediaOK(w, map[string]any{
-		"ffmpeg":           ffmpeg,
-		"asrConfigured":    asrOK,
-		"asrModel":         asrModel,
-		"asrSource":        asrSource,
-		"visionConfigured": visionConfigured,
-	})
-}
 
 func decodeCreativeToolBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, creativeToolMaxBodyBytes)
@@ -739,10 +655,7 @@ func (s *Server) creativeToolsScriptBreakdown(w http.ResponseWriter, r *http.Req
 		maxFrames = creativeToolMaxBreakdownMax
 	}
 	ctx := r.Context()
-	resolved, err := s.resolveCanvasStage(ctx, "vision")
-	if err != nil {
-		resolved, err = s.resolveCanvasStage(ctx, "general_text")
-	}
+	resolved, err := s.resolveScriptBreakdownModel(ctx)
 	if err != nil {
 		previewError(w, http.StatusServiceUnavailable, "vision_not_configured", "视觉理解模型尚未配置或未验证")
 		return
@@ -831,36 +744,11 @@ func (s *Server) creativeToolsScriptBreakdown(w http.ResponseWriter, r *http.Req
 		parts = append(parts, map[string]any{"type": "text", "text": fmt.Sprintf("第 %d 帧", index+1)})
 		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": dataURL}})
 	}
-	messages := []any{
-		map[string]any{"role": "system", "content": "你是专业的短视频剧本拆解助手，只返回严格合法的 JSON。"},
-		map[string]any{"role": "user", "content": parts},
-	}
-	payload, err := json.Marshal(map[string]any{"model": resolved.Model, "messages": messages, "stream": false})
-	if err != nil {
-		previewError(w, http.StatusInternalServerError, "invalid_request", "拆解请求组装失败")
+	content, ok := s.creativeToolChat(w, ctx, resolved, "你是专业的短视频剧本拆解助手，只返回严格合法的 JSON。", parts)
+	if !ok {
 		return
 	}
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	target := strings.TrimRight(resolved.Endpoint, "/") + "/chat/completions"
-	if err := s.canvasRequestJSON(ctx, http.MethodPost, target, resolved.Secret, "application/json", bytes.NewReader(payload), creativeToolMaxModelResponse, &out); err != nil {
-		if ctx.Err() != nil {
-			previewError(w, http.StatusRequestTimeout, "request_cancelled", "请求已取消")
-			return
-		}
-		previewError(w, http.StatusBadGateway, "model_request_failed", err.Error())
-		return
-	}
-	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
-		previewError(w, http.StatusBadGateway, "model_response_invalid", "模型返回内容为空")
-		return
-	}
-	breakdown := parseCreativeBreakdownContent(out.Choices[0].Message.Content)
+	breakdown := parseCreativeBreakdownContent(content)
 	scenes, _ := breakdown["scenes"].([]map[string]any)
 	for index, scene := range scenes {
 		sceneIndex, _ := scene["index"].(int)

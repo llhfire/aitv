@@ -5,6 +5,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"infinite-canvas/backend/internal/cut"
 )
 
 // Compile turns a timeline snapshot into a versioned semantic render plan.
@@ -369,17 +371,10 @@ func validateSourceTiming(clip Clip, source SourceMeta, sourcesProvided bool) er
 	if !sourcesProvided || source.DurationMs <= 0 || clip.Kind == KindImage {
 		return nil
 	}
-	if clip.SourceStartMs+RequiredSourceDurationMs(clip.DurationMs, clip.Speed) > source.DurationMs+DurationToleranceMs {
+	if clip.SourceStartMs+cut.SourceDuration(clip.DurationMs, clip.Speed) > source.DurationMs+DurationToleranceMs {
 		return fmt.Errorf("%w：%s", ErrInsufficientDuration, clipLabel(clip))
 	}
 	return nil
-}
-
-func EffectiveSpeed(speed float64) float64 {
-	if speed == 0 {
-		return 1
-	}
-	return speed
 }
 
 func planSpeedField(speed float64) float64 {
@@ -387,14 +382,6 @@ func planSpeedField(speed float64) float64 {
 		return 0
 	}
 	return speed
-}
-
-func RequiredSourceDurationMs(durationMs int64, speed float64) int64 {
-	s := EffectiveSpeed(speed)
-	if math.Abs(s-1) < 1e-6 {
-		return durationMs
-	}
-	return int64(math.Round(float64(durationMs) * s))
 }
 
 func normalizeClipSpeed(clip Clip) (float64, error) {

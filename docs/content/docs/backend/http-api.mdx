@@ -34,11 +34,49 @@ title: 本地 HTTP API
 
 `GET /api/creative-history/tasks/{id}/detail` 读取当前账号的历史错误和日志；服务端返回经过安全过滤的内容，不返回日志载荷、密文或上游标识。无法确定归属的源日志不会关联到账号。
 
-参考广告的 `referenceMode` 可选 `edit`（编辑原片）或 `reference`（参考视频生成新片），未提供时沿用编辑原片行为。新片模式在 `referenceVideos` 中指定 1–5 个所属账号的视频素材 ID，可附最多 4 张图片素材，`duration` 是 4–180 的整数秒或 `-1`（由模型决定），`ratio` 指定新片画幅。`productNote` 描述要参考的内容和新片要求。服务端验证素材归属及视频文件，按一个视频生成步骤报价，并为模型请求生成短期素材地址；调用方不能直接指定模型或上游地址。新片时长超过 30 秒时按每段不超过 15 秒均分为整秒分段（最多 12 段，如 31 秒分为 11/10/10），报价与执行步骤为 `reference-new-01..NN`（`video_generate`）加 `reference-merge`（`local_compose`）；单段新片仍为单个 `reference-new` 步骤。
+参考广告的 `referenceMode` 可选 `replica`（原片复刻）、`edit`（编辑原片）或 `reference`（参考视频生成新片），未提供时沿用编辑原片行为。新片模式在 `referenceVideos` 中指定 1–5 个所属账号的视频素材 ID，可附最多 4 张图片素材，`duration` 是 4–180 的整数秒或 `-1`（由模型决定），`ratio` 指定新片画幅。`productNote` 描述要参考的内容和新片要求。服务端验证素材归属及视频文件，按一个视频生成步骤报价，并为模型请求生成短期素材地址；调用方不能直接指定模型或上游地址。新片时长超过 30 秒时按每段不超过 15 秒均分为整秒分段（最多 12 段，如 31 秒分为 11/10/10），报价与执行步骤为 `reference-new-01..NN`（`video_generate`）加 `reference-merge`（`local_compose`）；单段新片仍为单个 `reference-new` 步骤。
 
-编辑原片模式要求 `referenceVideo`（所属账号的 1 个视频素材）、明确编辑指令（`productNote` 与 `extraNote` 合并后非空），可选 `avatarRef`/`productRefs`（合计最多 4 张参考图片）与 `audioRefs`（最多 4 段参考音频）；`newVoice` 等旧配音步骤仅在显式提供时继续计价。服务端会探测原视频真实时长、画幅比例与每段参考音频真实时长：原片需为 4–180 秒且比例属于 16:9、9:16、1:1、4:3、3:4、21:9；仅 1 条原视频、无参考图片/音频且不超过 15 秒时保留原始毫秒时长；超过 15 秒或带参考图片/音频时必须为整秒且不会自动取整；参考图片单张不超过 20 MiB（PNG/JPEG/WebP），参考音频单段不超过 10 MiB 且合计不超过 15 秒。编辑仅支持已绑定 `video_protocol=sub2api` 且模型为 Seedance 2.5 系列的 `video_edit` 阶段。
+**原片复刻（C 方案）**
 
-首次报价会先用已配置并验证的 `vision` 阶段视觉模型（OpenAI 兼容 `chat/completions`）对原片约每秒抽帧识别命中编辑目标的时间范围，命中区间按整秒向上取整，并在本地用 FFmpeg 检测镜头切换点（取整到整秒）后一并缓存到 `creative_edit_hit_plans`（`spans` 与 `shot_cuts`）；未命中任何目标画面时报价直接失败并返回「原视频中未识别到符合编辑需求的目标画面」。命中片段不足 4 秒时会向相邻片段扩展，重叠或相邻命中会合并。切分以画面镜头为依据：命中区间内的真实镜头切点作为分段边界，一镜到底的连续镜头保持完整（最多 30 秒，即编辑模型单次输入上限），单个连续镜头超过 30 秒时均分为不超过 30 秒的整秒段；多个短镜头片段会按切点合并为 4–30 秒的有效段，无法按镜头切点合法分组时回退为均衡整秒切分，最多 12 段（超过时回退为命中总范围均衡切分）。整片命中且只需一段时保持单个 `reference-edit` 步骤；否则报价与执行步骤为 `reference-edit-01..NN`（`video_edit`）加 `reference-merge`（`local_compose`），未命中区间不送上游编辑，合并时保留原片对应画面与原片音轨，最终总时长等于原片。每段独立计费，已完成段在重试或补跑时不重复扣费；显式 `newVoice` 时再追加 `reference-script` / `reference-voice` / `reference-lipsync`。
+在 `ad-reference` 的报价输入中传入 `referenceMode: "replica"`、一条 `referenceVideo` 和只有一张商品图的 `productRefs`，可用 `productNote`、`extraNote` 指定替换及保留范围。首次整片报价省略或留空 `productNote` 时，服务端会补上按新图替换主推商品包装的默认要求，保留用户补充限制。分析、报价和执行共用这份要求，试制和已有报价继续沿用原指令。补全后两栏合计不超过 10000 个 UTF-8 字节，商品图不超过 16 MiB。原片为 4 至 180 秒。保留原声和画幅，不接受额外配音、遮罩和客户端自定时间线。
+
+当整片新报价顶层返回 `supportsReplicaLimit: true`，且用户明确填写本次上限时，可以调用 `POST /api/oneclick/jobs/quotes/{id}/confirm-limited`，正文仅含非负整数 `maxCredits`。服务端在预留积分的事务内再次核对报价。零上限只允许零报价，超限返回 409，格式错误或试制返回 400。未获授权或报价超过上限时只展示报价，手动确认仍使用原 `/confirm`。提交结果未知时只核对原报价，禁止自动改走手动确认接口或创建新报价。
+
+报价与详情顶层的 `replicaShots` 按每秒 30 帧记录原片的半开区间 `[startFrame,endFrame)`。服务端在首次报价时锁定计划，确认、恢复和返工均使用同一版本。每个生成镜头有从 1 起算的 `index`。最多 12 个生成镜头。按已验证的后台阶段及其单次价格报价，`seconds` 表示送模秒数。
+
+| kind | 执行方式 |
+| --- | --- |
+| `pass` | 保留原片，不创建此段的生成步骤。 |
+| `still` | 最多 3 帧的短切，或通过全段静止检测的镜头。只生成并复核同场景图，由服务端按原时长保持。 |
+| `video` | 参考生成须全部同场景图合格，试制的编辑模式直接使用原镜头和商品图。每次 4 至 30 秒，过短时静止补尾，回填仅使用有效帧。 |
+
+`vision` 负责原片分析、镜头观察及参考图和视频复核。`general_text` 根据逐镜观察提炼约束，`image_edit` 编辑原片底图，`video_generate` 使用标准版参考视频能力，`local_compose` 按原时间线合成。生成淘汰或复核无法确认时，任务保留候选和 `reference-review-NN` 记录，停止正式合成。复核拒绝重复判定字段、多候选和明确截断的回答。后续批次失败会阻断通过，保留本次已验证批次的脱敏问题。明显字幕位移有程序检测，字幕字形、商品细节和口型仍依赖抽帧复核，不能据此断定逐帧同步。
+
+新建复刻可选 `replicaEnhanced: true`。报价时分析可见人物的口播证据。目标商品与清晰说话人同帧出现且有唇形变化证据时，动态镜头优先使用标准版视频编辑，按报价制作两张同场景关键帧并复核。证据不足时保留视频参考。参考生成按有效长度选择 2 张关键帧，超过 6 秒选择 3 张。每镜独立观察和提炼约束，额外图片按顺序使用 `-k02`、`-k03` 后缀。所有生成的关键帧均需复核。增强模式默认尝试分离居中的白字黑边字幕。竖屏视频宽度至少 480 像素且未检出黑边字幕时，也会检查整镜连续出现的浅投影小白字，仅在至少三句符合基线稳定和字形切换条件时分离。文字识别仅供核对，回填使用原字形与原时序。不能可靠识别的画面可能保留原字幕，复杂纹理仍需人工确认。
+
+从已有复刻任务试制时，报价输入只传 `referenceMode` 和 `replicaTrial`。来源由当前账号的 `sourceJobId` 或 `sourceQuoteId` 二选一指定。后者只允许未过期、未确认且已冻结镜头范围的整片复刻报价。试制另行报价，确认时只预留试制费用，不会确认原单。`replicaTrial` 还需包含 1 至 3 个互不重复的动态镜头 `shots`，每项包含原镜头 `index`、`mode`、`keyframes`、局部要求 `note` 和独立字幕开关 `captions`。参考生成使用 `reference` 和 2 或 3 张，直接视频编辑使用 `edit` 和 0 张。原片、商品图与镜头范围取自原任务，试制仅以当前镜头要求和可见包装为依据。试制计划按原片顺序重新编号，用 `sourceIndex` 标出原编号。其他区间保留原片。试制任务不能再作为试制来源。
+
+增强复刻对 4 至 12 秒的短片按每秒约 4 帧抽样，最多 48 帧。每个连续镜头分别推算商品入画与离画时刻，未采到的镜头保留原片。抽样边界是估计值。增强复刻会在常规切点之外检测较弱的画面变化，仅补入远离片段边缘和相邻变化的独立切点，以免把连续晃动拆成多个短镜头。
+
+增强动态镜头在有效时间内抽取原片关键帧，以持握或相对位置标记各件展示商品。交叉与遮挡后沿用同一编号，切镜后重新计数。`product_tracks` 历史记录给出原片时间、编号和所在区域。跟踪以关键帧为限。用户指定的内袋也可独立跟踪。商品图用于核对目标外观，容器开合、接触和出料方向以原片为准。图片和视频的全景对照与原分辨率商品局部对照都须通过。全景核对构图、人物、口型和字幕，局部按商品编号检查商标、印刷和颜色。商品图在对照栏中被缩小时，额外提供一张共用的高分辨率参考图（长边不超过 1600 像素）。遇到触边商品会补看完整画面。缺少目标证据时保留待核状态。人工确认图片不豁免视频检查。
+
+原始视频仍用 `resourceId` 表示，成功回填后另有 `captionedResourceId`，复核和合成使用回填版。视频复核失败仍保留两版供核对。
+
+详情的 `replicaAssets` 提供同场景图和视频的 `step`、`resourceId`、`versions`。失败后可用 `POST /api/oneclick/jobs/:id/resume` 提交 `{maxCredits}` 补跑缺失步骤。局部重做另传 `replicaStep` 与 `expectedResourceId`，采用历史版本时再传 `version`。当前候选缺失时仅可用空的 `expectedResourceId` 选择同镜头历史版本。分别使用服务端的 `resume.total`、`redoTotal`、`restoreTotal` 确认本次费用，包含下游缺失步骤。金额或当前素材变化会拒绝请求。更换图会使依赖该图的动态视频重新生成。取回已提交结果仍走 `/recover`。
+
+用户逐张核对并明确接受全部参考图后，可在补跑请求中同时传 `approvedImages` 与 `maxCredits`。前者按生成镜头编号和镜内关键帧顺序列出所有当前图片的素材 ID，包含定帧，跳过保留原片的段落。服务端校验归属、镜头、版本和可用状态，将 `image_approved` 写入该任务历史。此操作不能同时更换版本或重做镜头，已结算积分与本次补跑之和不能超过首次报价。人工确认仅对该版本的参考图生效，重新出图仍需复核，视频始终独立复核。
+
+编辑原片模式要求 `referenceVideo`（所属账号的 1 个视频素材）、明确编辑指令（`productNote` 与 `extraNote` 合并后非空），可选 `avatarRef`/`productRefs`（合计最多 4 张参考图片）与 `audioRefs`（最多 4 段参考音频）；`newVoice` 等旧配音步骤仅在显式提供时继续计价。服务端会探测原视频真实时长、画幅比例与每段参考音频真实时长：原片需为 4–180 秒且比例属于 16:9、9:16、1:1、4:3、3:4、21:9；命中片段编辑支持非整秒原片，送模片段按整秒扩展，超出原片的片尾补帧仅用作模型上下文；参考图片单张不超过 20 MiB（PNG/JPEG/WebP），参考音频单段不超过 10 MiB 且合计不超过 15 秒。编辑仅支持已绑定 `video_protocol=sub2api` 且模型为 Seedance 2.5 系列的 `video_edit` 阶段。
+
+首次报价会先用已配置并验证的 `vision` 阶段视觉模型（OpenAI 兼容 `chat/completions`）对原片约每秒抽帧识别命中编辑目标的时间范围，命中区间按整秒向上取整，并在本地用 FFmpeg 检测镜头切换点（每秒 30 帧的帧号）后一并缓存到 `creative_edit_hit_plans`（`spans` 与 `shot_cuts`）；未命中任何目标画面时报价直接失败并返回「原视频中未识别到符合编辑需求的目标画面」。命中片段不足 4 秒时会向相邻片段扩展，重叠或相邻命中会合并。切分以画面镜头为依据：命中区间内的真实镜头切点作为分段边界，一镜到底的连续镜头保持完整（最多 30 秒，即编辑模型单次输入上限），单个连续镜头超过 30 秒时均分为不超过 30 秒的整秒段；多个短镜头片段会按切点合并为 4–30 秒的有效段，无法按镜头切点合法分组时回退为均衡整秒切分，最多 12 段（超过时回退为命中总范围均衡切分）。整秒原片整片命中且只需一段时保持单个 `reference-edit` 步骤；否则报价与执行步骤为 `reference-edit-01..NN`（`video_edit`）加 `reference-merge`（`local_compose`），相邻输入整秒范围可重叠，送模前将窗口外首尾替换为本段首尾定帧、内部间隙填黑、非命中音频静音，输出以互不重叠的帧区间贴回原片，保留未命中画面和原片音轨，总时长对齐到原片最近一帧。每段独立计费，已完成段在重试或补跑时不重复扣费；显式 `newVoice` 时再追加 `reference-script` / `reference-voice` / `reference-lipsync`。
+
+可选 `editMask` 为所属账号的全长黑白遮罩视频 ID。白色区域允许替换，黑色区域保留原片。可同时提供 `editCorrection` 校正视频 ID。两者均需与原片在每秒 30 帧的时间线上等长并对齐，仅用于服务端局部合成，不作为生成模型参考素材。未提供遮罩时仅保护未命中时段，命中画面由模型编辑。
+
+合并前由 `vision` 对照片段内保留范围的首尾帧和中间抽帧，逐段检查构图、可见口型、字幕、商品与非目标区域。历史记录中的 `reference-review-NN` 使用段内相对时间。发现问题且提供了校正视频时，只取其遮罩内的画面再审一次。未通过或无法完成复核时，保留生成片段并停止合成，不自动重发视频生成。视觉抽查不验证音轨，合成时独立从原片取声，原始 AAC 直接复用。
+
+复核失败后，若仅剩 0 积分的 `reference-merge`，可向同一任务的 `POST /api/oneclick/jobs/:id/resume` 同时提交新的 `editMask` 和 `editCorrection` 素材 ID。服务器核验归属、时长、任务阶段及费用，保留原报价和已完成的生成步骤，直接在遮罩内使用新校正画面，逐段复核通过后合成。空请求体按常规补跑规则处理。
+
+编辑原片首次创建报价时，`POST /api/oneclick/jobs/quotes` 在 `quote`、`lines` 旁返回可选的 `editSegments` 数组。每项 `{ startSec, endSec }` 是经过短镜头扩展与分组后实际送去编辑的原片秒数区间，包含起点、不含终点。每批最多同时编辑 3 段。读取已有报价不重新分析素材，也不返回这个临时字段。
 
 编辑步骤通过同源异步任务接口 `POST /contents/generations/tasks` 提交：`model`、`omni_reference_task_type=edit`、`duration=-1`、`ratio=adaptive`、`resolution=720p`、`content` 数组（文本项；唯一原视频 `video_url` `reference_video`，可选 `image_url` `reference_image` / `audio_url` `reference_audio`）以及服务端派生的 `Idempotency-Key`。提交后保存上游任务 ID 作为步骤外部标识，轮询 `GET /contents/generations/tasks/{id}`，仅当 `status=succeeded`、`errors` 为空且 `content.video_url` 非空时下载并保存成片（支持分块传输的成片响应）；`failed`/`expired`/`cancelled` 按上游失败记录安全错误码，`queued`/`running` 继续轮询，网络异常、5xx 或响应异常进入结果待核对并保留预算预留，HTTP 4xx（408、429 除外）作为可退款明确失败并保留洗敏后的上游拒绝原因。恢复时按已有上游任务 ID 继续轮询而不重复提交付费请求；任务错误只显示服务端安全分类、安全状态码或错误码，不保存或展示上游正文、URL 与密钥。同一原视频最多成功编辑一次，需要继续修改应重新生成或另选原片。
 
@@ -130,20 +168,21 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 
 ### 创作工具箱（`/api/creative-tools/*`）
 
-需登录与工作区绑定；写请求校验 `Origin`；媒体处理任务全局并发上限 2，超限返回 `429 tool_busy`。`GET /api/creative-tools/capabilities` 返回 `{ ffmpeg, asrConfigured, asrModel, asrSource, visionConfigured }`。
+需登录与工作区绑定；写请求校验 `Origin`；媒体处理任务全局并发上限 2，超限返回 `429 tool_busy`。`GET /api/creative-tools/capabilities` 返回 `{ ffmpeg, asrConfigured, asrModel, asrSource, visionConfigured, scriptBreakdownConfigured }`。`visionConfigured` 只表示视觉阶段已配置且通过目录验证。`scriptBreakdownConfigured` 表示剧本拆解可找到视觉或备用通用文本模型，实际拆解仍要求模型支持图片输入。
 
 | 端点 | 请求与结果 |
 | --- | --- |
 | `POST /api/creative-tools/keyframes` | 请求 `{ resourceId, mode, maxFrames, threshold, intervalSeconds }`；`mode` 为 `scene`（默认）或 `interval`。返回 `{ source: { width, height, durationMs }, frames: [{ index, resourceId, url, storageKey, width, height, bytes }] }` |
 | `POST /api/creative-tools/reframe` | 请求 `{ resourceId, ratio, fit }`；`ratio` ∈ `9:16` / `16:9` / `1:1` / `3:4` / `4:3`；`fit` ∈ `pad_blur` / `crop`（默认） / `pad_black`。返回 `{ resourceId, url, storageKey, width, height, durationMs, bytes }` |
 | `POST /api/creative-tools/transcribe` | 请求 `{ resourceId, language }`；优先使用阶段绑定 `voice_transcribe` 模型，回退环境配置。返回 `{ text, language, durationSeconds, srt, segments }` |
+| `POST /api/creative-tools/reference-prompt` | 请求 `{ referenceVideo, productRefs, productNote, extraNote }`，原片和最多 4 张参考图须属于当前账号，两栏合并后非空且不超过 12000 字节。依次使用已验证的 `vision` 和 `general_text` 分析画面并生成建议。返回 `{ productNote, extraNote }`，不创建报价或视频任务。 |
 | `POST /api/creative-tools/script-breakdown` | 请求 `{ resourceId, style, maxFrames }`（最多 12 帧，默认 6）；优先视觉阶段模型，回退通用文本。返回 `{ title, summary, hook, characters, scenes, transcript, frames }` |
 
 错误原因：`404 resource_not_found`（素材不存在或无权访问）、`400 invalid_media`（媒体类型不符）、`408 request_cancelled`（取消或超时）、`503 tool_unavailable`（FFmpeg 工具不可用）、`503 asr_not_configured` / `vision_not_configured`（模型未配置）、`400 invalid_params`、`429 tool_busy`。
 
 ### 达人带货（`/api/commerce/*`，18 个端点）
 
-需登录、工作区绑定与写请求同源校验；项目按 owner 隔离，所有成功操作返回项目 DTO（或列表/能力对象）。能力探测 `GET /api/commerce/capabilities` 返回 `{ tikhubConfigured, justoneConfigured, asrConfigured, asrModel, ffmpeg, visionConfigured, videoModelConfigured, imageModelConfigured }`。
+需登录、工作区绑定与写请求同源校验；项目按 owner 隔离，所有成功操作返回项目 DTO（或列表/能力对象）。能力探测 `GET /api/commerce/capabilities` 返回 `{ tikhubConfigured, justoneConfigured, asrConfigured, asrModel, ffmpeg, visionConfigured, videoModelConfigured, imageModelConfigured }`。这里的 `visionConfigured` 只检查视觉阶段，通用文本模型不能替代参考广告原片编辑所需的视觉阶段。
 
 | 序号 | 方法与路径 | 请求 / 说明 |
 | --- | --- | --- |
@@ -153,9 +192,9 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 | 4 | `GET /api/commerce/projects/:id` | 项目 DTO |
 | 5 | `PUT /api/commerce/projects/:id` | 局部更新字段白名单：`title`、`status`、`shareText`、`goods`、`productId`、`feishuUrl`、`briefText`、`profile`、`scriptPlan`、`selectedVersionId`、`storyboard`、`rawVideoIds`、`edl`；显式 `null` 清空 |
 | 6 | `DELETE /api/commerce/projects/:id` | 返回 `{ deleted: true }` |
-| 7 | `POST /api/commerce/projects/:id/parse-goods` | `{ shareText }`；解析抖音分享链接或商品 ID，命中 `commerce_goods_cache` 24 小时缓存或调用 TikHub / JustOneAPI（外部集成未配置 `503 external_config_missing`），并导入商品图片为本地素材；失败 `400 invalid_share_text`、`404 goods_not_found`、`502 goods_fetch_failed`、`504 goods_fetch_timeout` |
+| 7 | `POST /api/commerce/projects/:id/parse-goods` | 接收 `{ shareText }`，优先读取 24 小时商品缓存，未命中时按下方规则查询。解析成功后尝试导入商品图片，并将分享文案、商品 ID、详情和已导入的图片资源 ID 保存到项目。重新打开直接读取项目记录，不受查询缓存过期影响 |
 | 8 | `POST /api/commerce/projects/:id/fetch-feishu` | `{ url }`；抓取公开飞书文档正文写入 `briefText`；错误 `400 invalid_feishu_url`、`422 feishu_auth_required`、`502 feishu_fetch_failed`、`504 feishu_fetch_timeout` |
-| 9 | `POST /api/commerce/projects/:id/generate-plan` | `{ extraRequirements }`；AI 生成 `briefDigest` 商品 Brief 提炼、文档摘要 `summary`、一段式口播稿 `oralScript`、5 条发布文案 `publishCopies`、必带/可选话题 `topics`、拍摄准备与合规提示，以及 3 套自适应差异化方向脚本（美妆护肤默认机制/养肤/遮瑕，其他类目按商品属性生成）；每套脚本含 `oralScript`、`shots`（段落 `section`、槽位类型 `slotType`、`aiStyle`/`aiPrompt`、证书位置 `certificateNote`）、时间轴槽位 `videoSlots` 与 AI 元素植入 `aiInsertions`；未解析商品 `400 goods_required`，文本模型未配置 `503 model_not_configured`，超时 `504 plan_generation_timeout`，失败 `502 plan_generation_failed` |
+| 9 | `POST /api/commerce/projects/:id/generate-plan` | `{ extraRequirements }`；AI 生成 `briefDigest` 商品 Brief 提炼、文档摘要 `summary`、一段式口播稿 `oralScript`、5 条发布文案 `publishCopies`、必带/可选话题 `topics`、拍摄准备与合规提示，以及 3 套自适应差异化方向脚本（美妆护肤默认机制/养肤/遮瑕，其他类目按商品属性生成）；每套脚本含 `oralScript`、`shots`（段落 `section`、槽位类型 `slotType`、`aiStyle`/`aiPrompt`、证书位置 `certificateNote`）、时间轴槽位 `videoSlots` 与 AI 元素植入 `aiInsertions`；项目需已有商品信息，或已保存非空 `briefText`、`profile.productName`、`profile.coreSellingPoints` 中任一项。资料缺失时返回 `400 goods_required`，仅提供补充要求无效，文本模型未配置 `503 model_not_configured`，超时 `504 plan_generation_timeout`，失败 `502 plan_generation_failed` |
 | 10 | `POST /api/commerce/projects/:id/select-version` | `{ versionId }`；选定脚本版本并生成分镜；不存在 `404 version_not_found` |
 | 11 | `PUT /api/commerce/projects/:id/storyboard` | `{ storyboard: []StoryboardShot }`；保存分镜（四段式镜头、槽位类型、AI 钩子建议、候选素材与选中素材） |
 | 12 | `POST /api/commerce/projects/:id/suggest-hooks` | `{ shotId }`；生成 AI 风格化钩子候选；无分镜 `400 storyboard_missing`，镜头不存在 `404 shot_not_found`，超时 `504 hook_generation_timeout`，失败 `502 hook_generation_failed` |
@@ -165,6 +204,13 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 | 16 | `PUT /api/commerce/projects/:id/edl` | `{ edl }`；保存剪辑决策表（`aspectRatio`、`targetFps`、`removedSegments`、`items`、`subtitles`） |
 | 17 | `POST /api/commerce/projects/:id/render` | `{ hookCandidateIds, variantLabel }`；一键或批量换钩子成片，最多同时 5 个钩子变体（超限 `400 too_many_variants`）；EDL 为空 `400 edl_empty`，钩子不存在 `400 hook_candidate_not_found`，钩子未生成完成 `400 hook_candidate_not_ready`。渲染成功后成片记录追加到项目 `outputs` |
 | 18 | `POST` / `DELETE /api/commerce/projects/:id/share` | 生成或撤销项目只读分享令牌并返回项目 DTO（含 `shareToken`）；写操作保持登录、工作区绑定与同源校验 |
+
+**抖音商品查询规则**
+
+- 商品 ID、商品链接、能从跳转地址提取商品 ID 的商城短链只需配置 JustOneAPI（`justoneConfigured`）。短链可包含在分享文案中。
+- 仅视频、笔记及明确跳转到这两类内容的短链需要额外配置 TikHub（`tikhubConfigured`），先读取挂车商品 ID，再查 JustOneAPI。
+- 无法识别输入返回 `400 invalid_share_text`。识别出短链但无法确定跳转目标时返回 `400 goods_resolve_failed`，请重新分享或输入商品 ID。视频未挂载商品返回 `404 goods_not_found`。
+- 缺少所需凭据返回 `503 external_config_missing`。其他失败包括 `408 request_cancelled`、`429 goods_rate_limited`、`503 goods_auth_failed`、`503 goods_quota_exhausted`、`502 goods_fetch_failed` 和 `504 goods_fetch_timeout`。详情查询超时后应先核对调用记录，避免重复计费。
 
 项目不存在或不属于当前账号统一返回 `404 not_found`；参数无效 `400 invalid_params`；存储失败 `500 commerce_store_failed`。
 
@@ -258,6 +304,14 @@ Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由�
 - 对 `/api/web/model-config` 的非 `GET` / `HEAD` 写请求一律返回 HTTP `403`，`reason: "managed_models_only"`，`msg` 为「模型渠道由平台运营统一配置，前台仅支持选择已上架模型」。
 - 任意方法访问 `/api/ai/custom` 及 `/api/ai/custom/*`（旧自定义渠道转发入口）统一返回 HTTP `403 managed_models_only`；跨站请求优先返回 `403 origin_forbidden`。
 - 因此前台页面、任务请求与浏览器存储均不持有模型渠道凭据；模型能力、协议适配与凭据只存在于服务端 `creative_model_channels` / `creative_stage_models` / `creative_model_catalog` 与加密密钥目录内，任务执行由服务端按目录解析模型与渠道。
+
+### 剪辑清单与字幕时间
+
+达人项目的剪辑清单（EDL）用毫秒表示时间，包含起点、不包含终点。视频片段的 `startMs` 和 `endMs` 在原片上取材。图片从零开始，`endMs` 为展示时长。成片按启用顺序排列，视频播放时长为取材时长除以 `speed` 后四舍五入到毫秒。画中画沿用所属片段的成片区间。
+
+识别结果可写入 `items[].sourceSubtitles`，时间相对于对应原片。只要有片段绑定了原片字幕，保存和导出时就从这些字幕重建成片轨道 `subtitles`。先裁到取材区间，再按倍速换算并加上前面启用片段的总时长。停用片段保留原片字幕，重新启用时恢复。没有片段绑定字幕时，直接使用手写的成片轨道。渲染时如果取材终点超过实际片长，后续字幕按实际取材时长定位。
+
+前端使用 `lib/timeline/source-window.ts` 和 `pages/creative/commerce-edl.ts` 处理时间换算与清单组装，服务端使用 `internal/cut` 处理时间换算、`internal/mediatools` 处理媒体滤镜。两端共同验证 `fixtures/editing/source-cues.json`，各入口负责选择素材和镜头顺序。
 
 ## 合同规则
 

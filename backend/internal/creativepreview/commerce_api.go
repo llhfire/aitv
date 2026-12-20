@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -349,12 +350,8 @@ func (s *Server) commerceCapabilities(w http.ResponseWriter, r *http.Request) {
 			ffmpeg = true
 		}
 	}
-	vision := false
-	if _, err := s.resolveCanvasStage(ctx, "vision"); err == nil {
-		vision = true
-	} else if _, err := s.resolveCanvasStage(ctx, "general_text"); err == nil {
-		vision = true
-	}
+	_, visionErr := s.resolveCanvasStage(ctx, "vision")
+	vision := visionErr == nil
 	video := false
 	if _, err := s.resolveCanvasStage(ctx, "video_generate"); err == nil {
 		video = true
@@ -678,55 +675,71 @@ func commerceGoodsCacheKey(shareText string) string {
 	return "goods:" + hex.EncodeToString(sum[:])
 }
 
+type commerceConfigError struct {
+	service string
+	cause   error
+}
+
+func (e *commerceConfigError) Error() string { return e.service + " 配置不可用" }
+func (e *commerceConfigError) Unwrap() error { return e.cause }
+
 func (s *Server) fetchCommerceGoods(ctx context.Context, w http.ResponseWriter, shareText string) (commerce.GoodsInfo, bool) {
 	if s.store == nil {
 		previewError(w, http.StatusServiceUnavailable, "external_config_unavailable", "外部数据接口配置暂不可用")
 		return commerce.GoodsInfo{}, false
 	}
-	tikhub, err := s.store.ResolveExternalConfig(ctx, s.modelKeyDir, "tikhub")
-	if err != nil {
-		if errors.Is(err, creativestudio.ErrExternalConfigMissing) {
-			previewError(w, http.StatusServiceUnavailable, "external_config_missing", "外部数据接口未配置，请管理员前往 /admin/models 配置 TikHub 与 JustOneAPI 密钥")
-		} else {
-			previewError(w, http.StatusInternalServerError, "external_config_unavailable", "外部数据接口配置读取失败")
-		}
-		return commerce.GoodsInfo{}, false
-	}
 	justone, err := s.store.ResolveExternalConfig(ctx, s.modelKeyDir, "justone")
 	if err != nil {
-		if errors.Is(err, creativestudio.ErrExternalConfigMissing) {
-			previewError(w, http.StatusServiceUnavailable, "external_config_missing", "外部数据接口未配置，请管理员前往 /admin/models 配置 TikHub 与 JustOneAPI 密钥")
-		} else {
-			previewError(w, http.StatusInternalServerError, "external_config_unavailable", "外部数据接口配置读取失败")
-		}
+		writeCommerceGoodsError(w, &commerceConfigError{"商品详情所需的 JustOneAPI", err})
 		return commerce.GoodsInfo{}, false
 	}
 	client := commerce.NewDouyinGoodsClient(s.commerceHTTPClient)
-	client.TikHubBase = tikhub.Endpoint
 	client.JustOneBase = justone.Endpoint
-	client.TikHubToken = tikhub.Token
 	client.JustOneToken = justone.Token
+	client.ResolveTikHub = func(ctx context.Context) (string, string, error) {
+		cfg, err := s.store.ResolveExternalConfig(ctx, s.modelKeyDir, "tikhub")
+		if err != nil {
+			return "", "", &commerceConfigError{"视频挂车解析所需的 TikHub", err}
+		}
+		return cfg.Endpoint, cfg.Token, nil
+	}
 	goods, err := client.FetchGoods(ctx, shareText)
 	if err != nil {
-		switch {
-		case errors.Is(err, commerce.ErrShareInputInvalid):
-			previewError(w, http.StatusBadRequest, "invalid_share_text", "未识别到有效的抖音分享链接或商品 ID")
-		case errors.Is(err, commerce.ErrDouyinGoodsNotFound):
-			previewError(w, http.StatusNotFound, "goods_not_found", "该视频未挂载购物车商品")
-		case errors.Is(err, context.Canceled):
-			previewError(w, http.StatusRequestTimeout, "request_cancelled", "请求已取消")
-		case errors.Is(err, context.DeadlineExceeded):
-			previewError(w, http.StatusGatewayTimeout, "goods_fetch_timeout", "商品信息解析超时，请稍后重试")
-		case errors.Is(err, commerce.ErrDouyinAuth):
-			previewError(w, http.StatusServiceUnavailable, "goods_auth_failed", "商品数据接口授权失败，请管理员前往 /admin/models 检查 JustOneAPI 密钥与权限")
-		case errors.Is(err, commerce.ErrDouyinQuota):
-			previewError(w, http.StatusServiceUnavailable, "goods_quota_exhausted", "商品数据接口额度不足，请联系管理员检查 JustOneAPI 余额或预算")
-		case errors.Is(err, commerce.ErrDouyinRateLimit):
-			previewError(w, http.StatusTooManyRequests, "goods_rate_limited", "商品数据接口请求过于频繁，请稍后重试")
-		default:
-			previewError(w, http.StatusBadGateway, "goods_fetch_failed", "商品信息解析失败，请稍后重试或检查外部数据接口配置")
-		}
+		writeCommerceGoodsError(w, err)
 		return commerce.GoodsInfo{}, false
 	}
 	return normalizeCommerceGoods(goods), true
+}
+
+func writeCommerceGoodsError(w http.ResponseWriter, err error) {
+	if errors.Is(err, commerce.ErrDouyinUpstream) || errors.Is(err, context.DeadlineExceeded) {
+		log.Printf("commerce parse-goods: %v", err)
+	}
+	var config *commerceConfigError
+	switch {
+	case errors.Is(err, context.Canceled):
+		previewError(w, http.StatusRequestTimeout, "request_cancelled", "请求已取消")
+	case errors.Is(err, context.DeadlineExceeded):
+		previewError(w, http.StatusGatewayTimeout, "goods_fetch_timeout", "商品信息解析超时，请稍后重试")
+	case errors.As(err, &config):
+		if errors.Is(err, creativestudio.ErrExternalConfigMissing) {
+			previewError(w, http.StatusServiceUnavailable, "external_config_missing", "请管理员前往 /admin/models 配置"+config.service+" 密钥")
+		} else {
+			previewError(w, http.StatusInternalServerError, "external_config_unavailable", "外部数据接口配置读取失败")
+		}
+	case errors.Is(err, commerce.ErrShareInputInvalid):
+		previewError(w, http.StatusBadRequest, "invalid_share_text", "未识别到有效的抖音分享链接或商品 ID")
+	case errors.Is(err, commerce.ErrDouyinResolve):
+		previewError(w, http.StatusBadRequest, "goods_resolve_failed", "无法从短链识别商品，请重新分享抖音商城商品或直接输入商品 ID")
+	case errors.Is(err, commerce.ErrDouyinGoodsNotFound):
+		previewError(w, http.StatusNotFound, "goods_not_found", "该视频未挂载购物车商品")
+	case errors.Is(err, commerce.ErrDouyinAuth):
+		previewError(w, http.StatusServiceUnavailable, "goods_auth_failed", "商品数据接口拒绝访问，请联系管理员检查接口授权与权限")
+	case errors.Is(err, commerce.ErrDouyinQuota):
+		previewError(w, http.StatusServiceUnavailable, "goods_quota_exhausted", "商品数据接口额度不足，请联系管理员检查 JustOneAPI 余额或预算")
+	case errors.Is(err, commerce.ErrDouyinRateLimit):
+		previewError(w, http.StatusTooManyRequests, "goods_rate_limited", "商品数据接口请求过于频繁，请稍后重试")
+	default:
+		previewError(w, http.StatusBadGateway, "goods_fetch_failed", "暂时无法获取商品信息，请稍后重试或手动填写商品资料")
+	}
 }

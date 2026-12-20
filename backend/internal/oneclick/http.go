@@ -20,9 +20,31 @@ func quoteLinesQuery(tx *gorm.DB, quoteID string) *gorm.DB {
 	return tx.Model(&BudgetLine{}).Where("quote_id = ?", quoteID).Order("quote_id ASC, name ASC")
 }
 
+func writeQuote(w http.ResponseWriter, quote *BudgetQuote, lines []BudgetLine) {
+	response := map[string]any{"quote": quote, "lines": lines}
+	if len(quote.EditSegments) > 0 {
+		response["editSegments"] = quote.EditSegments
+	}
+	if shots := replicaShotsFromInput(quote.Input); len(shots) != 0 {
+		response["replicaShots"] = shots
+		if quote.Status == "offered" && quote.JobID == "" && quote.supportsReplicaLimit() {
+			response["supportsReplicaLimit"] = true
+		}
+	}
+	writeJSON(w, response)
+}
+
 type Authenticate func(*http.Request) (string, error)
 type Availability func(context.Context, string) error
 type QuoteAvailability func(context.Context, string, string) error
+
+func writeReplicaLimitError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errReplicaLimit) {
+		http.Error(w, errReplicaLimit.Error(), http.StatusConflict)
+		return
+	}
+	http.Error(w, "仅整片复刻报价支持设置积分上限", http.StatusBadRequest)
+}
 
 // HTTPHandler is an optional adapter; callers provide the authenticated
 // session owner, an optional shared BudgetService (so quoting, quote checks
@@ -147,7 +169,7 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 				http.Error(w, "报价暂不可用", http.StatusInternalServerError)
 				return
 			}
-			writeJSON(w, map[string]any{"quote": offer, "lines": lines})
+			writeQuote(w, &offer, lines)
 			return
 		}
 		if strings.HasSuffix(path, "/recover") && r.Method == http.MethodPost {
@@ -197,7 +219,27 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 				http.Error(w, "制作服务暂不可用", http.StatusServiceUnavailable)
 				return
 			}
-			resumed, err := budget.Resume(r.Context(), owner, job.ID)
+			var revision *editLayers
+			var take *replicaRevision
+			if len(replicaShotsFromInput(job.Input)) > 0 {
+				take, err = readReplicaRevision(r.Body)
+				if err != nil {
+					http.Error(w, "请核对目标版本和本次确认的积分", http.StatusBadRequest)
+					return
+				}
+			} else {
+				revision, err = readRevision(r.Body)
+			}
+			if err != nil {
+				http.Error(w, "校正需要同时提供遮罩和校正视频", http.StatusBadRequest)
+				return
+			}
+			var resumed *Job
+			if take != nil {
+				resumed, err = budget.resume(r.Context(), owner, job.ID, nil, take)
+			} else {
+				resumed, err = budget.Resume(r.Context(), owner, job.ID, revision)
+			}
 			if err != nil {
 				var validation *sub2APIVideoValidationError
 				switch {
@@ -243,13 +285,22 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 			}
 			if strings.HasPrefix(path, "/quotes/") {
 				parts := strings.Split(strings.TrimPrefix(path, "/quotes/"), "/")
-				if len(parts) != 2 || parts[1] != "confirm" || !identity.MatchString(parts[0]) {
+				if len(parts) != 2 || (parts[1] != "confirm" && parts[1] != "confirm-limited") || !identity.MatchString(parts[0]) {
 					http.NotFound(w, r)
 					return
 				}
 				var offer BudgetQuote
 				if err := q.db.WithContext(r.Context()).Where("id = ? AND owner = ?", parts[0], owner).Take(&offer).Error; err != nil {
 					http.NotFound(w, r)
+					return
+				}
+				limit, err := readReplicaLimit(http.MaxBytesReader(w, r.Body, 256))
+				if err != nil || (parts[1] == "confirm-limited") != (limit != nil) {
+					http.Error(w, "请提供有效的整片复刻积分上限", http.StatusBadRequest)
+					return
+				}
+				if err := offer.checkReplicaLimit(limit); err != nil {
+					writeReplicaLimitError(w, err)
 					return
 				}
 				if offer.Status == "reserved" || offer.Status == "settled" {
@@ -271,9 +322,16 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 					http.Error(w, "报价对应的制作服务暂不可用", http.StatusServiceUnavailable)
 					return
 				}
-				job, err := budget.Confirm(r.Context(), owner, offer.ID)
+				var job *Job
+				if limit == nil {
+					job, err = budget.Confirm(r.Context(), owner, offer.ID)
+				} else {
+					job, err = budget.confirmWithLimit(r.Context(), owner, offer.ID, limit)
+				}
 				if err != nil {
 					switch {
+					case errors.Is(err, errReplicaLimit), limit != nil && errors.Is(err, ErrInvalid):
+						writeReplicaLimitError(w, err)
 					case errors.Is(err, ErrTooManyActive):
 						w.Header().Set("Retry-After", "30")
 						http.Error(w, "当前账号排队或制作中的任务过多，请稍后再试", http.StatusTooManyRequests)
@@ -328,7 +386,7 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 				return
 			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			writeJSON(w, map[string]any{"quote": quote, "lines": lines})
+			writeQuote(w, quote, lines)
 			return
 		}
 		if strings.HasPrefix(path, "/") && r.Method == http.MethodGet {
@@ -371,7 +429,17 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 				}
 			}
 			views := buildJobViews(r.Context(), q, owner, []Job{*job})
+			shots := replicaShotsFromInput(job.Input)
+			candidates := []replicaAsset{}
+			if len(shots) > 0 && budget != nil {
+				candidates, err = budget.replicaAssets(r.Context(), job, shots)
+				if err != nil {
+					http.Error(w, "无法加载镜头版本", http.StatusInternalServerError)
+					return
+				}
+			}
 			writeJSON(w, map[string]any{
+				"replicaShots": shots, "replicaAssets": candidates,
 				"job":          views[0],
 				"result":       result,
 				"inputSummary": safeInputSummary(job.Kind, job.Input),
@@ -391,6 +459,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 // complete typed request and every generated resource before each stage.
 func inputReferences(raw json.RawMessage) ([]string, error) {
 	var v struct {
+		editLayers
 		ProductRefs     []string      `json:"productRefs"`
 		AvatarRef       string        `json:"avatarRef"`
 		ExistingImage   string        `json:"existingImage"`
@@ -405,7 +474,7 @@ func inputReferences(raw json.RawMessage) ([]string, error) {
 	refs := append([]string{}, v.ProductRefs...)
 	refs = append(refs, v.ReferenceVideos...)
 	refs = append(refs, v.AudioRefs...)
-	for _, x := range []string{v.AvatarRef, v.ExistingImage, v.ReferenceVideo, v.Existing.Scene} {
+	for _, x := range []string{v.Mask, v.Correction, v.AvatarRef, v.ExistingImage, v.ReferenceVideo, v.Existing.Scene} {
 		if x != "" {
 			refs = append(refs, x)
 		}

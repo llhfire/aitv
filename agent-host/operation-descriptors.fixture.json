@@ -2083,6 +2083,33 @@
             "clips": {
               "items": {
                 "properties": {
+                  "directMedia": {
+                    "description": "仅时间线作用域的直连媒体；storageKey 必须为 resource:\u003cresourceId\u003e，assetId 必须关联当前工作区自有素材",
+                    "properties": {
+                      "assetId": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "video",
+                          "audio",
+                          "image"
+                        ],
+                        "type": "string"
+                      },
+                      "storageKey": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "storageKey"
+                    ],
+                    "type": "object"
+                  },
                   "durationMs": {
                     "type": "integer"
                   },

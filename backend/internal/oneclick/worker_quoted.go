@@ -97,7 +97,16 @@ func (w *Worker) CheckQuote(ctx context.Context, owner, quoteID string) error {
 	if quote.Status == "offered" && len(lines) != len(plan.Lines) {
 		return ErrConflict
 	}
-	if plan.HitMode && !hitPlanWholeVideo(plan) {
+	if plan.Mode == "replica" {
+		vision, err := w.Executor.Models.Resolve(ctx, "vision")
+		if err != nil || vision.Model == "" || vision.Version < 1 {
+			return ErrInvalid
+		}
+	}
+	if err := w.Executor.checkEditTools(plan); err != nil {
+		return err
+	}
+	if plan.HitMode && plan.Mode != "replica" && !hitPlanWholeVideo(plan) {
 		if _, ok := w.Executor.Composer.(EditRangeSplitter); !ok {
 			return ErrInvalid
 		}
@@ -144,11 +153,26 @@ func (w *Worker) CheckQuote(ctx context.Context, owner, quoteID string) error {
 		if !ok {
 			continue
 		}
+		if plan.Mode == "replica" && quote.Status == "reserved" && (line.Status == "committed" || line.Status == "refunded") {
+			// Completed stages do not use the current provider configuration.
+			status := "ready"
+			if line.Status == "refunded" {
+				status = "failed"
+			}
+			var existing Step
+			if err := w.Executor.Queue.db.WithContext(ctx).Where("owner=? AND job_id=? AND name=? AND status=? AND amount=?", quote.Owner, quote.JobID, line.Name, status, line.Price).Take(&existing).Error; err != nil {
+				return ErrConflict
+			}
+			if step.stage != "local_compose" && (existing.Model != line.Model || existing.ModelVersion != line.ModelVersion) {
+				return ErrConflict
+			}
+			continue
+		}
 		if step.stage == "local_compose" {
 			if w.Executor.Composer == nil {
 				return ErrInvalid
 			}
-			if step.name == "reference-merge" {
+			if step.name == "reference-merge" && plan.Mode != "replica" {
 				if _, ok := w.Executor.Composer.(ReferenceComposer); !ok {
 					return ErrInvalid
 				}

@@ -158,11 +158,25 @@ func (e *Executor) runReferenceEditHits(ctx context.Context, job *Job, plan vide
 		refs = append(refs, audios...)
 		return refs
 	}
+	if err := e.checkEditTools(plan); err != nil {
+		return "", &definiteFailureError{message: "本次编辑需要可用的时间线和复核服务"}
+	}
+	images := buildRefs(video)[1:]
+	images = images[:len(images)-len(audios)]
 	if hitPlanWholeVideo(plan) {
-		note := hitEditSegmentNote(0, 1, 0, plan.TotalSeconds)
-		final, err := e.stageSource(ctx, job, "reference-edit", "video_edit", segmentPrompt(basePrompt, note), buildRefs(video), 0, "", "", "")
+		final, err := e.stageSource(ctx, job, "reference-edit", "video_edit", plan.hitEditPrompt(basePrompt, 0), buildRefs(video), 0, "", "", "")
 		if err != nil {
 			return "", err
+		}
+		if e.EditReviewer != nil {
+			ids := []string{final}
+			if err = e.reviewEdits(ctx, job, plan, []string{video}, ids, images, basePrompt); err != nil {
+				return "", err
+			}
+			final, err = e.Composer.(TimelineComposer).ComposeEditedTimeline(ctx, job.Owner, job.ID, video, plan.TotalSeconds, []EditedTimelineClip{{EndSec: plan.TotalSeconds, Windows: plan.EditWindows[0], ResourceID: ids[0]}})
+			if err != nil {
+				return "", &definiteFailureError{message: "原片音画合成失败，已保留生成片段"}
+			}
 		}
 		if newVoice {
 			return e.applyReferenceVoice(ctx, job, final, products, avatar, voiceText, productNote, extraNote, plan.TotalSeconds)
@@ -178,21 +192,25 @@ func (e *Executor) runReferenceEditHits(ctx context.Context, job *Job, plan vide
 		return "", &definiteFailureError{message: "当前服务暂不支持原视频时间线合成"}
 	}
 	segments := plan.EditSegments
-	segIDs, err := splitter.SplitEditRanges(ctx, job.Owner, job.ID, video, segments)
+	segIDs, err := splitter.SplitEditWindows(ctx, job.Owner, job.ID, video, segments, plan.EditWindows)
 	if err != nil || len(segIDs) != len(segments) {
 		return "", &definiteFailureError{message: "原视频命中片段切分失败，未计费步骤已退回"}
 	}
 	editedIDs, err := e.runSegmentStages(ctx, job, len(segments), func(ctx context.Context, index int) (string, error) {
-		segment := segments[index]
-		note := hitEditSegmentNote(index, len(segments), segment.StartSec, segment.EndSec)
-		return e.stageSource(ctx, job, fmt.Sprintf("reference-edit-%02d", index+1), "video_edit", segmentPrompt(basePrompt, note), buildRefs(segIDs[index]), 0, "", "", segIDs[index])
+		return e.stageSource(ctx, job, fmt.Sprintf("reference-edit-%02d", index+1), "video_edit", plan.hitEditPrompt(basePrompt, index), buildRefs(segIDs[index]), 0, "", "", segIDs[index])
 	})
 	if err != nil {
+		return "", err
+	}
+	if err = e.reviewEdits(ctx, job, plan, segIDs, editedIDs, images, basePrompt); err != nil {
 		return "", err
 	}
 	clips := make([]EditedTimelineClip, len(segments))
 	for i, segment := range segments {
 		clips[i] = EditedTimelineClip{StartSec: segment.StartSec, EndSec: segment.EndSec, ResourceID: editedIDs[i]}
+		if i < len(plan.EditWindows) {
+			clips[i].Windows = plan.EditWindows[i]
+		}
 	}
 	final, err := e.localComposeStep(ctx, job, "reference-merge", func() (string, error) {
 		return timeline.ComposeEditedTimeline(ctx, job.Owner, job.ID, video, plan.TotalSeconds, clips)

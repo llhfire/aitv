@@ -29,7 +29,7 @@ func classifySub2APIVideo(kind, step, stage string, input json.RawMessage, refCo
 	}
 	_ = json.Unmarshal(input, &parsed)
 	edit := stage == "video_edit"
-	reference := kind == "ad-reference" && parsed.ReferenceMode == "reference" && stage == "video_generate"
+	reference := kind == "ad-reference" && (parsed.ReferenceMode == "reference" || parsed.ReferenceMode == "replica") && stage == "video_generate"
 	videoCount := 0
 	if reference {
 		videoCount = len(parsed.ReferenceVideos)
@@ -110,7 +110,11 @@ func validateSub2APIVideoOptions(opts protocol.Sub2APIVideoOptions) error {
 		opts.GenerateAudio = sub2APIGenerateAudio()
 	}
 	hasVideoOrAudio := opts.VideoCount > 0 || opts.AudioCount > 0
-	if strings.TrimSpace(opts.Mode) != "edit" {
+	if strings.TrimSpace(opts.Mode) == "edit" {
+		if opts.ImageCount > maxEditImageRefs {
+			return &sub2APIVideoValidationError{message: "视频编辑最多支持 4 张参考图"}
+		}
+	} else {
 		duration := opts.Duration
 		if duration == 0 {
 			duration = 5
@@ -169,6 +173,15 @@ func prepareVideoStage(r *StageRequest) error {
 // the sub2api protocol, leaving other channels untouched.
 func validateSub2APIVideoQuote(kind string, raw json.RawMessage, videoProtocol, lineName, stage string) error {
 	if stage != "video_generate" && stage != "video_edit" {
+		return nil
+	}
+	if index, ok := segmentIndexFromLine(lineName, "replica-video-"); ok {
+		if kind != "ad-reference" || (stage == "video_edit" && videoProtocol != protocol.Sub2APIVideoProtocol) {
+			return ErrInvalid
+		}
+		if videoProtocol == protocol.Sub2APIVideoProtocol {
+			return validateReplicaVideoQuote(raw, index, stage)
+		}
 		return nil
 	}
 	if kind == "ad-reference" && isReferenceEditLine(lineName) && stage == "video_edit" && videoProtocol != protocol.Sub2APIVideoProtocol {

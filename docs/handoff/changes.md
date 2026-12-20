@@ -1,6 +1,6 @@
 # 改造记录与阶段边界
 
-分支 `feat/long-video-studio-admin-attention` 已包含阶段五与阶段六提交并已推送至远端；2026-12-19 已更新到目标环境（部署冒烟见 [validation.md](validation.md) 1.3）。远端仓库地址以 `<REPO_URL>` 或本地 `git remote` 为准，具体提交以 `git log` 为准。本文按阶段概述功能演进与**当时/当前的真实能力边界**；不是逐行作者归属表，也不替代源码、测试与运行记录。较早阶段的条目可能已被后续实现扩展或替换，发生冲突时以当前代码与 [validation.md](validation.md) 的证据为准。
+分支 `feat/long-video-studio-admin-attention` 已包含阶段五与阶段六提交并已推送至远端；2026-12-19 已更新到目标环境（部署冒烟见 [validation.md](validation.md) 1.3），随后合并时间线导出修复、参考广告命中片段编辑与带货编辑/分享分支并发布 `20261219-hit-edit-merge`（验证见 1.6/1.7）。远端仓库地址以 `<REPO_URL>` 或本地 `git remote` 为准，具体提交以 `git log` 为准。本文按阶段概述功能演进与**当时/当前的真实能力边界**；不是逐行作者归属表，也不替代源码、测试与运行记录。较早阶段的条目可能已被后续实现扩展或替换，发生冲突时以当前代码与 [validation.md](validation.md) 的证据为准。
 
 ## 前置基础（`7a626db` 之前）
 
@@ -60,7 +60,7 @@
 
 ## 阶段五：时间线、模型协议、长视频与运营待核对（已提交至 `203424a2`）
 
-> 阶段五已落在提交 `53812636`..`203424a2`（含时间线空白上传、`directMedia`、Sub2API 显式视频协议、长视频分段补跑、四工坊列表/详情与运营待核对任务处理台），并随阶段六于 2026-12-19 部署到目标环境；部署冒烟结果见 [validation.md](validation.md) 1.3，真实付费/浏览器全链路仍须按该文档的未验证项单独验收。行为描述来自当前代码与对应测试用例路径。
+> 阶段五已落在提交 `53812636`..`203424a2`（含时间线空白上传、`directMedia`、Sub2API 显式视频协议、长视频分段补跑、四工坊列表/详情与运营待核对任务处理台），并随阶段六于 2026-12-19 部署到目标环境；部署冒烟结果见 [validation.md](validation.md) 1.3，随后合并发布与生产 Pi + WebMCP 验收见 1.6/1.7，真实付费与视觉阶段仍未验证。行为描述来自当前代码与对应测试用例路径。
 
 | 范围 | 本地源码改动与路径 |
 | --- | --- |
@@ -77,7 +77,7 @@
 **本轮文档更新时点的验证边界**
 
 - 前述文档整理时点只运行了文档与结构门禁：`./scripts/audit-public-docs.sh`、`node scripts/structure-budget.mjs`。
-- 参考广告「编辑原视频」同步合同更新后已运行 `cd backend && go test ./internal/oneclick/...`、`go test ./internal/creativepreview -run 'TestOneClick|TestOneclick|TestCanvasTaskSub2API|TestAdminStageVideoProtocolJSONPointer'`、`go test ./internal/protocol -run Sub2API`、`cd web && bun test test/creative-studio-draft.test.ts`、`bun run lint`、`bun run build`、`node scripts/structure-budget.mjs`、`node scripts/deadcode-budget.mjs` 与 `./scripts/audit-public-docs.sh`，均通过；全量 `go test ./...` 中 `internal/protocol` 因当前工作区缺少已构建的官方插件归档失败（既有环境前置，相关 `Sub2API` 定向用例通过）。未调用真实付费上游，未做登录态浏览器视觉验收或任何部署操作；上述行为结论来自当前本地源码与本地隔离测试，不应当作线上验收结果。
+- 参考广告「编辑原视频」同步合同更新后已运行 `cd backend && go test ./internal/oneclick/...`、`go test ./internal/creativepreview -run 'TestOneClick|TestOneclick|TestCanvasTaskSub2API|TestAdminStageVideoProtocolJSONPointer'`、`go test ./internal/protocol -run Sub2API`、`cd web && bun test test/creative-studio-draft.test.ts`、`bun run lint`、`bun run build`、`node scripts/structure-budget.mjs`、`node scripts/deadcode-budget.mjs` 与 `./scripts/audit-public-docs.sh`，均通过；全量 `go test ./...` 中 `internal/protocol` 因当前工作区缺少已构建的官方插件归档失败（既有环境前置，相关 `Sub2API` 定向用例通过）。未调用真实付费上游，未做登录态浏览器视觉验收或任何部署操作（该时点记录；后续异步命中片段改造、合并部署与生产浏览器验收见 [validation.md](validation.md) 1.4–1.7）；上述行为结论来自当前本地源码与本地隔离测试，不应当作线上验收结果。
 
 ## 阶段六：达人工作台路线图收口（已提交并部署）
 
@@ -99,7 +99,7 @@
 **阶段六验证边界**
 
 - 本地已运行：`cd backend && go test ./internal/creativestudio/... ./internal/commerce/...`、`go test ./internal/creativepreview/...`（修复蒙版测试伪造 PNG 输入/输出后全包通过，含新增 `TestEnterpriseApplicationAPIFlow`、`TestPromoterAPIRoleIsolation`、`TestHealthProbesReportDatabaseReadiness`）、`go test ./internal/oneclick -count=1`（含活跃任务上限确认/补跑/HTTP 429 用例）、`cd web && bun test test/creative-commerce.test.ts`、`bun run build`、`bun run lint`、`node scripts/structure-budget.mjs`、`node scripts/deadcode-budget.mjs`、`sh -n deploy/creative-preview-entrypoint.sh` 与 `docker compose -f deploy/docker-compose.prod.yml config`（占位变量）；重建并重启本机隔离预览后 `/api/health/live` 与 `/api/health/ready` 返回 200，刷新登录页确认「企业入驻」标签与登录方式占位。
-- 2026-12-19 交付前再次运行定向后端测试（`internal/oneclick`、`internal/creativestudio`、`internal/commerce`、`internal/creativepreview` 重点用例）、前端定向测试（32 pass / 0 fail）、`bun run build`、`bun run lint` 与三项仓库门禁，均通过；同日已按发布流程备份并部署到目标环境，重启前确认无活跃一键任务，健康检查与公开冒烟见 [validation.md](validation.md) 1.3。未调用真实付费上游，Docker daemon 未运行未做仓库模板镜像构建/容器启动；登录后的浏览器真机验收仍需按 validation.md 执行。
+- 2026-12-19 交付前再次运行定向后端测试（`internal/oneclick`、`internal/creativestudio`、`internal/commerce`、`internal/creativepreview` 重点用例）、前端定向测试（32 pass / 0 fail）、`bun run build`、`bun run lint` 与三项仓库门禁，均通过；同日已按发布流程备份并部署到目标环境，重启前确认无活跃一键任务，健康检查与公开冒烟见 [validation.md](validation.md) 1.3。该阶段交付时未调用真实付费上游，Docker daemon 未运行未做仓库模板镜像构建/容器启动；登录态浏览器与核心链路验收已于同日通过 Pi + WebMCP 补做（见 [validation.md](validation.md) 1.7），真实付费上游、生产 `vision` 阶段与移动端真机仍待验收。
 
 ## 阶段六后前端体验增量（已提交并部署）
 
@@ -111,19 +111,28 @@
 - **可配置短分段编辑**：`backend/internal/oneclick/long_video.go` 新增 `splitEditVideoSegments` 与 `editSegmentTargetSeconds`，读取可选环境变量 `CREATIVE_EDIT_SEGMENT_SECONDS`（4–15 整秒，默认未设置）；目标生效且原片时长大于目标时分段为尽量均匀的整秒段（如 29 秒按 10 秒目标分为 `[10,10,9]`，31 秒分为 `[8,8,8,7]`，超限或不足 4 秒的段回退默认策略）；默认仅在原片 >30 秒时分段，≤30 秒不拆分。`budget.go` 的 `plannedStepsFor`、`resolveVideoPlan`、切分与并行执行共享同一分段计划，`composer_long.go` 的 `SplitEditSource` 允许显式分段计划下的 ≤30 秒原片。`long_video_test.go` 新增 `TestEditSegmentTargetOverride` 与 `TestTOSComposerSplitsSubThirtySecondEditPlan`；`docs/content/docs/backend/http-api.mdx` 与 `overview/features.mdx` 同步说明。
 - **生产验证与结果**：在目标环境部署包含该改动的发布目录，测试期间临时设置 `CREATIVE_EDIT_SEGMENT_SECONDS=10`，以真实 29 秒原片 + 产品图完成了一次 3 段并行编辑 + 本地合并（60 积分）：成片总时长保持 29.000 秒、720×1280/30fps、原片音轨恢复；产品包装替换成功。首次尝试第 1 段在约 7 分 21 秒收到上游 HTTP 502 落为 `needs_attention`（2 段完成、40 积分已结算，第 1 段 20 积分 `inflight` 待核对），第二次成功。质量边界：前约 13 秒镜头/字幕/人物动作较接近原片，14–27 秒原片快速产品特写蒙太奇被模型收敛为重复礼盒/阿胶糕特写，检测到约 7 个镜头切换（原片约 16 个），节奏未完全 1:1；详见 [validation.md](validation.md) 1.4。测试结束后已移除生产临时环境变量并重启核对默认 29 秒报价恢复为单段 20 积分；新发布目录仍保留可选环境变量能力。
 
-## 原视频命中片段编辑与异步 Seedance 编辑协议（2026-12-19 本地完成，待合并后上线）
+## 原视频命中片段编辑与异步 Seedance 编辑协议（2026-12-19 已合并并部署）
 
 - **命中片段识别**（`backend/internal/oneclick/edit_hits.go`、`edit_plan.go`）：新增 `QwenEditHitDetector`，通过已配置并验证的 `vision` 阶段视觉模型（OpenAI 兼容 `chat/completions`）对原片约每秒抽帧（最多 48 帧，按 12 帧批次、最多 3 路并行），对照编辑指令与参考图返回严格 JSON 的逐帧命中结果，并映射为整秒半开区间 `EditHitSpan`。提示词要求只命中编辑需求明确指定且作为画面主要展示对象的大礼盒/主包装，小包装零食袋、背景被裁切遮挡的目标不算命中。`QwenEditHitDetector` 还会在本地调用 FFmpeg 场景切换检测（`mediatools.DetectVideoSceneCuts` + `MergeSceneCutsToShots`）得到整秒镜头切点，并将 `EditHitPlan`（`spans` + `shotCuts`）缓存到新表 `creative_edit_hit_plans`（按提示词版本 v2、owner、原片、指令、参考图与时长哈希，表中新增 `shot_cuts` 列），报价、报价校验、补跑预览与执行共享同一分析结果。`planHitEditSegments` 对命中区间做裁剪/排序/合并、不足 4 秒向相邻扩展，再按真实镜头切分：命中区间内镜头切点作为边界，一镜到底连续镜头最多 30 秒保持完整，单个连续镜头超过 30 秒均衡拆为不超过 30 秒的整秒段，短镜头片段用动态规划合并为 4–30 秒有效段（优先保留最多切点边界），无法合法分组时回退均衡切分，最多 12 段（超过时回退命中总范围均衡切分）；无命中直接拒绝报价。整片一段命中保持单 `reference-edit`，否则生成 `reference-edit-01..NN` + `reference-merge`。
 - **异步 Seedance 视频编辑**（`seedance.go`、`seedance_test.go`、`sub2api_video_test.go`）：编辑步骤按新异步任务文档改为 `POST /contents/generations/tasks`（`omni_reference_task_type=edit`、`content` 数组：文本 + 唯一 `video_url` `reference_video` + 可选 `image_url`/`audio_url`，`duration=-1`、`ratio=adaptive`、`resolution=720p`、派生 `Idempotency-Key`），轮询 `GET /contents/generations/tasks/{id}`；仅 `status=succeeded`、`errors` 为空且 `content.video_url` 非空时下载保存；`failed/expired/cancelled` 按上游失败记录安全错误码，轮询异常/5xx 进入结果待核对，4xx（408/429 除外）为明确失败并保留洗敏原因。恢复时按已存上游任务 ID 继续轮询，不重复提交。
 - **命中时间线合成与执行**（`composer_long.go`、`executor_long.go`、`long_video.go`、`budget.go`、`executor.go`、`worker_quoted.go`、`http.go`、`cmd/creative-preview/oneclick.go`、`cmd/media-worker/worker.go`）：`SplitEditRanges` 按任意整秒区间确定性切出命中片段资源（`editsegrange:<job>:<start>:<end>`）；`runReferenceEditHits` 并发编辑命中片段并调用 `ComposeEditedTimeline`，用原片对应区间填充未命中时间槽、按槽对齐编辑片段、恢复原片整段音轨并校验总时长，最终总时长与原片一致。`HTTPHandler` 支持传入共享 `BudgetService`，避免报价接口另建预算服务而绕过 `EditPlanner`；前端 `createOneClickQuote` 超时提升到 180 秒以覆盖首次视觉分析。
-- **文档**：同步 `docs/content/docs/backend/http-api.mdx`、`backend-database.mdx`、`overview/features.mdx` 与 `docs/handoff/operations.md` 4.3；生产部署状态与验证记录见 [validation.md](validation.md) 1.5，**线上版本按要求暂未更新**。
+- **文档**：同步 `docs/content/docs/backend/http-api.mdx`、`backend-database.mdx`、`overview/features.mdx` 与 `docs/handoff/operations.md` 4.3；生产部署状态与验证记录见 [validation.md](validation.md) 1.5–1.7。该能力已随 2026-12-19 合并发布部署（`20261219-hit-edit-merge`）；生产 `vision` 阶段验证与真实付费命中片段编辑仍待完成。
+
+## 分支合并、生产部署与全链路测试（2026-12-19）
+
+- **合并与发布**：当前分支依次合并 `llhfire/fix-timeline-export-404`（时间线导出 404 修复、`POST /api/timeline/renders` 成片导出与 `POST /api/timeline/archives` 素材包归档）、`llhfire/fix-douyin-share-link`（抖音分享链接识别、带货方案内联编辑/预览/TXT·MD 导出、只读分享 `POST/DELETE .../share`、`/api/commerce/share/:token`、`/s/commerce/:token`）以及本分支的 3 套自适应方向、`briefDigest`、口播稿/发布文案/话题/证书位置、槽位与 AI 植入和参考广告按镜头命中片段异步编辑。合并后以 systemd 独立发布包部署 `20261219-hit-edit-merge`（备份 unit、旧二进制与四库 SQLite 快照，`quick_check` 正常；服务 `-prod` 运行且一键 worker 启用；`creative_edit_hit_plans` 表与分享路由可用）。
+- **自动化回归（Pi 子代理并行）**：后端 `go test ./internal/commerce -count=1`、`go test ./internal/creativepreview -run '^TestCommerce' -count=1`、`go test ./internal/oneclick -count=1`、`go test ./internal/timelinesources -count=1` 通过（`timelinearchive` 无测试文件）；前端 commerce 相关 37 pass / 0 fail（313 expect），时间线归档/一等/持久化/往返 5 个文件 27 pass / 0 fail（122 expect），`bunx tsc --noEmit` 与 `structure-budget`/`deadcode-budget`/`audit-public-docs` 门禁通过。
+- **生产 Pi + WebMCP 验收（6 个子代理并行）**：API 烟测 12/12 功能项通过；登录后工作区与 8 个管理员页面路由渲染通过；时间线测试上传本地 29 秒样片、成片导出两次、素材包归档与保存刷新持久化全部通过且无 404；带货链接识别、方案生成（3 套自适应方向、`briefDigest`、口播/文案/话题/槽位/AI 植入）、编辑保存、预览、TXT/MD 导出、分享生成/匿名预览/撤销全部通过，匿名分享页未泄露账号邮箱、工作区/项目 ID、内部路径或接口路径。详细结果与测试残留见 [validation.md](validation.md) 1.7。
+- **本轮生产发现（未修复代码）**：生产 `parse-goods` 返回 502 `goods_fetch_failed`（外部接口上游/配置待核对）；仅手动 Brief 无商品时 `generate-plan` 返回 `goods_required` 且无手工商品入口；任务提醒横幅遮挡阶段二底部主按钮；`certificateNote` 未在预览/分享展示；登录页面 `GET /api/assets`、`/api/ops/external-writes`、`/api/skills/market/publish-plans`、`/api/web/media/quota`、`/api/canvas-projects/<id>` 等 404（组合层路由覆盖缺口，非时间线导出回归）；生产 `vision` 阶段 `verified=0` 而 `visionConfigured` 因 `general_text` 回退为 true；反向代理暴露 nginx 版本头；`/studio/reference` 首次导航偏慢；表单字段缺少 `id`/`name`。
+- **仍未验证**：真实付费参考广告命中片段编辑、带货 `generate-slot`/`render` 付费链路、生产 `vision` 阶段验证、移动端 H5 真机视觉、企业入驻/邀请码/推广员/积分流水写入操作、短信/微信/电商回调、画布图文音视频付费生成、仓库 Compose 模板镜像构建/容器联调。
 
 ## 当前整体能力边界（交接速览）
 
-1. **多租户创意 SaaS 路由只在 `cmd/creative-preview` 中组装**；主仓官方本地应用（`cmd/desktop`、`cmd/server`、`cmd/beeftv`）是不同组合路径。`deploy/` Compose 已切换为 `cmd/creative-preview` 模板但尚未完成本地 Docker 构建与容器联调；目标环境线上通过独立发布包运行 `cmd/creative-preview`，阶段五与阶段六已部署（见 [validation.md](validation.md) 1.3），后续再部署须核对目标环境实际版本。
+1. **多租户创意 SaaS 路由只在 `cmd/creative-preview` 中组装**；主仓官方本地应用（`cmd/desktop`、`cmd/server`、`cmd/beeftv`）是不同组合路径。`deploy/` Compose 已切换为 `cmd/creative-preview` 模板但尚未完成本地 Docker 构建与容器联调；目标环境线上通过独立发布包运行 `cmd/creative-preview`，阶段五、阶段六与 2026-12-19 合并发布 `20261219-hit-edit-merge` 已部署（见 [validation.md](validation.md) 1.3/1.6/1.7），后续再部署须核对目标环境实际版本。
 2. **数据面混合**：`-database-url` 可把账号、运营、一键、带货、任务、TOS 元数据放到 PostgreSQL，但画布文档 SQLite（`canvas/open_ai_canvas.db`）与 `.settings-key` 仍是本地文件；生产备份必须同时覆盖两类存储。
 3. **媒体重活仍在 API 进程内**：工具箱与带货渲染直接调用本地 FFmpeg；独立 `media-worker` 队列模式可承接一键队列，HTTP 模式接口已实现但 API 端尚未接入。
 4. **字幕与外部依赖**：生产字幕依赖带 `libass` 与 Noto CJK 的镜像；抖音解析、飞书文档、ASR、各上游模型均需在目标网络配置并验证后才算真实可用。
-5. **历史未闭环项**：参考原片编辑上游失败、口型生产凭据、旧数据逐字段全量验收与旧 WebMCP 隔离验证的边界仍在；完成新环境复验前不要升级为已通过承诺。
+5. **历史未闭环项**：参考原片编辑上游失败、口型生产凭据、旧数据逐字段全量验收与旧画布交接未验证实际解码播放帧的边界仍在；Pi + WebMCP 生产浏览器验收范围见 [validation.md](validation.md) 1.7，仍未覆盖真实付费与移动端真机；完成新环境复验前不要升级为已通过承诺。
 6. **许可口径**：本项目已获商业合规授权，第三方开源侧车许可边界详见 [`deploy/README.md`](../../deploy/README.md) 与 [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md)。
-7. **阶段六未完成线上验收**：移动端 H5、企业入驻、推广员/积分流水、脚本方案与任务提醒只在本地分支工作区；真实上游、生产部署与浏览器真机表现仍应在目标环境另行核验。
+7. **阶段六线上验收进度**：阶段六与后续合并发布已于 2026-12-19 部署到目标环境，并通过 Pi + WebMCP 完成登录、管理员页面路由渲染、带货脚本编辑/导出/分享与时间线导出/归档/持久化的生产浏览器验收（见 [validation.md](validation.md) 1.7）；移动端 H5 真机视觉、企业入驻/推广员/积分流水写入操作、真实付费上游与生产 `vision` 阶段仍待另行验收。
+8. **2026-12-19 生产测试待处理项**：商品解析 502 `goods_fetch_failed`、手动 Brief 无商品被 `goods_required` 阻断、任务提醒横幅遮挡阶段二主按钮、`certificateNote` 未在预览/分享展示、组合层部分路由 404、`vision` 阶段未验证但 `visionConfigured` 回退为 true、反向代理暴露 nginx 版本头及表单 `id`/`name` 无障碍告警均尚未修复；详见 [validation.md](validation.md) 1.7。

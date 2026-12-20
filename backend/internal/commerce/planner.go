@@ -134,7 +134,7 @@ JSON 结构（字段名严格使用 camelCase，不得省略字段）：
 }
 要求：
 1. 先解析 brief：识别「卡审点汇总 / 规避点」「基础信息对齐」「核心卖点（必提卖点 / 选提卖点）」「拍摄要求及内容方向」「必拍镜头」「拍摄方向」「产品可视化要求」「素材跑量示例 / 方向」「注意事项 / 输出规格 / 话题」等章节。briefDigest 必须逐条保留原文关键限定，不得把选提卖点写成必提，不得编造 brief 和商品信息中不存在的认证、功效、价格、赠品或时效。
-2. summary 用 2–4 句总结文档与核心要求；oralScript 必须是一段式连贯口播稿，像真实达人面对镜头说话，第一人称、短句、口语化、有情绪和场景感；覆盖开头钩子、痛点、核心机制、质地/体验、效果与引导直播间，开头 3 秒必须用痛点、反差、结果、价格机制或身份场景抓住停留，中段把必提卖点和必拍镜头自然转译成可拍画面与口播，结尾明确价格 / 优惠机制与行动指令；括号只写动作、画面或花字提示。publishCopies 必须恰好 5 条可直接发布的中文文案，各有不同切入；topics 必须给出必带话题与可选话题。
+2. summary 用 2–4 句总结文档与核心要求；oralScript 必须是一段式连贯口播稿，像真实达人面对镜头说话，第一人称、短句、口语化、有情绪和场景感；覆盖开头钩子、痛点、核心机制、质地/体验、效果与引导直播间，开头 3 秒必须用痛点、反差、结果、价格机制或身份场景抓住停留，中段把必提卖点和必拍镜头自然转译成可拍画面与口播，结尾给出行动指令，仅在资料提供时说明价格或优惠机制；括号只写动作、画面或花字提示。publishCopies 必须恰好 5 条可直接发布的中文文案，各有不同切入；topics 必须给出必带话题与可选话题。
 3. versions 必须根据商品类目与特征自适应给出恰好 3 套差异化方向脚本；美妆护肤类默认使用「机制向」「养肤向」「遮瑕向」三个方向，其他类目按商品特征生成 3 个有区分度的方向。每套的开头钩子、叙事结构、必拍镜头组合、AI 植入位置与口播金句都要不同，不能只换标题。
 4. 脚本二：shots 是分镜安排，逐镜写清镜号、段落、时长、台词、景别运镜、动作画面、花字、音效、slotType 与证书位置；videoSlots 是与分镜一一对应的时间轴槽位列表，按时间顺序从 0 秒连续排满整条视频，标明每一段放什么视频（真人实拍 live_action / 商品图画中画 product_pip / AI 生成 ai_generated）；aiInsertions 标明 AI 元素植入的位置、风格、理由与提示词。
 5. AI 元素植入：每套方案至少 1 个 ai_generated 槽位与 1 条 aiInsertions，优先放在开头钩子、卖点可视化、卖点证明或促销钩子。每个 AI 槽位必须有对应分镜和 AIInsertion，并给出可直接生成的 prompt；AI 槽位必须真正出现在 videoSlots 时间轴中。历史跑量做法可参考：开头用 AI 强反差 / 动漫 / 3D 可视化抓停留，中段用 3D 原理或微观可视化解释卖点，结尾用促销动效强化价格机制。
@@ -147,6 +147,9 @@ JSON 结构（字段名严格使用 camelCase，不得省略字段）：
 // all other categories adapt from their own attributes.
 func plannerDirectionHint(goods GoodsInfo) string {
 	probe := strings.ToLower(strings.Join(append([]string{goods.Category, goods.Title, goods.ShortTitle, goods.VideoDesc}, goods.CommentTags...), " "))
+	if strings.TrimSpace(probe) == "" {
+		return "请根据 Brief 和商品画像判断类目并自适应生成 3 个方向，资料不足时不要假设类目。"
+	}
 	for _, keyword := range []string{"美妆", "护肤", "彩妆", "化妆品", "精华", "面霜", "乳液", "粉底", "遮瑕", "口红", "唇釉", "面膜", "防晒", "眼影", "腮红"} {
 		if strings.Contains(probe, keyword) {
 			return "美妆护肤类：默认按「机制向」「养肤向」「遮瑕向」三个方向生成差异化脚本。"
@@ -157,24 +160,48 @@ func plannerDirectionHint(goods GoodsInfo) string {
 
 func compactGoodsForPrompt(goods GoodsInfo) string {
 	summary := map[string]any{
-		"productId":     goods.ProductID,
-		"title":         goods.Title,
-		"shortTitle":    goods.ShortTitle,
-		"category":      goods.Category,
-		"salePrice":     goods.SalePrice,
-		"originalPrice": goods.OriginalPrice,
-		"sold":          goods.Sold,
-		"shopName":      goods.ShopName,
-		"shopScore":     goods.ShopScore,
-		"commentCount":  goods.CommentCount,
-		"commentTags":   goods.CommentTags,
-		"skus":          goods.SKUs,
-		"services":      goods.Services,
-		"logistics":     goods.Logistics,
-		"attributes":    goods.Attributes,
-		"videoDesc":     goods.VideoDesc,
-		"authorName":    goods.AuthorName,
-		"partial":       goods.Partial,
+		"productId":   goods.ProductID,
+		"title":       goods.Title,
+		"shortTitle":  goods.ShortTitle,
+		"category":    goods.Category,
+		"shopName":    goods.ShopName,
+		"commentTags": goods.CommentTags,
+		"services":    goods.Services,
+		"logistics":   goods.Logistics,
+		"attributes":  goods.Attributes,
+		"videoDesc":   goods.VideoDesc,
+		"authorName":  goods.AuthorName,
+		"partial":     goods.Partial,
+	}
+	// Zero values cannot distinguish missing data from a real zero in GoodsInfo.
+	if goods.SalePrice != 0 {
+		summary["salePrice"] = goods.SalePrice
+	}
+	if goods.OriginalPrice != 0 {
+		summary["originalPrice"] = goods.OriginalPrice
+	}
+	if goods.Sold != 0 {
+		summary["sold"] = goods.Sold
+	}
+	if goods.ShopScore != 0 {
+		summary["shopScore"] = goods.ShopScore
+	}
+	if goods.CommentCount != 0 {
+		summary["commentCount"] = goods.CommentCount
+	}
+	if len(goods.SKUs) > 0 {
+		skus := make([]map[string]any, 0, len(goods.SKUs))
+		for _, sku := range goods.SKUs {
+			item := map[string]any{"skuId": sku.SKUID, "name": sku.Name}
+			if sku.Price != 0 {
+				item["price"] = sku.Price
+			}
+			if sku.DealPrice != 0 {
+				item["dealPrice"] = sku.DealPrice
+			}
+			skus = append(skus, item)
+		}
+		summary["skus"] = skus
 	}
 	encoded, err := json.Marshal(summary)
 	if err != nil {
@@ -197,6 +224,7 @@ func GenerateProjectPlan(ctx context.Context, llm TextCompleter, goods GoodsInfo
 	profileJSON, _ := json.Marshal(profile)
 	userPrompt := strings.Join([]string{
 		"请基于以下商品信息、对外-达人拍摄要求 brief 与已有画像，先解析 brief，输出完整的商品画像、briefDigest、简短文档总结、一段式口播稿、5 条发布文案与话题，以及 3 套差异化方向短视频脚本；每套必须包含达人口播文案脚本（oralScript）与达人拍摄视频执行脚本（shots 分镜、videoSlots 时间轴槽位、aiInsertions AI 元素植入）。",
+		"未提供的商品信息均为未知，不得臆造价格、销量、功效、认证或其他商品事实；必要时提示待确认。",
 		"方向要求：" + plannerDirectionHint(goods),
 		"商品信息：" + compactGoodsForPrompt(goods),
 		"对外-达人拍摄要求 / 创作简报：" + brief,

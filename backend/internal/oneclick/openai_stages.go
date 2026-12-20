@@ -168,7 +168,7 @@ func referenceImageExtension(mimeType string) (string, bool) {
 func (s *OpenAIStages) multipartImageEdit(ctx context.Context, r StageRequest) (*bytes.Buffer, string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	for _, field := range [][2]string{{"model", r.Model.Model}, {"prompt", r.Prompt}, {"size", imageSize(r.Ratio)}} {
+	for _, field := range [][2]string{{"model", r.Model.Model}, {"prompt", r.Prompt}, {"size", stageImageSize(r)}} {
 		if err := writer.WriteField(field[0], field[1]); err != nil {
 			return nil, "", ErrDefiniteFailure
 		}
@@ -257,7 +257,7 @@ func (s *OpenAIStages) Submit(ctx context.Context, r StageRequest) (string, erro
 		}
 		requestBody = bytes.NewReader(encoded)
 	} else if stage == "image_generate" {
-		size := imageSize(r.Ratio)
+		size := stageImageSize(r)
 		payload := map[string]any{"model": r.Model.Model, "prompt": r.Prompt, "size": size}
 		if !isOpenAIMultipartImageEditModel(r.Model.Model) {
 			payload["response_format"] = "b64_json"
@@ -291,7 +291,7 @@ func (s *OpenAIStages) Submit(ctx context.Context, r StageRequest) (string, erro
 		if len(links) == 1 {
 			image = links[0]
 		}
-		encoded, e := json.Marshal(map[string]any{"model": r.Model.Model, "prompt": r.Prompt, "size": imageSize(r.Ratio), "response_format": "b64_json", "image": image})
+		encoded, e := json.Marshal(map[string]any{"model": r.Model.Model, "prompt": r.Prompt, "size": stageImageSize(r), "response_format": "b64_json", "image": image})
 		if e != nil {
 			return "", ErrDefiniteFailure
 		}
@@ -382,6 +382,23 @@ func (s *OpenAIStages) Submit(ctx context.Context, r StageRequest) (string, erro
 		return "", ErrSubmissionUncertain
 	}
 	return id, nil
+}
+func stageImageSize(r StageRequest) string {
+	if strings.HasPrefix(r.Step, "replica-image-") {
+		switch r.Ratio {
+		case "9:16":
+			return "864x1536"
+		case "16:9":
+			return "1536x864"
+		case "4:3":
+			return "1536x1152"
+		case "3:4":
+			return "1152x1536"
+		case "21:9":
+			return "1792x768"
+		}
+	}
+	return imageSize(r.Ratio)
 }
 func imageSize(ratio string) string {
 	switch ratio {

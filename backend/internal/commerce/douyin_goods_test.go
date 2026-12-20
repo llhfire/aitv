@@ -26,6 +26,9 @@ func newDouyinTestServer(t *testing.T, tikhubPayload, justonePayload func() map[
 	fixture := &douyinTestServer{}
 	mux := http.NewServeMux()
 	fixture.mux = mux
+	mux.HandleFunc("/NyBSJhXLO-0/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://www.iesdouyin.com/share/video/7578707034951194850/", http.StatusFound)
+	})
 	mux.HandleFunc("/api/v1/douyin/app/v3/fetch_one_video_by_share_url", func(w http.ResponseWriter, r *http.Request) {
 		fixture.tikhubCalls.Add(1)
 		fixture.shareURL.Store(r.URL.Query().Get("share_url"))
@@ -192,9 +195,10 @@ func newTestDouyinClient(fixture *douyinTestServer) *DouyinGoodsClient {
 			clone.Host = ""
 			return baseTransport.RoundTrip(clone)
 		})},
-		TikHubBase:   fixture.server.URL,
+		ResolveTikHub: func(context.Context) (string, string, error) {
+			return fixture.server.URL, "tikhub-token-fixture", nil
+		},
 		JustOneBase:  fixture.server.URL,
-		TikHubToken:  "tikhub-token-fixture",
 		JustOneToken: "justone-token-fixture",
 		RetryDelay:   time.Millisecond,
 	}

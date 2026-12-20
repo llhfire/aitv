@@ -334,6 +334,25 @@ func (q *Queue) History(ctx context.Context, owner, id string) ([]Event, error) 
 		return nil, err
 	}
 	for _, r := range records {
+		if r.Status == replicaEvidence {
+			var rec replicaTrackRecord
+			if json.Unmarshal([]byte(r.Message), &rec) == nil && rec.Tracking.Validate(len(rec.Indices)) == nil {
+				r.Message = rec.description()
+			} else {
+				r.Message = "商品跟踪记录不可读"
+			}
+		}
+		if r.Status == captionRestored {
+			var binding captionBinding
+			if json.Unmarshal([]byte(r.Message), &binding) == nil && binding.BarsOnly {
+				r.Message = "已恢复原片上下黑边，保留生成原稿"
+			} else {
+				r.Message = "已按原片时间回填字幕，保留生成原稿"
+			}
+		}
+		if r.Status == imageApproved {
+			r.Message = "用户已确认本镜头参考图，视频仍须复核"
+		}
 		events = append(events, Event{ID: r.ID, JobID: r.JobID, Owner: r.Owner, Stage: r.Stage, Status: r.Status, Message: r.Message, CreatedAt: r.CreatedAt})
 	}
 	sort.SliceStable(events, func(i, j int) bool { return events[i].CreatedAt.Before(events[j].CreatedAt) })

@@ -63,7 +63,7 @@ flowchart LR
 ### 运行时事实与边界
 
 - **组合入口（SaaS 路径）**：`backend/cmd/creative-preview` 是当前仓库唯一引用 `internal/creativepreview` 的包；它组合了双轨账号、企业入驻申请、平台角色与推广员工作台、积分流水、运营后台、画布运行时、画布任务、素材 API、一键制作、达人带货、创作工具箱、创意历史与内置助手桥接。
-- **与主仓官方本地应用是不同组合路径**：`backend/cmd/desktop`（Wails 本地单用户工作区，经 `bootstrap.Open` 启动）、`backend/cmd/server`（通用 BeefTV 服务端，`bootstrap.ProfileServer` / `ProfileWeb`；仍可独立构建部署）和 `backend/cmd/beeftv`（连接运行中本地工作区的 CLI/MCP）都不组合 `internal/creativepreview`，不挂载 `/admin/*`、`/api/admin/*`、`/api/commerce/*`、`/api/creative-tools/*`。它们的身份模型（无多租户账号/邀请码）、数据目录与模型配置方式与 `creative-preview` 不同，不能把一方的部署当作另一方已上线。以上只说明本地源码组合关系；阶段五（时间线、模型协议、长视频、运营待核对）与阶段六（移动 H5、企业入驻、推广员、积分流水、脚本方案、任务提醒）目前位于本地分支，是否已部署到目标环境须以实际发布记录为准，仓库本身不构成部署证明。
+- **与主仓官方本地应用是不同组合路径**：`backend/cmd/desktop`（Wails 本地单用户工作区，经 `bootstrap.Open` 启动）、`backend/cmd/server`（通用 BeefTV 服务端，`bootstrap.ProfileServer` / `ProfileWeb`；仍可独立构建部署）和 `backend/cmd/beeftv`（连接运行中本地工作区的 CLI/MCP）都不组合 `internal/creativepreview`，不挂载 `/admin/*`、`/api/admin/*`、`/api/commerce/*`、`/api/creative-tools/*`。它们的身份模型（无多租户账号/邀请码）、数据目录与模型配置方式与 `creative-preview` 不同，不能把一方的部署当作另一方已上线。以上只说明本地源码组合关系；阶段五（时间线、模型协议、长视频、运营待核对）与阶段六（移动 H5、企业入驻、推广员、积分流水、脚本方案、任务提醒）已于 2026-12-19 部署到目标环境，并合并发布 `20261219-hit-edit-merge`（见 [validation.md](validation.md) 1.3/1.6/1.7）；目标环境实际版本仍以线上运行检查为准。
 - **主数据库范围**：`creative-preview` 的 `-database-url`（`postgres://...`）会让**账号/组织/邀请码/审计/积分账本/模型与定价/外部配置、一键任务与预算、带货项目与商品缓存、TOS 元数据与旧归档映射、画布任务**共用同一个 PostgreSQL 库；但没有 `-database-url` 时这些数据分散在 `accounts.sqlite`、`media-import.sqlite`（仅启用 TOS 旧归档时）、`canvas-tasks.sqlite`。
 - **画布文档库**：BeefTV 画布运行时仍以 `bootstrap.Open(ProfileServer, DataDir=<root>/canvas)` 启动，默认使用本地 SQLite `<root>/canvas/open_ai_canvas.db`，即使传入 `-database-url` 也不会自动把画布文档库切到 PostgreSQL（详见 [migration.md](migration.md)）。
 - **素材与模型凭据**：媒体对象在私有 TOS，按用户隔离对象键；模型渠道密钥、阶段模型密钥、TikHub/JustOneAPI Token 使用 `<root>/model-keys/.settings-key`（AES-GCM）加密后落库，明文只在服务端处理请求时短暂解密。
@@ -99,7 +99,7 @@ flowchart LR
 | `/studio/marketing` | 产品口播广告（首帧自动合成或复用已有首帧，上传商品/人物素材） |
 | `/studio/drama` | 短剧创作（剧本初稿/审稿/修订、角色服化道、分镜并发、拼接） |
 | `/studio/skit` | 搞笑带货小剧场（15 秒钩子广告、脚本生成/编辑、商品图最多 4 张） |
-| `/studio/reference` | 参考广告创作（reference 新片模式：1–5 个参考视频 + 最多 4 张人物/商品参考；edit 原片编辑模式：1 个 4–30 秒原视频 + 明确编辑指令，参考图片最多 4 张、参考音频最多 4 段且合计 ≤15 秒，均可选；超过 15 秒或带参考素材须整秒；30–180 秒自动分段合成） |
+| `/studio/reference` | 参考广告创作（reference 新片模式：1–5 个参考视频 + 最多 4 张人物/商品参考；edit 原片编辑模式：1 个 4–180 秒原视频 + 明确编辑指令，参考图片最多 4 张、参考音频最多 4 段且合计 ≤15 秒，均可选；支持非整秒，按帧回贴，支持全长遮罩与校正视频，逐段视觉抽查） |
 | `/studio/tools` | 创作工具箱：视频抽帧、横转竖改比例、字幕与剧本拆解、爆款提示词广场 |
 | `/studio/commerce`、`/studio/commerce/:projectId` | 达人带货四阶段工作台（项目列表/详情）；移动端仅展示阶段 1–3，阶段 4 隐藏并提示电脑端打开 |
 | `/tasks` | 任务中心（一键任务、画布任务与只读历史） |
@@ -128,9 +128,10 @@ flowchart LR
 | `/api/admin/*` | 用户/角色、企业、企业入驻审核、邀请码、注册设置、定价、推广归属分配、任务干预、分析、审计、模型中心 |
 | `/api/workspace/bootstrap`、`/api/web/model-config`、`/api/workspace/logout` | 工作区引导、托管模型只读配置、退出 |
 | `/api/tasks`、`/api/tasks/:id/*` | 画布任务创建/查询/日志/文本事件 SSE/取消/重试/取回 |
+| `/api/timeline/renders`、`/api/timeline/archives` | 画布时间线成片导出与原始素材包归档任务（复用 `/api/tasks*` 查询/取消/重试） |
 | `/api/resources/*`、`/file`、`/thumbnail` | 素材上传/列表/读取/缩略图（TOS） |
 | `/api/creative-tools/*` | 创作工具箱（`capabilities`、`keyframes`、`reframe`、`transcribe`、`script-breakdown`） |
-| `/api/commerce/*` | 带货项目 CRUD 与阶段动作（`/projects` 及 `parse-goods`、`fetch-feishu`、`generate-plan`、`select-version`、`suggest-hooks`、`generate-slot`、`sync-slots`、`analyze-raw`、`render`、`storyboard`、`edl`） |
+| `/api/commerce/*`、`/s/commerce/:token`、`/commerce-share.js\|css` | 带货项目 CRUD 与阶段动作（`/projects` 及 `parse-goods`、`fetch-feishu`、`generate-plan`、`select-version`、`suggest-hooks`、`generate-slot`、`sync-slots`、`analyze-raw`、`render`、`storyboard`、`edl`、`share`）、公开只读分享 API `/api/commerce/share/:token`、独立只读分享页与内嵌静态资源 |
 | `/api/oneclick/jobs*` | 一键制作能力、报价、确认、任务详情/历史、取回、隐藏/恢复（需 `-oneclick` 且 TOS 就绪） |
 | `/api/operations/metrics`、`/api/creative-operations/*` | 管理员运维指标与运营只读数据 |
 | `/api/creative-history/*`、`/api/oneclick/*`（旧 HTML 页面） | 只读历史摘要/详情与历史页面入口 |
@@ -163,7 +164,8 @@ flowchart LR
 
 ### WebMCP 限定
 
-- 当前仓库源码没有 WebMCP 路由、服务端宿主或前端入口；历史交接文档中的 WebMCP 记录仅指在隔离验收环境中作为工具/浏览器自动化驱动旧画布交接检查，且只确认旧节点保留、新节点追加与元素出现，未验证真实解码播放帧（见 [validation.md](validation.md)）。
+- 当前仓库源码没有 WebMCP 路由、服务端宿主或前端入口；WebMCP 仅作为隔离验收环境中的工具/浏览器自动化（2026-12-19 使用 Pi CLI + Chrome DevTools MCP 实验性 WebMCP 工具在独立 headless Chrome 中完成生产登录、路由、时间线导出/归档/持久化与带货编辑/分享/撤销验收，见 [validation.md](validation.md) 1.7），不代表产品入口或普通用户浏览器已支持。
+- 历史旧画布交接与上述验证均未确认实际解码播放帧、连续播放或音画同步，也不覆盖真实付费模型与移动端真机；不能将隔离 WebMCP 结果外推到未覆盖链路。
 - WebMCP 不是本项目的产品入口、对外接口或已上线能力。面向自动化与内置助手的现有路径是本地 `cmd/beeftv`（CLI/MCP）、`backend/internal/operations/` 操作注册与 `/api/assistant/*`；新增能力须同步操作描述符与内置技能。
 
 ## 安全架构摘要

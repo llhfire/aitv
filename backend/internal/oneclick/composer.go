@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"infinite-canvas/backend/internal/model"
 	"io"
 	"math"
 	"os"
@@ -17,6 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"infinite-canvas/backend/internal/mediatools"
+	"infinite-canvas/backend/internal/model"
 )
 
 const maxClipBytes int64 = 128 << 20
@@ -124,12 +126,7 @@ func (c *TOSComposer) Compose(ctx context.Context, owner, job string, ids []stri
 		return "", errors.New("拼接临时目录不可用")
 	}
 	defer os.RemoveAll(dir)
-	type clip struct {
-		path     string
-		duration float64
-		audio    bool
-	}
-	clips := make([]clip, 0, len(ids))
+	clips := make([]compositionClip, 0, len(ids))
 	var total int64
 	var totalDuration float64
 	for i, id := range ids {
@@ -165,34 +162,12 @@ func (c *TOSComposer) Compose(ctx context.Context, owner, job string, ids []stri
 		if totalDuration > 300 {
 			return "", errors.New("视频总时长超出限制")
 		}
-		clips = append(clips, clip{path, duration, audio})
+		clips = append(clips, compositionClip{path, duration, audio})
 	}
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-n"}
-	videoIndex := make([]int, len(clips))
-	audioIndex := make([]int, len(clips))
-	next := 0
-	for i, clip := range clips {
-		videoIndex[i] = next
-		args = append(args, "-protocol_whitelist", "file,pipe", "-enable_drefs", "0", "-use_absolute_path", "0", "-f", "mov", "-i", clip.path)
-		next++
-		if clip.audio {
-			audioIndex[i] = videoIndex[i]
-		} else {
-			audioIndex[i] = next
-			args = append(args, "-f", "lavfi", "-t", strconv.FormatFloat(clip.duration, 'f', 3, 64), "-i", "anullsrc=r=44100:cl=stereo")
-			next++
-		}
-	}
-	var filters []string
-	var concat strings.Builder
-	for i := range clips {
-		filters = append(filters, fmt.Sprintf("[%d:v:0]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v%d]", videoIndex[i], width, height, width, height, i))
-		filters = append(filters, fmt.Sprintf("[%d:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a%d]", audioIndex[i], i))
-		fmt.Fprintf(&concat, "[v%d][a%d]", i, i)
-	}
-	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=1:a=1[v][a]", concat.String(), len(clips)))
+	args = appendCompositionInputs(args, clips, width, height)
 	output := filepath.Join(dir, "result.mp4")
-	args = append(args, "-filter_complex", strings.Join(filters, ";"), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-pix_fmt", "yuv420p", "-b:v", "4M", "-maxrate", "4M", "-bufsize", "8M", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", output)
+	args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-pix_fmt", "yuv420p", "-b:v", "4M", "-maxrate", "4M", "-bufsize", "8M", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", output)
 	cmd := exec.CommandContext(ctx, c.ffmpeg, args...)
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
@@ -218,3 +193,41 @@ func (c *TOSComposer) Compose(ctx context.Context, owner, job string, ids []stri
 }
 
 var _ CompositionPort = (*TOSComposer)(nil)
+
+type compositionClip struct {
+	path     string
+	duration float64
+	audio    bool
+}
+
+// Both short and long compositions normalize video and synthesize missing audio here.
+func appendCompositionInputs(args []string, clips []compositionClip, width, height int) []string {
+	videoIndex := make([]int, len(clips))
+	audioIndex := make([]int, len(clips))
+	next := 0
+	for i, clip := range clips {
+		videoIndex[i] = next
+		args = appendVideoInput(args, clip.path)
+		next++
+		if clip.audio {
+			audioIndex[i] = videoIndex[i]
+		} else {
+			audioIndex[i] = next
+			args = append(args, "-f", "lavfi", "-t", strconv.FormatFloat(clip.duration, 'f', 3, 64), "-i", "anullsrc=r=44100:cl=stereo")
+			next++
+		}
+	}
+	var filters []string
+	var concat strings.Builder
+	for i := range clips {
+		filters = append(filters, fmt.Sprintf("[%d:v:0]%s,fps=30[v%d]", videoIndex[i], mediatools.FitVideo(width, height), i))
+		filters = append(filters, fmt.Sprintf("[%d:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a%d]", audioIndex[i], i))
+		fmt.Fprintf(&concat, "[v%d][a%d]", i, i)
+	}
+	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=1:a=1[v][a]", concat.String(), len(clips)))
+	return append(args, "-filter_complex", strings.Join(filters, ";"), "-map", "[v]", "-map", "[a]")
+}
+
+func appendVideoInput(args []string, path string) []string {
+	return append(args, "-protocol_whitelist", "file,pipe", "-enable_drefs", "0", "-use_absolute_path", "0", "-f", "mov", "-i", path)
+}

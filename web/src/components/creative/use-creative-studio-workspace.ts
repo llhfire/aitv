@@ -16,6 +16,7 @@ import {
     type OneClickJobDetail,
     type OneClickJobHistory,
     type OneClickKind,
+    type ReplicaResume,
 } from "@/services/api/creative-oneclick";
 import { creativeWorkspaceIdentity, getWorkspaceBootstrap } from "@/services/api/workspace";
 import { ONECLICK_ACTIVE_POLL_INTERVAL_MS } from "./creative-studio-constants";
@@ -40,6 +41,7 @@ export function useCreativeStudioWorkspace(options: {
     const [notice, setNotice] = useState("");
     const [actionBusy, setActionBusy] = useState(false);
 
+    const currentJob = useRef("");
     const completedSeenRef = useRef<Set<string>>(new Set());
     const onJobCompletedRef = useRef(onJobCompleted);
     onJobCompletedRef.current = onJobCompleted;
@@ -56,14 +58,19 @@ export function useCreativeStudioWorkspace(options: {
         setHasNextResources(data.hasNext === true);
     }, []);
 
+    const detailRequest = useRef(0);
     const loadDetail = useCallback(async (jobId: string, signal?: AbortSignal) => {
+        currentJob.current = jobId;
+        const seq = ++detailRequest.current;
         setSelectedJobId(jobId);
         const [item, events] = await Promise.all([
             getOneClickJobDetail(jobId, signal),
             getOneClickJobHistory(jobId, signal),
         ]);
-        setDetail(item);
-        setHistory(events);
+        if (seq === detailRequest.current && !signal?.aborted) {
+            setDetail(item);
+            setHistory(events);
+        }
         return item;
     }, []);
 
@@ -150,18 +157,20 @@ export function useCreativeStudioWorkspace(options: {
             void (async () => {
                 try {
                     const list = await listOneClickJobs({ hidden: false });
+                    if (currentJob.current !== selectedJobId) return;
                     setJobs(list);
                     const scoped = filterKind ? list.filter((j) => j.kind === filterKind) : list;
                     for (const item of scoped) {
                         if (item.status === "completed" && !completedSeenRef.current.has(item.id)) {
                             completedSeenRef.current.add(item.id);
+                            if (item.mode === "replica" && item.id !== selectedJobId) continue;
                             const completedDetail = await loadDetail(item.id);
                             onJobCompletedRef.current?.(completedDetail);
                         }
                     }
                     if (selectedJobId) {
                         const target = list.find((item) => item.id === selectedJobId);
-                        if (target && isActiveOneClickStatus(target.status)) {
+                        if (target && (isActiveOneClickStatus(target.status) || (target.mode === "replica" && target.status === "failed"))) {
                             await loadDetail(selectedJobId);
                         }
                     }
@@ -182,7 +191,14 @@ export function useCreativeStudioWorkspace(options: {
         [loadDetail, loadJobs],
     );
 
+    const refreshCurrent = useCallback(async () => {
+        const id = currentJob.current;
+        await Promise.all([loadJobs(), id ? loadDetail(id) : undefined]);
+    }, [loadJobs, loadDetail]);
+
     const toggleHidden = useCallback(async () => {
+        currentJob.current = "";
+        ++detailRequest.current;
         const next = !showHidden;
         setShowHidden(next);
         setDetail(null);
@@ -198,22 +214,24 @@ export function useCreativeStudioWorkspace(options: {
     }, [filterKind, loadDetail, loadJobs, showHidden]);
 
     const runJobAction = useCallback(
-        async (jobId: string, action: "recover" | "hide" | "restore" | "resume") => {
+        async (jobId: string, action: "recover" | "hide" | "restore" | "resume", options?: ReplicaResume) => {
             setActionBusy(true);
             try {
                 if (action === "resume") {
-                    await resumeOneClickJob(jobId);
-                    setNotice("已按未完成步骤提交补跑，已完成分段不会重复扣费。");
+                    await resumeOneClickJob(jobId, options);
+                    setNotice(options && "replicaStep" in options ? "已提交镜头更新，请查看复核进度。" : "已按未完成步骤提交补跑，已完成分段不会重复扣费。");
                     await loadJobs(showHidden);
-                    await loadDetail(jobId);
+                    if (currentJob.current === jobId) await loadDetail(jobId);
                 } else if (action === "recover") {
                     await recoverOneClickJob(jobId);
                     setNotice("已请求取回并继续处理，请关注任务进度。");
                     await loadJobs(showHidden);
-                    await loadDetail(jobId);
+                    if (currentJob.current === jobId) await loadDetail(jobId);
                 } else if (action === "hide") {
                     await hideOneClickJob(jobId);
                     setNotice("任务已隐藏，可在“已隐藏任务”中恢复。");
+                    currentJob.current = "";
+                    ++detailRequest.current;
                     setDetail(null);
                     setHistory(null);
                     setSelectedJobId("");
@@ -221,6 +239,8 @@ export function useCreativeStudioWorkspace(options: {
                 } else {
                     await restoreOneClickJob(jobId);
                     setNotice("任务已恢复至任务列表。");
+                    currentJob.current = "";
+                    ++detailRequest.current;
                     setDetail(null);
                     setHistory(null);
                     setSelectedJobId("");
@@ -252,6 +272,7 @@ export function useCreativeStudioWorkspace(options: {
         setNotice,
         actionBusy,
         loadResources,
+        refreshCurrent,
         loadJobs,
         loadDetail,
         handleJobSubmitted,

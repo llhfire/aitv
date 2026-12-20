@@ -12,6 +12,7 @@ import {
     CREATIVE_TOOLS_TIMEOUT_MS,
     extractVideoKeyframes,
     getCreativeToolsCapabilities,
+    optimizeReferencePrompt,
     reframeCreativeVideo,
     transcribeCreativeMedia,
 } from "../src/services/api/creative-tools";
@@ -141,6 +142,7 @@ describe("创作工具箱 API 契约", () => {
             asrModel: "qwen3-asr-flash",
             asrSource: "stage_model",
             visionConfigured: true,
+            scriptBreakdownConfigured: true,
         });
         const signal = new AbortController().signal;
 
@@ -152,11 +154,24 @@ describe("创作工具箱 API 契约", () => {
             asrModel: "qwen3-asr-flash",
             asrSource: "stage_model",
             visionConfigured: true,
+            scriptBreakdownConfigured: true,
         });
         expect(formatCreativeASRModelLabel(capabilities.asrModel)).toBe("当前语音转写模型：qwen3-asr-flash");
         expect(calls).toHaveLength(1);
         expect(calls[0]).toMatchObject({ method: "get", url: "/creative-tools/capabilities", timeout: CREATIVE_TOOLS_TIMEOUT_MS, signal });
         expect(CREATIVE_TOOLS_TIMEOUT_MS).toBe(180_000);
+    });
+
+    test("参考广告优化只请求建议，传递原片、参考图、原稿与取消信号", async () => {
+        const input = { referenceVideo: "video", productRefs: ["image"], productNote: "换礼盒", extraNote: "保留字幕" };
+        const notes = { productNote: "只换主角手中的礼盒", extraNote: "保留原字幕和切点" };
+        const signal = new AbortController().signal;
+        const calls = mockEnvelope(notes);
+        expect(await optimizeReferencePrompt(input, signal)).toEqual(notes);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toMatchObject({
+            method: "post", url: "/creative-tools/reference-prompt", data: input, signal, timeout: CREATIVE_TOOLS_TIMEOUT_MS,
+        });
     });
 
     test("抽帧、改比例、转写与剧本拆解发送正确 payload", async () => {

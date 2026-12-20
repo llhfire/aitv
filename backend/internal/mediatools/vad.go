@@ -219,120 +219,73 @@ func parseSilenceRanges(stderrText string, durationMs int64) []struct{ start, en
 	return ranges
 }
 
-// DistributeTranscriptToSpeech maps a plain-text transcript (without upstream
-// word/segment timestamps) onto detected speech segments. Sentences are split
-// at Chinese/English punctuation and assigned durations proportional to their
-// character length across the total speech timeline, then mapped back onto the
-// real media timestamps while skipping silence gaps.
+// DistributeTranscriptToSpeech puts the nearest sentence boundary at each
+// detected pause, then apportions the sentences within each speech interval.
+// When a sentence spans multiple intervals, retain its full source extent
+// for text matching; the edit pass cuts the gaps after the match.
 func DistributeTranscriptToSpeech(fullText string, segments []SpeechSegment) []ASRSegment {
 	sentences := splitTranscriptSentences(fullText)
 	if len(sentences) == 0 {
 		return []ASRSegment{}
 	}
-
-	type timedSegment struct {
-		startCum int64
-		dur      int64
-		media    int64
+	weights := make([]int64, len(sentences)+1)
+	for i, text := range sentences {
+		weights[i+1] = weights[i] + int64(sentenceWeight(text))
 	}
-	valid := make([]SpeechSegment, 0, len(segments))
+	total := weights[len(sentences)]
+	var valid []SpeechSegment
+	var duration int64
 	for _, seg := range segments {
-		start := max(int64(0), seg.StartMs)
-		end := seg.EndMs
-		if end <= start && seg.DurationMs > 0 {
+		start, end := max(int64(0), seg.StartMs), seg.EndMs
+		if end <= start {
 			end = start + seg.DurationMs
 		}
-		if end <= start {
-			continue
+		if end > start {
+			valid = append(valid, SpeechSegment{start, end, end - start})
+			duration += end - start
 		}
-		valid = append(valid, SpeechSegment{StartMs: start, EndMs: end, DurationMs: end - start})
-	}
-	weights := make([]int, len(sentences))
-	totalWeight := 0
-	for i, sentence := range sentences {
-		weight := sentenceWeight(sentence)
-		weights[i] = weight
-		totalWeight += weight
-	}
-	if totalWeight <= 0 {
-		totalWeight = len(sentences)
 	}
 	if len(valid) == 0 {
-		estimated := int64(max(1000, totalWeight*220))
-		valid = []SpeechSegment{{StartMs: 0, EndMs: estimated, DurationMs: estimated}}
+		duration = max(1000, total*220)
+		valid = []SpeechSegment{{0, duration, duration}}
 	}
-	cumulative := make([]timedSegment, 0, len(valid))
-	var totalSpeech int64
-	for _, seg := range valid {
-		dur := seg.EndMs - seg.StartMs
-		if dur <= 0 {
+	// If the transcript has fewer sentences than speech islands, assign
+	// consecutive islands to the same sentence without discarding audio.
+	result := make([]ASRSegment, 0, len(sentences))
+	first, from := 0, valid[0].StartMs
+	var elapsed int64
+	for i, seg := range valid {
+		elapsed += seg.DurationMs
+		remaining := len(valid) - i - 1
+		last := len(sentences)
+		if remaining > 0 {
+			target := float64(elapsed) * float64(total) / float64(duration)
+			last = first
+			for last < len(sentences) && float64(weights[last]+weights[last+1])/2 <= target {
+				last++
+			}
+			if len(sentences) >= len(valid) {
+				last = max(first+1, min(last, len(sentences)-remaining))
+			} else {
+				last = max(len(sentences)-remaining, min(last, first+1, len(sentences)-1))
+			}
+		}
+		if last == first {
 			continue
 		}
-		cumulative = append(cumulative, timedSegment{startCum: totalSpeech, dur: dur, media: seg.StartMs})
-		totalSpeech += dur
-	}
-	if totalSpeech <= 0 || len(cumulative) == 0 {
-		return []ASRSegment{}
-	}
-	mapStart := func(pos int64) int64 {
-		if pos < 0 {
-			pos = 0
-		}
-		for _, seg := range cumulative {
-			if pos < seg.startCum+seg.dur {
-				offset := max(int64(0), pos-seg.startCum)
-				return seg.media + min(offset, seg.dur)
+		start := from
+		for j := first; j < last; j++ {
+			fraction := float64(weights[j+1]-weights[first]) / float64(weights[last]-weights[first])
+			end := from + int64(math.Round(float64(seg.EndMs-from)*fraction))
+			if end > start {
+				result = append(result, ASRSegment{Start: float64(start) / 1000, End: float64(end) / 1000, Text: sentences[j]})
 			}
+			start = end
 		}
-		last := cumulative[len(cumulative)-1]
-		return last.media + last.dur
-	}
-	mapEnd := func(pos int64) int64 {
-		if pos < 0 {
-			pos = 0
+		first = last
+		if remaining > 0 {
+			from = valid[i+1].StartMs
 		}
-		for _, seg := range cumulative {
-			if pos <= seg.startCum+seg.dur {
-				offset := max(int64(0), pos-seg.startCum)
-				return seg.media + min(offset, seg.dur)
-			}
-		}
-		last := cumulative[len(cumulative)-1]
-		return last.media + last.dur
-	}
-	lastMediaEnd := cumulative[len(cumulative)-1].media + cumulative[len(cumulative)-1].dur
-
-	result := make([]ASRSegment, 0, len(sentences))
-	cumWeight := 0
-	for i, sentence := range sentences {
-		t0 := int64(math.Round(float64(totalSpeech) * float64(cumWeight) / float64(totalWeight)))
-		cumWeight += weights[i]
-		t1 := int64(math.Round(float64(totalSpeech) * float64(cumWeight) / float64(totalWeight)))
-		if t1 <= t0 {
-			t1 = t0 + 1
-		}
-		if t1 > totalSpeech {
-			t1 = totalSpeech
-		}
-		if t0 > totalSpeech {
-			t0 = totalSpeech
-		}
-		startMs := mapStart(t0)
-		endMs := mapEnd(t1)
-		if endMs <= startMs {
-			endMs = startMs + 1
-		}
-		if endMs > lastMediaEnd {
-			endMs = lastMediaEnd
-			if endMs <= startMs {
-				startMs = max(int64(0), endMs-1)
-			}
-		}
-		result = append(result, ASRSegment{
-			Start: float64(startMs) / 1000.0,
-			End:   float64(endMs) / 1000.0,
-			Text:  sentence,
-		})
 	}
 	return result
 }

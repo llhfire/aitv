@@ -67,10 +67,14 @@ func TestHTTPFailsClosedAndEnforcesOwnerOriginAndAssets(t *testing.T) {
 		t.Fatalf("valid rejected %d %s", good.Code, good.Body)
 	}
 	var result struct {
-		Quote BudgetQuote `json:"quote"`
+		Quote        BudgetQuote     `json:"quote"`
+		EditSegments json.RawMessage `json:"editSegments"`
 	}
 	if err = json.Unmarshal(good.Body.Bytes(), &result); err != nil || result.Quote.Total != 20 {
 		t.Fatal("quote missing", err)
+	}
+	if result.EditSegments != nil {
+		t.Fatal("unexpected edit segments on non-edit quote")
 	}
 	quotePath := "/api/oneclick/jobs/quotes/" + result.Quote.ID
 	if w := req(available, "GET", quotePath, "user-b", "user-b", "", ""); w.Code != 404 {

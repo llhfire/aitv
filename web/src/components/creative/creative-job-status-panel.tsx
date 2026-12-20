@@ -14,9 +14,13 @@ import {
     type OneClickJob,
     type OneClickJobDetail,
     type OneClickJobHistory,
+    type ReplicaResume,
+    type ReplicaAsset,
+    type ReplicaShot,
 } from "@/services/api/creative-oneclick";
 import { resourceDownloadUrl, resourceFileUrl } from "@/services/api/resources";
 import { formatJobMode } from "./creative-job-meta";
+import { ReplicaPlan, approvalImages } from "./replica-plan";
 import { CreativeJobGeneratingStatus } from "./creative-job-generating-status";
 import {
     formatStepName,
@@ -52,6 +56,7 @@ export function CreativeJobStatusPanel({
     showList = true,
     showVisibilityToggle = true,
     headerActions,
+    replicaTrial,
     renderDetails,
     renderExtraResult,
 }: {
@@ -69,15 +74,21 @@ export function CreativeJobStatusPanel({
     onRecover: (jobId: string) => void;
     onHide: (jobId: string) => void;
     onRestore: (jobId: string) => void;
-    onResume?: (jobId: string) => void;
+    onResume?: (jobId: string, options?: ReplicaResume) => void;
     showList?: boolean;
     showVisibilityToggle?: boolean;
     headerActions?: ReactNode;
+    replicaTrial?: ReactNode;
     renderDetails?: (detail: OneClickJobDetail) => ReactNode;
     renderExtraResult?: (detail: OneClickJobDetail) => ReactNode;
 }) {
     const [recoverJobId, setRecoverJobId] = useState("");
-    const [resumeJobId, setResumeJobId] = useState("");
+    const [resume, setResume] = useState<{ id: string; total: number; approvedImages?: string[] } | null>(null);
+    const isReplica = detail?.job.kind === "ad-reference" && detail.job.mode === "replica";
+    const images = isReplica && detail?.job.status === "failed" && detail.resume?.available && history?.events?.some((event) => event.status === "review_blocked")
+        ? approvalImages(detail.replicaShots ?? [], detail.replicaAssets ?? []) : [];
+    const currentResume = resume && resume.id === detail?.job.id && detail.resume?.available && detail.resume.total === resume.total
+        && (!resume.approvedImages || (images.length === resume.approvedImages.length && images.every((item, i) => item.resourceId === resume.approvedImages?.[i])));
     const [shareState, setShareState] = useState<"idle" | "copied" | "error">("idle");
     const videoId = detail?.result?.videoResourceId || "";
     const audioId = detail?.result?.audioResourceId || "";
@@ -126,7 +137,7 @@ export function CreativeJobStatusPanel({
                                 {detail.job.durationSec ? ` · ${detail.job.durationSec} 秒` : ""}
                                 {detail.job.ratio ? ` · ${detail.job.ratio}` : ""}
                                 {detail.job.creditTotal ? ` · 已结算 ${detail.job.creditTotal} 积分` : ""}
-                                {detail.job.stage ? ` · 当前阶段：${formatStepName(detail.job.stage)}` : ""}
+                                {detail.job.stage ? ` · 当前阶段：${formatStepName(detail.job.stage, detail.replicaShots)}` : ""}
                             </p>
                         </div>
                         {detail.job.status === "needs_attention" && hasKnownSubmission ? (
@@ -144,7 +155,8 @@ export function CreativeJobStatusPanel({
 
                     {isActiveOneClickStatus(detail.job.status) ? (
                         <Callout tone="info" title="任务正在后台生成">
-                            <CreativeJobGeneratingStatus kind={detail.job.kind} />
+                            {isReplica ? <span role="status">已完成的镜头和复核记录将在下方更新。</span>
+                                : <CreativeJobGeneratingStatus kind={detail.job.kind} />}
                         </Callout>
                     ) : null}
 
@@ -168,6 +180,31 @@ export function CreativeJobStatusPanel({
                         </Callout>
                     ) : null}
 
+                    {isReplica && detail.replicaShots?.length ? (
+                        <ReplicaPlan
+                            key={detail.job.id}
+                            shots={detail.replicaShots}
+                            assets={detail.replicaAssets}
+                            history={history}
+                            busy={busy || detail.job.id !== selectedJobId}
+                            onRevise={detail.job.status === "failed" && onResume
+                                ? (options) => onResume(detail.job.id, options) : undefined}
+                        />
+                    ) : null}
+
+                    {replicaTrial}
+                    {images.length > 0 && detail.resume && onResume && (
+                        <ImageApproval
+                            key={[detail.job.id, detail.resume.total, ...images.map((item) => item.resourceId)].join("-")}
+                            images={images}
+                            shots={detail.replicaShots ?? []}
+                            busy={busy || selectedJobId !== detail.job.id}
+                            total={detail.resume.total}
+                            onApprove={() => detail.resume && setResume({
+                                id: detail.job.id, total: detail.resume.total, approvedImages: images.map((item) => item.resourceId),
+                            })}
+                        />
+                    )}
                     {detail.job.status === "failed" && detail.resume?.available && onResume ? (
                         <Callout tone="info" title="可按未完成步骤补跑">
                             <p>原任务只有部分步骤完成，已完成步骤不会重复提交或重复扣费，仅补跑下列步骤：</p>
@@ -175,7 +212,7 @@ export function CreativeJobStatusPanel({
                                 <ul className="mt-1.5 space-y-1">
                                     {detail.resume.lines.map((line, index) => (
                                         <li key={`${line.name || line.stage}-${index}`} className="flex items-center justify-between gap-2 tabular-nums">
-                                            <span>{line.name ? formatStepName(line.name) : formatStepName(line.stage)}</span>
+                                            <span>{line.name ? formatStepName(line.name, detail.replicaShots) : formatStepName(line.stage)}</span>
                                             <span>{line.price} 积分</span>
                                         </li>
                                     ))}
@@ -183,7 +220,7 @@ export function CreativeJobStatusPanel({
                             ) : null}
                             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                                 <span className="font-medium tabular-nums">本次预计最多补扣 {detail.resume.total} 积分</span>
-                                <Button size="small" type="primary" disabled={busy} onClick={() => setResumeJobId(detail.job.id)}>
+                                <Button size="small" type="primary" disabled={busy || selectedJobId !== detail.job.id} onClick={() => detail.resume && setResume({ id: detail.job.id, total: detail.resume.total })}>
                                     补跑未完成步骤
                                 </Button>
                             </div>
@@ -261,7 +298,7 @@ export function CreativeJobStatusPanel({
                                         key={step.name}
                                         className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-[var(--fs-caption)]"
                                     >
-                                        <span className="font-medium text-foreground">{formatStepName(step.name)}</span>
+                                        <span className="font-medium text-foreground">{formatStepName(step.name, detail.replicaShots)}</span>
                                         <div className="flex flex-wrap items-center gap-2 text-muted-foreground tabular-nums">
                                             <StatusBadge tone={statusTone(step.status)}>
                                                 {ONECLICK_STATUS_LABELS[step.status] || step.status}
@@ -286,7 +323,7 @@ export function CreativeJobStatusPanel({
                                     <li key={event.id} className="leading-relaxed">
                                         <span className="tabular-nums">{formatStudioTime(event.createdAt)}</span>
                                         {" · "}
-                                        <span className="text-foreground">{formatStepName(event.stage)}</span>
+                                        <span className="text-foreground">{formatStepName(event.stage, detail.replicaShots)}</span>
                                         {" · "}
                                         <span>{ONECLICK_STATUS_LABELS[event.status] || event.status}</span>
                                         {event.message ? ` · ${event.message}` : ""}
@@ -366,29 +403,34 @@ export function CreativeJobStatusPanel({
             ) : null}
 
             <AppModal
-                open={Boolean(resumeJobId)}
-                title="补跑未完成步骤"
-                onCancel={() => !busy && setResumeJobId("")}
+                open={Boolean(currentResume)}
+                scrollBody
+                title={resume?.approvedImages ? "确认人工批准关键帧" : "补跑未完成步骤"}
+                onCancel={() => !busy && setResume(null)}
                 footer={
-                    <div className="flex justify-end gap-2">
-                        <Button disabled={busy} onClick={() => setResumeJobId("")}>
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <Button disabled={busy} onClick={() => setResume(null)}>
                             取消
                         </Button>
                         <Button
                             type="primary"
                             loading={busy}
+                            disabled={!currentResume}
                             onClick={() => {
-                                const targetId = resumeJobId;
-                                setResumeJobId("");
-                                if (targetId) onResume?.(targetId);
+                                if (!currentResume || !resume || busy || selectedJobId !== resume.id) return;
+                                setResume(null);
+                                onResume?.(resume.id, isReplica ? {
+                                    maxCredits: resume.total, ...(resume.approvedImages ? { approvedImages: resume.approvedImages } : {}),
+                                } : undefined);
                             }}
                         >
-                            确认补跑
+                            确认补跑{resume ? ` · 最多 ${resume.total} 积分` : ""}
                         </Button>
                     </div>
                 }
             >
                 <p className="text-[var(--fs-body)] leading-relaxed text-muted-foreground">
+                    {resume?.approvedImages && <strong className="block text-foreground">批准本次全部 {resume.approvedImages.length} 张当前关键帧，略过这些图片的自动复核。视频仍需通过复核。</strong>}
                     {detail?.resume?.lines?.length
                         ? `将只重新提交未完成的 ${detail.resume.lines.length} 个步骤，预计最多补扣 ${detail.resume.total} 积分；已完成并结算的分段会直接复用。`
                         : `将只重新提交未完成的步骤，预计最多补扣 ${detail?.resume?.total ?? 0} 积分；已完成并结算的分段会直接复用。`}
@@ -423,5 +465,40 @@ export function CreativeJobStatusPanel({
                 </p>
             </AppModal>
         </section>
+    );
+}
+
+
+export function ImageApproval({ images, shots, busy, total, onApprove }: {
+    images: ReplicaAsset[];
+    shots: ReplicaShot[];
+    busy: boolean;
+    total: number;
+    onApprove: () => void;
+}) {
+    const [checked, setChecked] = useState(false);
+    return (
+        <details className="space-y-3 rounded-lg border border-border bg-surface p-3" onToggle={(event) => {
+            if (!event.currentTarget.open) setChecked(false);
+        }}>
+            <summary className="cursor-pointer py-1 font-medium">人工核对并批准全部 {images.length} 张当前关键帧</summary>
+            <div className="grid gap-3 sm:grid-cols-2">
+                {images.map((item) => (
+                    <figure key={item.step}>
+                        <a href={resourceFileUrl(item.resourceId)} target="_blank" rel="noreferrer">
+                            <img alt={formatStepName(item.step, shots)} src={resourceFileUrl(item.resourceId)} loading="lazy" className="max-h-72 w-full object-contain" />
+                        </a>
+                        <figcaption>{formatStepName(item.step, shots)}</figcaption>
+                    </figure>
+                ))}
+            </div>
+            <label className="flex items-start gap-2">
+                <input type="checkbox" name="approveAllFrames" checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)} />
+                我已核对全部当前关键帧并批准使用。视频仍需通过复核。
+            </label>
+            <Button htmlType="button" disabled={busy || !checked} onClick={() => {
+                if (checked && !busy) { setChecked(false); onApprove(); }
+            }}>批准并补跑 · 最多 {total} 积分</Button>
+        </details>
     );
 }

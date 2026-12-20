@@ -35,9 +35,44 @@ export type OneClickQuoteLine = {
     model?: string;
 };
 
+export type TrialSettings = {
+    mode: "reference" | "edit";
+    keyframes: 0 | 2 | 3;
+    note: string;
+    captions: boolean;
+};
+
+export type ReplicaShot = Partial<TrialSettings> & {
+    sourceIndex?: number;
+    kind: "pass" | "still" | "video";
+    startFrame: number;
+    endFrame: number;
+    seconds: number;
+    index?: number;
+};
+
+export type ReplicaAsset = {
+    step: string;
+    resourceId: string;
+    captionedResourceId?: string;
+    versions?: string[];
+    redoTotal?: number;
+    restoreTotal?: number;
+};
+
+export type ReplicaRevision = {
+    replicaStep: string;
+    expectedResourceId: string;
+    version?: string;
+    maxCredits: number;
+};
+
 export type OneClickQuoteBundle = {
+    supportsReplicaLimit?: boolean;
+    replicaShots?: ReplicaShot[] | null;
     quote: OneClickQuote;
     lines: OneClickQuoteLine[];
+    editSegments?: { startSec: number; endSec: number }[];
 };
 
 export type DramaCharacter = {
@@ -128,6 +163,8 @@ export type OneClickJobResume = {
 };
 
 export type OneClickJobDetail = {
+    replicaShots?: ReplicaShot[] | null;
+    replicaAssets?: ReplicaAsset[] | null;
     job: OneClickJob;
     result?: OneClickJobResult | null;
     inputSummary?: OneClickInputSummary;
@@ -241,16 +278,24 @@ export async function getOneClickQuote(quoteId: string, signal?: AbortSignal): P
     return rawRequest<OneClickQuoteBundle>(`/oneclick/jobs/quotes/${encodeURIComponent(quoteId)}`, "GET", undefined, signal);
 }
 
-export async function confirmOneClickQuote(quoteId: string): Promise<{ job: OneClickJob }> {
-    return rawRequest<{ job: OneClickJob }>(`/oneclick/jobs/quotes/${encodeURIComponent(quoteId)}/confirm`, "POST");
+export async function confirmOneClickQuote(quoteId: string, maxCredits?: number): Promise<{ job: OneClickJob }> {
+    const base = `/oneclick/jobs/quotes/${encodeURIComponent(quoteId)}`;
+    return maxCredits === undefined
+        ? rawRequest<{ job: OneClickJob }>(`${base}/confirm`, "POST")
+        : rawRequest<{ job: OneClickJob }>(`${base}/confirm-limited`, "POST", { maxCredits });
 }
 
 export async function recoverOneClickJob(jobId: string): Promise<{ status: string }> {
     return rawRequest<{ status: string }>(`/oneclick/jobs/${encodeURIComponent(jobId)}/recover`, "POST");
 }
 
-export async function resumeOneClickJob(jobId: string): Promise<{ job: OneClickJob }> {
-    return rawRequest<{ job: OneClickJob }>(`/oneclick/jobs/${encodeURIComponent(jobId)}/resume`, "POST");
+export type ReferenceReviewAssets = { editMask: string; editCorrection: string };
+
+export type ReplicaResume = ReplicaRevision | { maxCredits: number; approvedImages?: string[] };
+export type ResumeOptions = ReferenceReviewAssets | ReplicaResume;
+
+export async function resumeOneClickJob(jobId: string, assets?: ResumeOptions): Promise<{ job: OneClickJob }> {
+    return rawRequest<{ job: OneClickJob }>(`/oneclick/jobs/${encodeURIComponent(jobId)}/resume`, "POST", assets);
 }
 
 export async function hideOneClickJob(jobId: string): Promise<{ hidden: boolean }> {

@@ -5,12 +5,23 @@ export const CREATIVE_TOOLS_TIMEOUT_MS = 180_000;
 
 const TOOLS_BASE = "/creative-tools";
 
+export type ReferencePrompt = { productNote: string; extraNote: string };
+export type ReferencePromptRequest = ReferencePrompt & { referenceVideo: string; productRefs: string[] };
+
+export function optimizeReferencePrompt(payload: ReferencePromptRequest, signal?: AbortSignal) {
+    return http.post<ReferencePrompt>(`${TOOLS_BASE}/reference-prompt`, payload, {
+        signal,
+        timeout: CREATIVE_TOOLS_TIMEOUT_MS,
+    });
+}
+
 export type CreativeToolsCapabilities = {
     ffmpeg: boolean;
     asrConfigured: boolean;
     asrModel?: string;
     asrSource?: "stage_model" | "env" | "";
     visionConfigured: boolean;
+    scriptBreakdownConfigured: boolean;
 };
 
 export type CreativeKeyframeMode = "scene" | "interval";

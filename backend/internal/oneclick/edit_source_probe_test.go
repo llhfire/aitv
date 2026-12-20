@@ -159,6 +159,9 @@ func TestEditInputProbesDurationRatioAndOptionalReferences(t *testing.T) {
 			}
 		})
 	}
+	if duration, err := assets.ValidateEditWithDuration(ctx, "user-a", "video-16-5", []string{"image-1"}, nil); err != nil || duration != 16.5 {
+		t.Fatalf("hit planner requires the unrounded video duration: %v, %v", duration, err)
+	}
 	if err := assets.ValidateEditInput(ctx, "user-b", "video-4", nil, nil); err == nil {
 		t.Fatal("foreign owner accepted")
 	}

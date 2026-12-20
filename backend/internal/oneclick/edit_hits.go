@@ -42,9 +42,10 @@ type EditHitRequest struct {
 	SourceVideo string
 	// ImageRefs follows the edit request reference order (optional avatar first,
 	// then product images) so the model can recognize the replacement product.
-	ImageRefs []string
-	Prompt    string
-	Duration  float64
+	ImageRefs    []string
+	Prompt       string
+	Duration     float64
+	DetectSpeech bool
 }
 
 type EditHitDetector interface {
@@ -108,7 +109,7 @@ func (d *QwenEditHitDetector) DetectHits(ctx context.Context, req EditHitRequest
 		}
 		refs = append(refs, dataURL)
 	}
-	frames, err := extractEditHitFrames(ctx, videoPath, dir, req.Duration)
+	frames, err := extractEditHitFrames(ctx, videoPath, dir, req.Duration, req.DetectSpeech)
 	if err != nil {
 		return EditHitPlan{}, err
 	}
@@ -116,19 +117,31 @@ func (d *QwenEditHitDetector) DetectHits(ctx context.Context, req EditHitRequest
 	if err != nil {
 		return EditHitPlan{}, err
 	}
-	results, err := analyzeHitFrames(ctx, client, target, resolved, req.Prompt, refs, frames)
+	results, err := analyzeHitFrames(ctx, client, target, resolved, req, refs, frames)
 	if err != nil {
 		return EditHitPlan{}, err
 	}
-	plan := EditHitPlan{Spans: hitSpansFromSamples(results, frames, req.Duration)}
+	var plan EditHitPlan
+	if req.DetectSpeech && denseReplicaSampling(req.Duration) {
+		plan = shortReplicaHits(results, frames, req.Duration)
+	} else {
+		plan.Spans = hitSpansFromSamples(results, frames, req.Duration)
+	}
 	if len(plan.Spans) == 0 {
 		return plan, nil
 	}
-	cuts, err := detectEditShotCuts(ctx, videoPath, req.Duration)
+	cuts, err := detectSourceCuts(ctx, videoPath, req.Duration, req.DetectSpeech)
 	if err != nil {
 		return EditHitPlan{}, err
 	}
-	plan.ShotCuts = cuts
+	plan.ShotFrames = cuts
+	if req.DetectSpeech {
+		for i, result := range results {
+			if result.Hit && result.Speaking {
+				plan.SpeechFrames = append(plan.SpeechFrames, frames[i].SourceFrame)
+			}
+		}
+	}
 	return plan, nil
 }
 
@@ -181,9 +194,10 @@ func (d *QwenEditHitDetector) referenceDataURL(ctx context.Context, owner, id st
 }
 
 type editHitFrame struct {
-	Index int
-	Time  float64
-	Data  string
+	SourceFrame int
+	Index       int
+	Time        float64
+	Data        string
 }
 
 func resolveEditHitFFmpeg() (string, error) {
@@ -196,10 +210,12 @@ func resolveEditHitFFmpeg() (string, error) {
 	return "", errors.New("视频抽帧组件不可用")
 }
 
-// detectEditShotCuts runs local FFmpeg scene-change detection on the source and
-// maps real camera cuts to nearest whole-second boundaries. The boundaries let
-// planning split multi-shot hits at shots instead of arbitrary durations.
+// Retain even sub-second cuts so the planner can restore the original shots.
 func detectEditShotCuts(ctx context.Context, videoPath string, duration float64) ([]int, error) {
+	return detectSourceCuts(ctx, videoPath, duration, false)
+}
+
+func detectSourceCuts(ctx context.Context, videoPath string, duration float64, enhanced bool) ([]int, error) {
 	ffmpeg, err := resolveEditHitFFmpeg()
 	if err != nil {
 		return nil, errors.New("原视频镜头分析组件不可用")
@@ -211,25 +227,30 @@ func detectEditShotCuts(ctx context.Context, videoPath string, duration float64)
 	if err != nil {
 		return nil, errors.New("原视频镜头分析失败")
 	}
-	_, finalCuts := mediatools.MergeSceneCutsToShots(rawCuts, durationMs, mediatools.DefaultVideoMinShotMs, 64)
-	totalSec := int(math.Round(duration))
-	seen := make(map[int]bool, len(finalCuts))
-	cuts := make([]int, 0, len(finalCuts))
-	for _, cutMs := range finalCuts {
-		cut := int(math.Round(float64(cutMs) / 1000))
-		if cut <= 0 || cut >= totalSec || seen[cut] {
-			continue
+	if enhanced {
+		// Close-ups of the same package against the same backdrop can fall below
+		// the default scene threshold. Admit only isolated secondary peaks.
+		peaks, err := mediatools.DetectVideoSceneCuts(runCtx, ffmpeg, videoPath, durationMs, 0.22)
+		if err != nil {
+			return nil, errors.New("原视频补充镜头分析失败")
 		}
-		seen[cut] = true
-		cuts = append(cuts, cut)
+		rawCuts = mergeReplicaCuts(rawCuts, peaks, durationMs)
+	}
+	frameCount := editFrameCount(duration)
+	cuts := make([]int, 0, len(rawCuts))
+	for _, cutMs := range rawCuts {
+		cut := int(math.Round(float64(cutMs) * editFPS / 1000))
+		if cut > 0 && cut < frameCount {
+			cuts = append(cuts, cut)
+		}
 	}
 	slices.Sort(cuts)
-	return cuts, nil
+	return slices.Compact(cuts), nil
 }
 
-// extractEditHitFrames samples frames roughly once per second (up to 48 frames
-// for longer videos) and returns JPEG data URLs with their timeline timestamps.
-func extractEditHitFrames(ctx context.Context, videoPath, dir string, duration float64) ([]editHitFrame, error) {
+// Short enhanced replicas sample up to four frames per second; all other
+// requests keep their existing cadence. Both paths cap the batch at 48.
+func extractEditHitFrames(ctx context.Context, videoPath, dir string, duration float64, speech bool) ([]editHitFrame, error) {
 	ffmpeg, err := resolveEditHitFFmpeg()
 	if err != nil {
 		return nil, err
@@ -250,11 +271,17 @@ func extractEditHitFrames(ctx context.Context, videoPath, dir string, duration f
 		return nil, errors.New("视频抽帧目录不可用")
 	}
 	pattern := filepath.Join(framesDir, "frame-%03d.jpg")
+	filter := fmt.Sprintf("fps=1/%s:eof_action=pass", strconv.FormatFloat(step, 'f', 3, 64))
+	var samples []int
+	if speech {
+		samples, filter = speechSamples(duration, int(step)*editFPS, count)
+		count = len(samples)
+	}
 	runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, ffmpeg, "-nostdin", "-hide_banner", "-y", "-loglevel", "error",
 		"-i", videoPath, "-an", "-sn", "-dn",
-		"-vf", fmt.Sprintf("fps=1/%s,scale='min(640,iw)':-2", strconv.FormatFloat(step, 'f', 3, 64)),
+		"-vf", filter+",scale='min(640,iw)':-2",
 		"-frames:v", strconv.Itoa(count), "-q:v", "3", pattern)
 	mediatools.HideConsole(cmd)
 	cmd.Stdout = io.Discard
@@ -267,8 +294,8 @@ func extractEditHitFrames(ctx context.Context, videoPath, dir string, duration f
 		return nil, errors.New("原视频抽帧失败")
 	}
 	slices.Sort(paths)
-	if len(paths) == 0 {
-		return nil, errors.New("原视频未能抽取画面帧")
+	if len(paths) == 0 || speech && denseReplicaSampling(duration) && len(paths) != count {
+		return nil, errors.New("原视频未能完整抽取画面帧")
 	}
 	if len(paths) > count {
 		paths = paths[:count]
@@ -296,10 +323,18 @@ func extractEditHitFrames(ctx context.Context, videoPath, dir string, duration f
 		if timeSec > duration {
 			timeSec = duration
 		}
+		var sample int
+		if speech {
+			sample = samples[index]
+			if denseReplicaSampling(duration) {
+				timeSec = float64(sample) / editFPS
+			}
+		}
 		frames = append(frames, editHitFrame{
-			Index: index + 1,
-			Time:  timeSec,
-			Data:  "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data),
+			SourceFrame: sample,
+			Index:       index + 1,
+			Time:        timeSec,
+			Data:        "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data),
 		})
 	}
 	return frames, nil
@@ -327,9 +362,10 @@ func (d *QwenEditHitDetector) modelClient(ctx context.Context, endpoint string) 
 }
 
 type hitFrameResult struct {
-	Index  int
-	Hit    bool
-	Reason string
+	Speaking bool
+	Index    int
+	Hit      bool
+	Reason   string
 }
 
 type hitBatchOutcome struct {
@@ -337,7 +373,7 @@ type hitBatchOutcome struct {
 	err     error
 }
 
-func analyzeHitFrames(ctx context.Context, client *http.Client, target string, resolved ResolvedModel, prompt string, refs []string, frames []editHitFrame) ([]hitFrameResult, error) {
+func analyzeHitFrames(ctx context.Context, client *http.Client, target string, resolved ResolvedModel, req EditHitRequest, refs []string, frames []editHitFrame) ([]hitFrameResult, error) {
 	if len(frames) == 0 {
 		return nil, nil
 	}
@@ -366,7 +402,7 @@ func analyzeHitFrames(ctx context.Context, client *http.Client, target string, r
 				return
 			}
 			defer func() { <-sem }()
-			results, err := analyzeHitBatch(batchCtx, client, target, resolved, prompt, refs, batch)
+			results, err := analyzeHitBatch(batchCtx, client, target, resolved, req, refs, batch)
 			if err != nil {
 				cancel()
 			}
@@ -397,14 +433,18 @@ func analyzeHitFrames(ctx context.Context, client *http.Client, target string, r
 	return all, nil
 }
 
-func analyzeHitBatch(ctx context.Context, client *http.Client, target string, resolved ResolvedModel, prompt string, refs []string, batch []editHitFrame) ([]hitFrameResult, error) {
-	parts := []any{map[string]any{"type": "text", "text": hitAnalysisInstruction(prompt, len(refs), batch[0].Index, batch[len(batch)-1].Index)}}
+func analyzeHitBatch(ctx context.Context, client *http.Client, target string, resolved ResolvedModel, req EditHitRequest, refs []string, batch []editHitFrame) ([]hitFrameResult, error) {
+	parts := []any{map[string]any{"type": "text", "text": hitAnalysisInstruction(req, len(refs), batch[0].Index, batch[len(batch)-1].Index)}}
 	for index, dataURL := range refs {
 		parts = append(parts, map[string]any{"type": "text", "text": fmt.Sprintf("图片%d（用户用于替换的新产品参考图）", index+1)})
 		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": dataURL}})
 	}
 	for _, frame := range batch {
-		parts = append(parts, map[string]any{"type": "text", "text": fmt.Sprintf("帧 %d，时间 %.2f 秒", frame.Index, frame.Time)})
+		seconds := frame.Time
+		if req.DetectSpeech {
+			seconds = float64(frame.SourceFrame) / editFPS
+		}
+		parts = append(parts, map[string]any{"type": "text", "text": fmt.Sprintf("帧 %d，时间 %.2f 秒", frame.Index, seconds)})
 		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": frame.Data}})
 	}
 	messages := []any{
@@ -420,7 +460,7 @@ func analyzeHitBatch(ctx context.Context, client *http.Client, target string, re
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		results, err := postHitBatch(ctx, client, target, resolved.Secret, payload, batch)
+		results, err := postPlanningHitBatch(ctx, client, target, resolved.Secret, payload, batch)
 		if err == nil {
 			return results, nil
 		}
@@ -432,32 +472,68 @@ func analyzeHitBatch(ctx context.Context, client *http.Client, target string, re
 	return nil, lastErr
 }
 
-func postHitBatch(ctx context.Context, client *http.Client, target, secret string, payload []byte, batch []editHitFrame) ([]hitFrameResult, error) {
+func postPlanningHitBatch(ctx context.Context, client *http.Client, target, secret string, payload []byte, batch []editHitFrame) ([]hitFrameResult, error) {
+	content, err := postVision(ctx, client, target, secret, payload)
+	if err != nil {
+		return nil, err
+	}
+	return parseHitResults(content, batch)
+}
+func postVision(ctx context.Context, client *http.Client, target, secret string, payload []byte) (string, error) {
+	return postVisionRequest(ctx, client, target, secret, payload, false)
+}
+
+func postVisionRequest(ctx context.Context, client *http.Client, target, secret string, payload []byte, inspect bool) (string, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, target, bytes.NewReader(payload))
 	if err != nil {
-		return nil, errors.New("画面分析请求无效")
+		return "", errors.New("画面分析请求无效")
 	}
 	req.Header.Set("Authorization", "Bearer "+secret)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("画面分析模型请求失败")
+		if inspect {
+			if cause := inspectionTransportError(reqCtx, err); cause != nil {
+				return "", cause
+			}
+		}
+		return "", errors.New("画面分析模型请求失败")
 	}
 	defer response.Body.Close()
+	if inspect {
+		if reqCtx.Err() != nil {
+			return "", reqCtx.Err()
+		}
+		if response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusGatewayTimeout {
+			return "", errInspectionServiceTimeout
+		}
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, errors.New("画面分析模型请求失败")
+		return "", errors.New("画面分析模型请求失败")
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, editHitResponseLimit+1))
+	if inspect {
+		if cause := inspectionTransportError(reqCtx, err); cause != nil {
+			return "", cause
+		}
+	}
 	if err != nil || int64(len(raw)) > editHitResponseLimit {
-		return nil, errors.New("画面分析模型响应无效")
+		return "", errors.New("画面分析模型响应无效")
+	}
+	if inspect {
+		content, err := inspectionChatContent(raw)
+		if err != nil {
+			return "", inspectionBody
+		}
+		return content, reqCtx.Err()
 	}
 	content, err := extractChatContent(raw)
 	if err != nil {
-		return nil, errors.New("画面分析模型响应无效")
+		return "", errors.New("画面分析模型响应无效")
 	}
-	return parseHitResults(content, batch)
+	return content, nil
 }
 
 func extractChatContent(raw []byte) (string, error) {
@@ -471,7 +547,11 @@ func extractChatContent(raw []byte) (string, error) {
 	if json.Unmarshal(raw, &parsed) != nil || len(parsed.Choices) == 0 {
 		return "", errors.New("invalid response")
 	}
-	contentRaw := bytes.TrimSpace(parsed.Choices[0].Message.Content)
+	return chatText(parsed.Choices[0].Message.Content, false)
+}
+
+func chatText(content json.RawMessage, inspection bool) (string, error) {
+	contentRaw := bytes.TrimSpace(content)
 	if len(contentRaw) == 0 {
 		return "", errors.New("empty content")
 	}
@@ -493,6 +573,8 @@ func extractChatContent(raw []byte) (string, error) {
 	for _, part := range parts {
 		if part.Type == "text" || part.Type == "" {
 			builder.WriteString(part.Text)
+		} else if inspection {
+			return "", inspectionBody
 		}
 	}
 	if strings.TrimSpace(builder.String()) == "" {
@@ -501,11 +583,11 @@ func extractChatContent(raw []byte) (string, error) {
 	return builder.String(), nil
 }
 
-func hitAnalysisInstruction(prompt string, refCount, firstFrame, lastFrame int) string {
+func hitAnalysisInstruction(req EditHitRequest, refCount, firstFrame, lastFrame int) string {
 	var builder strings.Builder
 	builder.WriteString("你的任务：观看短视频抽帧，判断每一帧画面中是否出现了「用户编辑需求里需要被替换或修改的目标对象」。\n")
 	builder.WriteString("用户编辑需求：\n")
-	builder.WriteString(strings.TrimSpace(prompt))
+	builder.WriteString(strings.TrimSpace(req.Prompt))
 	builder.WriteString("\n\n判定规则：\n")
 	builder.WriteString("1. 只按用户编辑需求中明确指定的目标对象判断是否命中；需求没有指定的其他商品、小包装、同类品牌包装或背景物品都不算命中。\n")
 	builder.WriteString("2. 需求里的大礼盒、大包装袋、礼盒与普通小包装零食袋不是同一对象：小袋装、独立小包装、散装内袋，即使颜色和品牌与礼盒相同，也不属于大礼盒，不能命中。\n")
@@ -517,13 +599,30 @@ func hitAnalysisInstruction(prompt string, refCount, firstFrame, lastFrame int) 
 	builder.WriteString("6. 画面中同时出现目标对象和其他小包装时，只要目标对象确实是画面主要展示对象就算命中。\n")
 	builder.WriteString("7. 拿不准、看不清或目标对象不在画面中时判 false，不要猜测。\n")
 	builder.WriteString("8. 只能输出严格合法的 JSON，不要 Markdown 代码块或额外解释。\n")
-	builder.WriteString(fmt.Sprintf(`输出格式：{"results":[{"frame":%d,"hit":true,"reason":"不超过30字的简短原因"}]}`+"\n", firstFrame))
+	fields := ""
+	if req.DetectSpeech {
+		builder.WriteString(speechInstruction)
+		fields = `,"faceVisible":false,"speaking":false`
+	}
+	builder.WriteString(fmt.Sprintf(`输出格式：{"results":[{"frame":%d,"hit":true,"reason":"不超过30字的简短原因"%s}]}`+"\n", firstFrame, fields))
 	builder.WriteString(fmt.Sprintf("本批需要判断的帧序号为 %d 到 %d，共 %d 帧；每一帧必须返回一项且 frame 必须是给定的帧序号，不要遗漏或新增。", firstFrame, lastFrame, lastFrame-firstFrame+1))
 	return builder.String()
 }
 
 func parseHitResults(content string, batch []editHitFrame) ([]hitFrameResult, error) {
+	return decodeHitResults(content, batch, false)
+}
+func decodeHitResults(content string, batch []editHitFrame, strict bool) ([]hitFrameResult, error) {
 	trimmed := strings.TrimSpace(content)
+	if strict {
+		d := json.NewDecoder(strings.NewReader(trimmed))
+		if !strings.HasPrefix(trimmed, "{") || !unambiguousInspectionValue(d, 0, false) {
+			return nil, inspectionBody
+		}
+		if _, err := d.Token(); err != io.EOF {
+			return nil, inspectionBody
+		}
+	}
 	if strings.HasPrefix(trimmed, "```") {
 		trimmed = strings.TrimPrefix(trimmed, "```json")
 		trimmed = strings.TrimPrefix(trimmed, "```JSON")
@@ -537,35 +636,50 @@ func parseHitResults(content string, batch []editHitFrame) ([]hitFrameResult, er
 	}
 	var payload struct {
 		Results []struct {
-			Frame  int    `json:"frame"`
-			Hit    *bool  `json:"hit"`
-			Reason string `json:"reason"`
+			Frame       int             `json:"frame"`
+			Hit         *bool           `json:"hit"`
+			Reason      string          `json:"reason"`
+			FaceVisible json.RawMessage `json:"faceVisible"`
+			Speaking    json.RawMessage `json:"speaking"`
 		} `json:"results"`
 	}
-	if json.Unmarshal([]byte(trimmed[start:end+1]), &payload) != nil || len(payload.Results) == 0 {
+	decoder := json.NewDecoder(strings.NewReader(trimmed[start : end+1]))
+	if strict {
+		decoder.DisallowUnknownFields()
+	}
+	if decoder.Decode(&payload) != nil || decoder.Decode(new(any)) != io.EOF || len(payload.Results) == 0 {
 		return nil, errors.New("画面分析结果格式无效")
 	}
 	allowed := make(map[int]bool, len(batch))
 	for _, frame := range batch {
 		allowed[frame.Index] = true
 	}
-	seen := make(map[int]bool, len(batch))
-	hitByFrame := make(map[int]bool, len(batch))
-	reasonByFrame := make(map[int]string, len(batch))
+	byFrame := make(map[int]hitFrameResult, len(batch))
 	for _, item := range payload.Results {
-		if !allowed[item.Frame] || seen[item.Frame] || item.Hit == nil {
+		if _, seen := byFrame[item.Frame]; !allowed[item.Frame] || seen || item.Hit == nil {
 			return nil, errors.New("画面分析结果帧序号无效")
 		}
-		seen[item.Frame] = true
-		hitByFrame[item.Frame] = *item.Hit
-		reasonByFrame[item.Frame] = item.Reason
+		if strict {
+			for _, flag := range []json.RawMessage{item.FaceVisible, item.Speaking} {
+				if len(flag) > 0 && string(flag) != "true" && string(flag) != "false" {
+					return nil, inspectionBody
+				}
+			}
+			if *item.Hit && (strings.TrimSpace(item.Reason) == "" || strings.TrimSpace(item.Reason) == "通过") {
+				return nil, inspectionBody
+			}
+		}
+		byFrame[item.Frame] = hitFrameResult{
+			Index: item.Frame, Hit: *item.Hit, Reason: item.Reason,
+			Speaking: string(item.FaceVisible) == "true" && string(item.Speaking) == "true",
+		}
 	}
-	if len(seen) != len(batch) {
+	if len(byFrame) != len(batch) {
 		return nil, errors.New("画面分析结果不完整")
 	}
 	results := make([]hitFrameResult, 0, len(batch))
 	for _, frame := range batch {
-		results = append(results, hitFrameResult{Index: frame.Index, Hit: hitByFrame[frame.Index], Reason: reasonByFrame[frame.Index]})
+		results = append(results, byFrame[frame.Index])
 	}
 	return results, nil
 }

@@ -423,3 +423,24 @@ func TestRenderAutoEditRejectsInvalidInputs(t *testing.T) {
 		}
 	})
 }
+
+func TestCaptionPlacementUsesProbedEnd(t *testing.T) {
+	video := synthesizeTestVideo(t, "testsrc=duration=2:size=160x90:rate=10")
+	clips, subs, duration, err := prepareAutoEditClips(context.Background(), []AutoEditClip{
+		{Kind: "live_clip", SourcePath: video, EndMs: 8000, Speed: 2, SourceSubtitles: []AutoEditSubtitle{{StartMs: 1500, EndMs: 8000, Text: "cut"}}},
+		{Kind: "live_clip", SourcePath: video, StartMs: 500, EndMs: 1500, SourceSubtitles: []AutoEditSubtitle{{StartMs: 500, EndMs: 1200, Text: "next"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(clips) != 2 || len(subs) != 2 || duration != 2000 || subs[0].StartMs != 750 || subs[0].EndMs != 1000 || subs[1].StartMs != 1000 || subs[1].EndMs != 1700 {
+		t.Fatalf("duration=%d, subtitles=%+v", duration, subs)
+	}
+}
+
+func TestUnevenTranscriptDoesNotBridgePauses(t *testing.T) {
+	lines := DistributeTranscriptToSpeech("第一句。第二句。第三句。", []SpeechSegment{{StartMs: 0, EndMs: 2085}, {StartMs: 2928, EndMs: 6000}})
+	if len(lines) != 3 || lines[0].End != 2.085 || lines[1].Start != 2.928 || lines[2].End != 6 {
+		t.Fatalf("lines: %+v", lines)
+	}
+}

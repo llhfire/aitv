@@ -1,0 +1,10 @@
+[Unit]
+Description=Check BeefTV release retention and build cache hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=90s
+
+[Install]
+WantedBy=timers.target

@@ -85,7 +85,7 @@ func TestResumeEnforcesActiveJobLimitWithoutDebiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := balance(t, q)
-	if _, err = budget.Resume(ctx, "user-a", failed.ID); !errors.Is(err, ErrTooManyActive) {
+	if _, err = budget.Resume(ctx, "user-a", failed.ID, nil); !errors.Is(err, ErrTooManyActive) {
 		t.Fatalf("resume error = %v want ErrTooManyActive", err)
 	}
 	if got := balance(t, q); got != before {
@@ -94,7 +94,7 @@ func TestResumeEnforcesActiveJobLimitWithoutDebiting(t *testing.T) {
 	if err = q.db.Model(&Job{}).Where("id = ?", active.ID).Update("status", "completed").Error; err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := budget.Resume(ctx, "user-a", failed.ID)
+	resumed, err := budget.Resume(ctx, "user-a", failed.ID, nil)
 	if err != nil || resumed.Status != "queued" {
 		t.Fatalf("resume after slot freed = %v err = %v", resumed, err)
 	}

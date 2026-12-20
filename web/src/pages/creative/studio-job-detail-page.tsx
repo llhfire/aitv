@@ -19,11 +19,18 @@ import {
     type CoreStudioKind,
     type OneClickJobDetail,
     type OneClickJobHistory,
+    type ResumeOptions,
 } from "@/services/api/creative-oneclick";
+import { ReplicaTrial, trialTargets } from "./replica-trial";
+import { canResumeReferenceReview, ReferenceReviewResume } from "./reference-review-resume";
 
 export default function StudioJobDetailPage({ kind }: { kind: CoreStudioKind }) {
-    const meta = useMemo(() => CORE_STUDIOS.find((item) => item.kind === kind)!, [kind]);
     const { jobId = "" } = useParams();
+    return <StudioJobDetail key={jobId} kind={kind} jobId={jobId} />;
+}
+
+function StudioJobDetail({ kind, jobId }: { kind: CoreStudioKind; jobId: string }) {
+    const meta = useMemo(() => CORE_STUDIOS.find((item) => item.kind === kind)!, [kind]);
     const navigate = useNavigate();
     const [detail, setDetail] = useState<OneClickJobDetail | null>(null);
     const [history, setHistory] = useState<OneClickJobHistory | null>(null);
@@ -74,13 +81,17 @@ export default function StudioJobDetailPage({ kind }: { kind: CoreStudioKind }) 
         return () => window.clearInterval(timer);
     }, [jobStatus, load]);
 
-    async function handleAction(action: "resume" | "recover" | "archive") {
+    async function handleAction(action: "resume" | "recover" | "archive", assets?: ResumeOptions) {
         if (busy) return;
         setBusy(true);
         try {
             if (action === "resume") {
-                await resumeOneClickJob(jobId);
-                setNotice("已按未完成步骤提交补跑，已完成分段不会重复扣费。");
+                const result = await resumeOneClickJob(jobId, assets);
+                setDetail((current) => current ? { ...current, job: result.job, resume: undefined } : null);
+                setNotice(assets && "editMask" in assets ? "已提交校正，将复用已生成片段重新复核。"
+                    : assets && "approvedImages" in assets ? "已提交关键帧人工批准，视频仍需复核。"
+                    : assets && "replicaStep" in assets ? "已提交镜头更新，请查看复核进度。"
+                    : "已按未完成步骤提交补跑，已完成分段不会重复扣费。");
                 await load({ silent: true });
             } else if (action === "recover") {
                 await recoverOneClickJob(jobId);
@@ -99,7 +110,7 @@ export default function StudioJobDetailPage({ kind }: { kind: CoreStudioKind }) 
 
     const job = detail?.job;
     const title = job?.title?.trim() || meta.title;
-    const canCopy = hasCopyableSummary(detail?.inputSummary);
+    const canCopy = hasCopyableSummary(detail?.inputSummary) && !detail?.replicaShots?.some((shot) => shot.sourceIndex);
     const canArchive = job?.status === "completed" || job?.status === "failed";
 
     return (
@@ -189,22 +200,31 @@ export default function StudioJobDetailPage({ kind }: { kind: CoreStudioKind }) 
                         onRecover={() => void handleAction("recover")}
                         onHide={() => void handleAction("archive")}
                         onRestore={() => undefined}
-                        onResume={() => void handleAction("resume")}
+                        onResume={(_, options) => void handleAction("resume", options)}
+                        replicaTrial={kind === "ad-reference" && detail.job.mode === "replica" && detail.replicaShots
+                            && trialTargets(detail.replicaShots).length > 0
+                            ? <ReplicaTrial jobId={jobId} shots={detail.replicaShots} busy={busy} /> : null}
                         renderDetails={(current) => {
                             const summaryRows = inputSummaryRows(current.job.kind, current.inputSummary);
-                            if (summaryRows.length === 0) return null;
+                            const correction = kind === "ad-reference" && canResumeReferenceReview(current) ? (
+                                <ReferenceReviewResume jobId={jobId} busy={busy} onResume={(assets) => void handleAction("resume", assets)} />
+                            ) : null;
+                            if (summaryRows.length === 0) return correction;
                             return (
-                                <div className="rounded-lg border border-border bg-surface p-3">
-                                    <h3 className="mb-2 text-[var(--fs-caption)] font-medium text-muted-foreground">任务参数</h3>
-                                    <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
-                                        {summaryRows.map((row) => (
-                                            <div key={row.label} className="min-w-0 text-[var(--fs-caption)]">
-                                                <dt className="text-muted-foreground">{row.label}</dt>
-                                                <dd className="mt-0.5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{row.value}</dd>
-                                            </div>
-                                        ))}
-                                    </dl>
-                                </div>
+                                <>
+                                    {correction}
+                                    <div className="rounded-lg border border-border bg-surface p-3">
+                                        <h3 className="mb-2 text-[var(--fs-caption)] font-medium text-muted-foreground">任务参数</h3>
+                                        <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                                            {summaryRows.map((row) => (
+                                                <div key={row.label} className="min-w-0 text-[var(--fs-caption)]">
+                                                    <dt className="text-muted-foreground">{row.label}</dt>
+                                                    <dd className="mt-0.5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{row.value}</dd>
+                                                </div>
+                                            ))}
+                                        </dl>
+                                    </div>
+                                </>
                             );
                         }}
                     />

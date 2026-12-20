@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,7 +29,7 @@ func (p *staticEditHitPlanner) PlanHits(_ context.Context, req EditHitRequest) (
 	defer p.mu.Unlock()
 	p.calls++
 	p.last = req
-	return EditHitPlan{Spans: append([]EditHitSpan{}, p.spans...), ShotCuts: append([]int{}, p.shotCuts...)}, p.err
+	return EditHitPlan{Spans: append([]EditHitSpan{}, p.spans...), ShotFrames: append([]int{}, p.shotCuts...)}, p.err
 }
 
 type hitTimelineFake struct {
@@ -44,9 +45,12 @@ type hitTimelineFake struct {
 	timelineSplitIDs []string
 }
 
-func (f *hitTimelineFake) SplitEditRanges(_ context.Context, _, _, source string, ranges []EditHitSpan) ([]string, error) {
+func (f *hitTimelineFake) SplitEditWindows(_ context.Context, _, _, source string, ranges []EditHitSpan, windows [][]EditWindow) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(windows) != len(ranges) {
+		return nil, ErrInvalid
+	}
 	f.splitCalls++
 	f.splitRanges = append([]EditHitSpan{}, ranges...)
 	f.splitSource = source
@@ -114,8 +118,8 @@ func TestEditHitFlowQuoteCheckAndTimelineExecution(t *testing.T) {
 		t.Fatalf("split ranges = %v", composer.splitRanges)
 	}
 	wantClips := []EditedTimelineClip{
-		{StartSec: 4, EndSec: 8, ResourceID: "resource-reference-edit-01"},
-		{StartSec: 10, EndSec: 18, ResourceID: "resource-reference-edit-02"},
+		{StartSec: 4, EndSec: 8, ResourceID: "resource-reference-edit-01", Windows: []EditWindow{{120, 150}}},
+		{StartSec: 10, EndSec: 18, ResourceID: "resource-reference-edit-02", Windows: []EditWindow{{300, 540}}},
 	}
 	if fmt.Sprint(composer.timelineClips) != fmt.Sprint(wantClips) {
 		t.Fatalf("timeline clips = %#v want %#v", composer.timelineClips, wantClips)
@@ -245,7 +249,7 @@ func TestEditHitFlowResumeReusesSamePlan(t *testing.T) {
 	if err != nil || !preview.Available || len(preview.Lines) != 2 || preview.Lines[0].Name != "reference-edit-01" || preview.Lines[1].Name != "reference-merge" {
 		t.Fatalf("resume preview %+v %v", preview, err)
 	}
-	resumed, err := budget.Resume(ctx, "user-a", job.ID)
+	resumed, err := budget.Resume(ctx, "user-a", job.ID, nil)
 	if err != nil || resumed.Status != "queued" {
 		t.Fatalf("resume %v %v", resumed, err)
 	}
@@ -304,13 +308,27 @@ func TestEditHitHTTPQuoteUsesSharedPlanner(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	var response struct {
-		Lines []BudgetLine `json:"lines"`
+		Quote        BudgetQuote   `json:"quote"`
+		Lines        []BudgetLine  `json:"lines"`
+		EditSegments []EditHitSpan `json:"editSegments"`
 	}
 	if err = json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
 	if len(response.Lines) != 3 || response.Lines[0].Name != "reference-edit-01" || response.Lines[1].Name != "reference-edit-02" || response.Lines[2].Name != "reference-merge" {
 		t.Fatalf("lines = %+v", response.Lines)
+	}
+	want := []EditHitSpan{{StartSec: 4, EndSec: 8}, {StartSec: 10, EndSec: 18}}
+	if !slices.Equal(response.EditSegments, want) {
+		t.Fatalf("edit segments = %v, want %v", response.EditSegments, want)
+	}
+	get := httptest.NewRequest(http.MethodGet, origin+"/api/oneclick/jobs/quotes/"+response.Quote.ID, nil)
+	get.Header.Set("X-Creative-Workspace-Id", "user-a")
+	stored := httptest.NewRecorder()
+	handler.ServeHTTP(stored, get)
+	var fields map[string]json.RawMessage
+	if stored.Code != http.StatusOK || json.Unmarshal(stored.Body.Bytes(), &fields) != nil || fields["editSegments"] != nil {
+		t.Fatalf("unexpected stored quote response %d %s", stored.Code, stored.Body)
 	}
 	if planner.calls != 2 {
 		t.Fatalf("planner calls = %d", planner.calls)
@@ -321,7 +339,7 @@ func TestEditHitFlowSplitsAtShotCutsButKeepsOneTakeWhole(t *testing.T) {
 	ctx := context.Background()
 	input := json.RawMessage(`{"referenceMode":"edit","referenceVideo":"video","productRefs":["product"],"productNote":"替换大礼盒"}`)
 	budget, _ := newLongBudgetFixture(t, 100, 29)
-	budget.EditPlanner = &staticEditHitPlanner{spans: []EditHitSpan{{StartSec: 0, EndSec: 15}}, shotCuts: []int{5, 10}}
+	budget.EditPlanner = &staticEditHitPlanner{spans: []EditHitSpan{{StartSec: 0, EndSec: 15}}, shotCuts: []int{150, 300}}
 	quote, lines, err := budget.Quote(ctx, "user-a", "ad-reference", input)
 	if err != nil {
 		t.Fatal(err)
