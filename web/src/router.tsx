@@ -12,7 +12,9 @@ import {
     loadCanvasPage,
     loadCanvasProjectPage,
     loadCreatePage,
+    loadCreditsPage,
     loadPluginsPage,
+    loadPromoterPage,
     loadSkillsPage,
 } from "@/lib/workspace-route-modules";
 import { adminConsoleRoutes } from "@/pages/admin/admin-routes";
@@ -24,8 +26,12 @@ const MarketingStudioPage = lazy(() => import("@/pages/creative/marketing-studio
 const DramaStudioPage = lazy(() => import("@/pages/creative/drama-studio"));
 const AdSkitStudioPage = lazy(() => import("@/pages/creative/ad-skit-studio"));
 const AdReferenceStudioPage = lazy(() => import("@/pages/creative/ad-reference-studio"));
+const StudioListPage = lazy(() => import("@/pages/creative/studio-list-page"));
+const StudioJobDetailPage = lazy(() => import("@/pages/creative/studio-job-detail-page"));
 const CreativeToolboxPage = lazy(() => import("@/pages/creative/creative-toolbox"));
 const CreativeTaskCenterPage = lazy(() => import("@/pages/creative/task-center"));
+const CreditsPage = lazy(loadCreditsPage);
+const PromoterPage = lazy(loadPromoterPage);
 const AssetsPage = lazy(loadAssetsPage);
 const CanvasPage = lazy(loadCanvasPage);
 const CanvasProjectPage = lazy(loadCanvasProjectPage);
@@ -121,16 +127,24 @@ export const router = createWorkspaceRouter([
             },
             { path: "/studio/oneclick", element: <Navigate to="/studio/marketing" replace /> },
             ...creativeCommerceRoutes,
-            { path: "/studio/marketing", element: deferred(<MarketingStudioPage />) },
-            { path: "/studio/drama", element: deferred(<DramaStudioPage />) },
-            { path: "/studio/skit", element: deferred(<AdSkitStudioPage />) },
-            { path: "/studio/reference", element: deferred(<AdReferenceStudioPage />) },
+            { path: "/studio/marketing", element: deferred(<StudioListPage kind="marketing-studio" />) },
+            { path: "/studio/marketing/new", element: deferred(<MarketingStudioPage />) },
+            { path: "/studio/marketing/:jobId", element: deferred(<StudioJobDetailPage kind="marketing-studio" />) },
+            { path: "/studio/drama", element: deferred(<StudioListPage kind="drama-studio" />) },
+            { path: "/studio/drama/new", element: deferred(<DramaStudioPage />) },
+            { path: "/studio/drama/:jobId", element: deferred(<StudioJobDetailPage kind="drama-studio" />) },
+            { path: "/studio/skit", element: deferred(<StudioListPage kind="ad-skit" />) },
+            { path: "/studio/skit/new", element: deferred(<AdSkitStudioPage />) },
+            { path: "/studio/skit/:jobId", element: deferred(<StudioJobDetailPage kind="ad-skit" />) },
+            { path: "/studio/reference", element: deferred(<StudioListPage kind="ad-reference" />) },
+            { path: "/studio/reference/new", element: deferred(<AdReferenceStudioPage />) },
+            { path: "/studio/reference/:jobId", element: deferred(<StudioJobDetailPage kind="ad-reference" />) },
             { path: "/studio/tools", element: deferred(<CreativeToolboxPage />) },
             { path: "/library", element: deferred(<CreativeLibraryPage />) },
+            { path: "/credits", element: deferred(<CreditsPage />) },
+            { path: "/promoter", element: deferred(<PromoterPage />) },
             { path: "/archive", element: deferred(<CreativeArchivePage />) },
             { path: "/assets", element: deferred(<AssetsPage />) },
-            { path: "/studio/drama", element: <Navigate to="/project" replace /> },
-            { path: "/studio/drama/:projectId", element: <Navigate to="/project" replace /> },
             { path: "/skills", element: deferred(<SkillsPage />) },
             { path: "/skill", element: <Navigate to="/skills" replace /> },
             { path: "/skills/reference", element: <Navigate to="/" replace /> },

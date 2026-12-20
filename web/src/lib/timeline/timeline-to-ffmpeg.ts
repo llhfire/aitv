@@ -1,3 +1,4 @@
+import { serializeSrtEntries } from "./srt-parser";
 import type { TimelineClip, TimelineProject } from "@/types/timeline";
 
 export type TimelineRenderSource = {
@@ -40,24 +41,17 @@ export function getOrderedSubtitleClips(timeline: TimelineProject): TimelineClip
         .sort((a, b) => a.startMs - b.startMs || a.trackId.localeCompare(b.trackId));
 }
 
-/** 毫秒 → SRT 时间码 hh:mm:ss,mmm */
-export function formatSrtTimestamp(ms: number): string {
-    const safe = Math.max(0, Math.round(ms));
-    const pad = (value: number, length = 2) => String(value).padStart(length, "0");
-    const hours = Math.floor(safe / 3_600_000);
-    const minutes = Math.floor((safe % 3_600_000) / 60_000);
-    const seconds = Math.floor((safe % 60_000) / 1_000);
-    const millis = safe % 1_000;
-    return `${pad(hours)}:${pad(minutes)}:${pad(seconds)},${pad(millis, 3)}`;
-}
+export { formatSrtTimestamp } from "./srt-parser";
 
 /** 字幕轨片段 → SRT 文件内容（时间线全局时间） */
 export function buildSubtitleSrt(clips: TimelineClip[]): string {
-    return getOrderedSubtitleClips({ version: 2, tracks: [], clips, durationMs: 0 })
+    const entries = getOrderedSubtitleClips({ version: 2, tracks: [], clips, durationMs: 0 })
         .filter((clip) => clip.text && clip.durationMs > 0)
-        .map((clip, index) => {
-            const text = (clip.text || "").replace(/\r?\n/g, " ").trim();
-            return [String(index + 1), `${formatSrtTimestamp(clip.startMs)} --> ${formatSrtTimestamp(clip.startMs + clip.durationMs)}`, text].join("\n");
-        })
-        .join("\n\n");
+        .map((clip, index) => ({
+            index: index + 1,
+            startMs: clip.startMs,
+            endMs: clip.startMs + clip.durationMs,
+            text: (clip.text || "").replace(/\r?\n/g, " ").trim(),
+        }));
+    return serializeSrtEntries(entries).slice(0, -1);
 }

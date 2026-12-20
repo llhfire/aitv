@@ -60,29 +60,95 @@ type commerceShootPrepDTO struct {
 	Props        []string `json:"props"`
 }
 
+type commerceBriefDigestDTO struct {
+	BrandName             string   `json:"brandName"`
+	ProductName           string   `json:"productName"`
+	ProductLink           string   `json:"productLink"`
+	RequiredSellingPoints []string `json:"requiredSellingPoints"`
+	OptionalSellingPoints []string `json:"optionalSellingPoints"`
+	MustShootShots        []string `json:"mustShootShots"`
+	Directions            []string `json:"directions"`
+	PublishNotes          []string `json:"publishNotes"`
+	FormatSpecs           []string `json:"formatSpecs"`
+	ComplianceRules       []string `json:"complianceRules"`
+}
+
 type commerceScriptShotDTO struct {
+	ShotNo          string `json:"shotNo"`
+	TimeRange       string `json:"timeRange"`
+	DurationSec     int    `json:"durationSec"`
+	Camera          string `json:"camera"`
+	Action          string `json:"action"`
+	SpokenText      string `json:"spokenText"`
+	OverlayHint     string `json:"overlayHint"`
+	SoundEffect     string `json:"soundEffect"`
+	CertificateNote string `json:"certificateNote"`
+	Section         string `json:"section"`
+	SlotType        string `json:"slotType"`
+	AiStyle         string `json:"aiStyle"`
+	AiPrompt        string `json:"aiPrompt"`
+}
+
+type commerceVideoSlotDTO struct {
+	ID          string `json:"id"`
+	Order       int    `json:"order"`
 	ShotNo      string `json:"shotNo"`
+	Section     string `json:"section"`
+	StartSec    int    `json:"startSec"`
+	EndSec      int    `json:"endSec"`
 	TimeRange   string `json:"timeRange"`
 	DurationSec int    `json:"durationSec"`
-	Camera      string `json:"camera"`
-	Action      string `json:"action"`
+	SlotType    string `json:"slotType"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
 	SpokenText  string `json:"spokenText"`
-	OverlayHint string `json:"overlayHint"`
+	OverlayText string `json:"overlayText"`
+	MediaKind   string `json:"mediaKind"`
+	AiStyle     string `json:"aiStyle"`
+	AiPrompt    string `json:"aiPrompt"`
+}
+
+type commerceAIInsertionDTO struct {
+	ID            string `json:"id"`
+	SlotID        string `json:"slotId"`
+	ShotNo        string `json:"shotNo"`
+	Position      string `json:"position"`
+	PositionLabel string `json:"positionLabel"`
+	Style         string `json:"style"`
+	StyleLabel    string `json:"styleLabel"`
+	Title         string `json:"title"`
+	Reason        string `json:"reason"`
+	Prompt        string `json:"prompt"`
+	MediaKind     string `json:"mediaKind"`
+	DurationSec   int    `json:"durationSec"`
 }
 
 type commerceScriptVersionDTO struct {
-	ID          string                  `json:"id"`
-	Name        string                  `json:"name"`
-	Angle       string                  `json:"angle"`
-	Summary     string                  `json:"summary"`
-	DurationSec int                     `json:"durationSec"`
-	Shots       []commerceScriptShotDTO `json:"shots"`
+	ID           string                   `json:"id"`
+	Name         string                   `json:"name"`
+	Angle        string                   `json:"angle"`
+	Summary      string                   `json:"summary"`
+	DurationSec  int                      `json:"durationSec"`
+	OralScript   string                   `json:"oralScript"`
+	Shots        []commerceScriptShotDTO  `json:"shots"`
+	VideoSlots   []commerceVideoSlotDTO   `json:"videoSlots"`
+	AiInsertions []commerceAIInsertionDTO `json:"aiInsertions"`
+}
+
+type commerceScriptTopicsDTO struct {
+	Required []string `json:"required"`
+	Optional []string `json:"optional"`
 }
 
 type commerceScriptPlanDTO struct {
+	Summary         string                     `json:"summary"`
+	OralScript      string                     `json:"oralScript"`
+	BriefDigest     *commerceBriefDigestDTO    `json:"briefDigest,omitempty"`
 	StrategySummary string                     `json:"strategySummary"`
 	ShootPrep       commerceShootPrepDTO       `json:"shootPrep"`
 	ComplianceTips  []string                   `json:"complianceTips"`
+	PublishCopies   []string                   `json:"publishCopies"`
+	Topics          commerceScriptTopicsDTO    `json:"topics"`
 	Versions        []commerceScriptVersionDTO `json:"versions"`
 }
 
@@ -111,8 +177,32 @@ type commerceProjectDTO struct {
 	RawVideoIDs       []string                     `json:"rawVideoIds"`
 	EDL               *commerce.CommerceEDL        `json:"edl"`
 	Outputs           []commerce.OutputVideoRecord `json:"outputs"`
+	ShareToken        string                       `json:"shareToken"`
 	CreatedAt         time.Time                    `json:"createdAt"`
 	UpdatedAt         time.Time                    `json:"updatedAt"`
+}
+
+type commerceShareGoodsDTO struct {
+	ProductID     string              `json:"productId"`
+	Title         string              `json:"title"`
+	ShortTitle    string              `json:"shortTitle"`
+	Category      string              `json:"category"`
+	Price         float64             `json:"price"`
+	OriginalPrice float64             `json:"originalPrice"`
+	Sold          int64               `json:"sold"`
+	ShopName      string              `json:"shopName"`
+	Images        []string            `json:"images"`
+	Services      []string            `json:"services"`
+	SKUs          []commerce.GoodsSKU `json:"skus"`
+}
+
+type commerceShareProjectDTO struct {
+	Title             string                   `json:"title"`
+	Product           *commerceShareGoodsDTO   `json:"product"`
+	Profile           *commerceBriefProfileDTO `json:"profile"`
+	ScriptPlan        *commerceScriptPlanDTO   `json:"scriptPlan"`
+	SelectedVersionID string                   `json:"selectedVersionId"`
+	UpdatedAt         time.Time                `json:"updatedAt"`
 }
 
 type commerceProjectSummaryDTO struct {
@@ -160,8 +250,12 @@ func commerceShootPrepPresent(p commerce.ShootPrep) bool {
 }
 
 func commercePlanPresent(p commerce.ScriptPlan) bool {
-	return strings.TrimSpace(p.StrategySummary) != "" || len(p.Versions) > 0 ||
-		len(p.ComplianceTips) > 0 || commerceShootPrepPresent(p.ShootPrep)
+	return strings.TrimSpace(p.Summary) != "" || strings.TrimSpace(p.OralScript) != "" ||
+		strings.TrimSpace(p.StrategySummary) != "" || len(p.Versions) > 0 ||
+		len(p.ComplianceTips) > 0 || len(p.PublishCopies) > 0 ||
+		len(p.Topics.Required) > 0 || len(p.Topics.Optional) > 0 || commerceShootPrepPresent(p.ShootPrep) ||
+		strings.TrimSpace(p.BriefDigest.ProductName) != "" || len(p.BriefDigest.RequiredSellingPoints) > 0 ||
+		len(p.BriefDigest.MustShootShots) > 0 || len(p.BriefDigest.ComplianceRules) > 0
 }
 
 func commerceEDLPresent(e commerce.CommerceEDL) bool {
@@ -349,6 +443,50 @@ func commerceTimeRange(startSec, durationSec int) string {
 	return fmt.Sprintf("%02d:%02d-%02d:%02d", startSec/60, startSec%60, endSec/60, endSec%60)
 }
 
+func commerceBriefDigestToDTO(d commerce.BriefDigest) commerceBriefDigestDTO {
+	return commerceBriefDigestDTO{
+		BrandName:             d.BrandName,
+		ProductName:           d.ProductName,
+		ProductLink:           d.ProductLink,
+		RequiredSellingPoints: commerceRawStringSlice(d.RequiredSellingPoints),
+		OptionalSellingPoints: commerceRawStringSlice(d.OptionalSellingPoints),
+		MustShootShots:        commerceRawStringSlice(d.MustShootShots),
+		Directions:            commerceRawStringSlice(d.Directions),
+		PublishNotes:          commerceRawStringSlice(d.PublishNotes),
+		FormatSpecs:           commerceRawStringSlice(d.FormatSpecs),
+		ComplianceRules:       commerceRawStringSlice(d.ComplianceRules),
+	}
+}
+
+func commerceBriefDigestPresent(d commerce.BriefDigest) bool {
+	return strings.TrimSpace(d.BrandName) != "" || strings.TrimSpace(d.ProductName) != "" ||
+		strings.TrimSpace(d.ProductLink) != "" || len(d.RequiredSellingPoints) > 0 ||
+		len(d.OptionalSellingPoints) > 0 || len(d.MustShootShots) > 0 || len(d.Directions) > 0 ||
+		len(d.PublishNotes) > 0 || len(d.FormatSpecs) > 0 || len(d.ComplianceRules) > 0
+}
+
+func commerceBriefDigestFromDTOPtr(d *commerceBriefDigestDTO) commerce.BriefDigest {
+	if d == nil {
+		return commerce.BriefDigest{}
+	}
+	return commerceBriefDigestFromDTO(*d)
+}
+
+func commerceBriefDigestFromDTO(d commerceBriefDigestDTO) commerce.BriefDigest {
+	return commerce.BriefDigest{
+		BrandName:             strings.TrimSpace(d.BrandName),
+		ProductName:           strings.TrimSpace(d.ProductName),
+		ProductLink:           strings.TrimSpace(d.ProductLink),
+		RequiredSellingPoints: commerceStringSlice(d.RequiredSellingPoints),
+		OptionalSellingPoints: commerceStringSlice(d.OptionalSellingPoints),
+		MustShootShots:        commerceStringSlice(d.MustShootShots),
+		Directions:            commerceStringSlice(d.Directions),
+		PublishNotes:          commerceStringSlice(d.PublishNotes),
+		FormatSpecs:           commerceStringSlice(d.FormatSpecs),
+		ComplianceRules:       commerceStringSlice(d.ComplianceRules),
+	}
+}
+
 func commerceScriptPlanToDTO(p commerce.ScriptPlan) *commerceScriptPlanDTO {
 	versions := make([]commerceScriptVersionDTO, 0, len(p.Versions))
 	for versionIndex, version := range p.Versions {
@@ -368,34 +506,117 @@ func commerceScriptPlanToDTO(p commerce.ScriptPlan) *commerceScriptPlanDTO {
 				shotNo = fmt.Sprintf("镜头 %d", shotIndex+1)
 			}
 			shots = append(shots, commerceScriptShotDTO{
-				ShotNo:      shotNo,
-				TimeRange:   commerceTimeRange(elapsed, duration),
-				DurationSec: duration,
-				Camera:      shot.CameraNote,
-				Action:      shot.ActionNote,
-				SpokenText:  shot.SpokenText,
-				OverlayHint: shot.OverlayText,
+				ShotNo:          shotNo,
+				TimeRange:       commerceTimeRange(elapsed, duration),
+				DurationSec:     duration,
+				Camera:          shot.CameraNote,
+				Action:          shot.ActionNote,
+				SpokenText:      shot.SpokenText,
+				OverlayHint:     shot.OverlayText,
+				SoundEffect:     shot.SoundEffect,
+				CertificateNote: shot.CertificateNote,
+				Section:         shot.Section,
+				SlotType:        shot.SlotType,
+				AiStyle:         shot.AIStyle,
+				AiPrompt:        shot.AIPrompt,
 			})
 			elapsed += duration
 		}
+		slots := make([]commerceVideoSlotDTO, 0, len(version.VideoSlots))
+		slotTotal := 0
+		for _, slot := range version.VideoSlots {
+			duration := slot.DurationSec
+			if duration < 0 {
+				duration = 0
+			}
+			start := slot.StartSec
+			if start < 0 {
+				start = 0
+			}
+			slots = append(slots, commerceVideoSlotDTO{
+				ID:          slot.ID,
+				Order:       slot.Order,
+				ShotNo:      slot.ShotNo,
+				Section:     slot.Section,
+				StartSec:    start,
+				EndSec:      start + duration,
+				TimeRange:   commerceTimeRange(start, duration),
+				DurationSec: duration,
+				SlotType:    slot.SlotType,
+				Title:       slot.Title,
+				Description: slot.Description,
+				SpokenText:  slot.SpokenText,
+				OverlayText: slot.OverlayText,
+				MediaKind:   slot.MediaKind,
+				AiStyle:     slot.AIStyle,
+				AiPrompt:    slot.AIPrompt,
+			})
+			slotTotal += duration
+		}
+		insertions := make([]commerceAIInsertionDTO, 0, len(version.AIInsertions))
+		for _, insertion := range version.AIInsertions {
+			insertions = append(insertions, commerceAIInsertionDTO{
+				ID:            insertion.ID,
+				SlotID:        insertion.SlotID,
+				ShotNo:        insertion.ShotNo,
+				Position:      insertion.Position,
+				PositionLabel: insertion.PositionLabel,
+				Style:         insertion.Style,
+				StyleLabel:    insertion.StyleLabel,
+				Title:         insertion.Title,
+				Reason:        insertion.Reason,
+				Prompt:        insertion.Prompt,
+				MediaKind:     insertion.MediaKind,
+				DurationSec:   insertion.DurationSec,
+			})
+		}
+		oralScript := strings.TrimSpace(version.OralScript)
+		if oralScript == "" {
+			lines := make([]string, 0, len(version.Shots))
+			for _, shot := range version.Shots {
+				if text := strings.TrimSpace(shot.SpokenText); text != "" {
+					lines = append(lines, text)
+				}
+			}
+			oralScript = strings.Join(lines, "\n")
+		}
 		durationSec := version.DurationSec
+		if durationSec <= 0 {
+			durationSec = slotTotal
+		}
 		if durationSec <= 0 {
 			durationSec = elapsed
 		}
 		versions = append(versions, commerceScriptVersionDTO{
-			ID:          id,
-			Name:        version.Name,
-			Angle:       version.Angle,
-			Summary:     version.Summary,
-			DurationSec: durationSec,
-			Shots:       shots,
+			ID:           id,
+			Name:         version.Name,
+			Angle:        version.Angle,
+			Summary:      version.Summary,
+			DurationSec:  durationSec,
+			OralScript:   oralScript,
+			Shots:        shots,
+			VideoSlots:   slots,
+			AiInsertions: insertions,
 		})
 	}
+	var digest *commerceBriefDigestDTO
+	if commerceBriefDigestPresent(p.BriefDigest) {
+		value := commerceBriefDigestToDTO(p.BriefDigest)
+		digest = &value
+	}
 	return &commerceScriptPlanDTO{
+		Summary:         p.Summary,
+		OralScript:      p.OralScript,
+		BriefDigest:     digest,
 		StrategySummary: p.StrategySummary,
 		ShootPrep:       commerceShootPrepToDTO(p.ShootPrep),
 		ComplianceTips:  commerceRawStringSlice(p.ComplianceTips),
-		Versions:        versions,
+		PublishCopies:   commerceRawStringSlice(p.PublishCopies),
+		Topics: commerceScriptTopicsDTO{
+			Required: commerceRawStringSlice(p.Topics.Required),
+			Optional: commerceRawStringSlice(p.Topics.Optional),
+		},
+		Versions: versions,
 	}
 }
 
@@ -414,35 +635,99 @@ func commerceScriptPlanFromDTO(d commerceScriptPlanDTO) commerce.ScriptPlan {
 				label = fmt.Sprintf("镜头 %d", shotIndex+1)
 			}
 			shots = append(shots, commerce.ScriptShot{
-				Label:       label,
-				DurationSec: shot.DurationSec,
-				CameraNote:  strings.TrimSpace(shot.Camera),
-				ActionNote:  strings.TrimSpace(shot.Action),
-				SpokenText:  strings.TrimSpace(shot.SpokenText),
-				OverlayText: strings.TrimSpace(shot.OverlayHint),
+				Label:           label,
+				Section:         strings.ToLower(strings.TrimSpace(shot.Section)),
+				DurationSec:     shot.DurationSec,
+				CameraNote:      strings.TrimSpace(shot.Camera),
+				ActionNote:      strings.TrimSpace(shot.Action),
+				SpokenText:      strings.TrimSpace(shot.SpokenText),
+				OverlayText:     strings.TrimSpace(shot.OverlayHint),
+				SoundEffect:     strings.TrimSpace(shot.SoundEffect),
+				CertificateNote: strings.TrimSpace(shot.CertificateNote),
+				SlotType:        strings.ToLower(strings.TrimSpace(shot.SlotType)),
+				AIStyle:         strings.ToLower(strings.TrimSpace(shot.AiStyle)),
+				AIPrompt:        strings.TrimSpace(shot.AiPrompt),
 			})
 			if shot.DurationSec > 0 {
 				total += shot.DurationSec
 			}
 		}
+		slots := make([]commerce.VideoSlot, 0, len(version.VideoSlots))
+		slotTotal := 0
+		for slotIndex, slot := range version.VideoSlots {
+			order := slot.Order
+			if order <= 0 {
+				order = slotIndex + 1
+			}
+			slots = append(slots, commerce.VideoSlot{
+				ID:          strings.TrimSpace(slot.ID),
+				Order:       order,
+				ShotNo:      strings.TrimSpace(slot.ShotNo),
+				Section:     strings.ToLower(strings.TrimSpace(slot.Section)),
+				StartSec:    slot.StartSec,
+				DurationSec: slot.DurationSec,
+				SlotType:    strings.ToLower(strings.TrimSpace(slot.SlotType)),
+				Title:       strings.TrimSpace(slot.Title),
+				Description: strings.TrimSpace(slot.Description),
+				SpokenText:  strings.TrimSpace(slot.SpokenText),
+				OverlayText: strings.TrimSpace(slot.OverlayText),
+				MediaKind:   strings.ToLower(strings.TrimSpace(slot.MediaKind)),
+				AIStyle:     strings.ToLower(strings.TrimSpace(slot.AiStyle)),
+				AIPrompt:    strings.TrimSpace(slot.AiPrompt),
+			})
+			if slot.DurationSec > 0 {
+				slotTotal += slot.DurationSec
+			}
+		}
+		insertions := make([]commerce.AIInsertion, 0, len(version.AiInsertions))
+		for _, insertion := range version.AiInsertions {
+			insertions = append(insertions, commerce.AIInsertion{
+				ID:            strings.TrimSpace(insertion.ID),
+				SlotID:        strings.TrimSpace(insertion.SlotID),
+				ShotNo:        strings.TrimSpace(insertion.ShotNo),
+				Position:      strings.ToLower(strings.TrimSpace(insertion.Position)),
+				PositionLabel: strings.TrimSpace(insertion.PositionLabel),
+				Style:         strings.ToLower(strings.TrimSpace(insertion.Style)),
+				StyleLabel:    strings.TrimSpace(insertion.StyleLabel),
+				Title:         strings.TrimSpace(insertion.Title),
+				Reason:        strings.TrimSpace(insertion.Reason),
+				Prompt:        strings.TrimSpace(insertion.Prompt),
+				MediaKind:     strings.ToLower(strings.TrimSpace(insertion.MediaKind)),
+				DurationSec:   insertion.DurationSec,
+			})
+		}
 		durationSec := version.DurationSec
+		if durationSec <= 0 {
+			durationSec = slotTotal
+		}
 		if durationSec <= 0 {
 			durationSec = total
 		}
 		versions = append(versions, commerce.ScriptVersion{
-			ID:          id,
-			Name:        strings.TrimSpace(version.Name),
-			Angle:       strings.TrimSpace(version.Angle),
-			Summary:     strings.TrimSpace(version.Summary),
-			DurationSec: durationSec,
-			Shots:       shots,
+			ID:           id,
+			Name:         strings.TrimSpace(version.Name),
+			Angle:        strings.TrimSpace(version.Angle),
+			Summary:      strings.TrimSpace(version.Summary),
+			DurationSec:  durationSec,
+			OralScript:   strings.TrimSpace(version.OralScript),
+			Shots:        shots,
+			VideoSlots:   slots,
+			AIInsertions: insertions,
 		})
 	}
 	return commerce.ScriptPlan{
+		Summary:         strings.TrimSpace(d.Summary),
+		OralScript:      strings.TrimSpace(d.OralScript),
+		BriefDigest:     commerceBriefDigestFromDTOPtr(d.BriefDigest),
 		StrategySummary: strings.TrimSpace(d.StrategySummary),
 		ShootPrep:       commerceShootPrepFromDTO(d.ShootPrep),
 		ComplianceTips:  commerceStringSlice(d.ComplianceTips),
-		Versions:        versions,
+		PublishCopies:   commerceStringSlice(d.PublishCopies),
+		Topics: commerce.ScriptTopics{
+			Required: commerceStringSlice(d.Topics.Required),
+			Optional: commerceStringSlice(d.Topics.Optional),
+		},
+		Versions: versions,
 	}
 }
 
@@ -466,6 +751,7 @@ func normalizeCommerceEDL(edl commerce.CommerceEDL, touch bool) commerce.Commerc
 	edl.RemovedSegments = removed
 	edl.Items = items
 	edl.Subtitles = subtitles
+	edl.RebuildSubtitles()
 	if touch {
 		edl.UpdatedAt = time.Now().UTC()
 	}
@@ -537,6 +823,7 @@ func commerceProjectToDTO(p commerce.CommerceProject) commerceProjectDTO {
 		Storyboard:        normalizeCommerceStoryboard(p.Storyboard),
 		RawVideoIDs:       commerceRawStringSlice(p.RawVideoIDs),
 		Outputs:           normalizeCommerceOutputs(p.Outputs),
+		ShareToken:        strings.TrimSpace(p.ShareToken),
 		CreatedAt:         p.CreatedAt,
 		UpdatedAt:         p.UpdatedAt,
 	}
@@ -551,6 +838,75 @@ func commerceProjectToDTO(p commerce.CommerceProject) commerceProjectDTO {
 	}
 	if commerceEDLPresent(p.EDL) {
 		dto.EDL = commerceEDLToDTO(p.EDL)
+	}
+	return dto
+}
+
+func commerceShareImages(g commerce.GoodsInfo) []string {
+	result := make([]string, 0, len(g.Images)+1)
+	seen := map[string]bool{}
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || seen[trimmed] {
+			return
+		}
+		lower := strings.ToLower(trimmed)
+		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+			return
+		}
+		seen[trimmed] = true
+		result = append(result, trimmed)
+	}
+	for _, image := range g.Images {
+		add(image)
+	}
+	add(g.MainImage)
+	return result
+}
+
+func commerceNormalizePlanCopy(plan commerce.ScriptPlan) commerce.ScriptPlan {
+	cloned := plan
+	cloned.ComplianceTips = append([]string(nil), plan.ComplianceTips...)
+	cloned.Versions = make([]commerce.ScriptVersion, len(plan.Versions))
+	for index, version := range plan.Versions {
+		copied := version
+		copied.Shots = append([]commerce.ScriptShot(nil), version.Shots...)
+		copied.VideoSlots = append([]commerce.VideoSlot(nil), version.VideoSlots...)
+		copied.AIInsertions = append([]commerce.AIInsertion(nil), version.AIInsertions...)
+		cloned.Versions[index] = copied
+	}
+	commerce.NormalizeScriptPlan(&cloned)
+	return cloned
+}
+
+func commerceProjectToShareDTO(p commerce.CommerceProject) commerceShareProjectDTO {
+	dto := commerceShareProjectDTO{
+		Title:             p.Name,
+		SelectedVersionID: p.SelectedVersionID,
+		UpdatedAt:         p.UpdatedAt,
+	}
+	if commerceGoodsPresent(p.Goods) {
+		dto.Product = &commerceShareGoodsDTO{
+			ProductID:     p.Goods.ProductID,
+			Title:         p.Goods.Title,
+			ShortTitle:    p.Goods.ShortTitle,
+			Category:      p.Goods.Category,
+			Price:         p.Goods.SalePrice,
+			OriginalPrice: p.Goods.OriginalPrice,
+			Sold:          p.Goods.Sold,
+			ShopName:      p.Goods.ShopName,
+			Images:        commerceShareImages(p.Goods),
+			Services:      commerceRawStringSlice(p.Goods.Services),
+			SKUs:          append([]commerce.GoodsSKU{}, p.Goods.SKUs...),
+		}
+	}
+	if commerceProfilePresent(p.Profile) {
+		dto.Profile = commerceProfileToDTO(p.Profile, p.Goods.Title)
+	}
+	if commercePlanPresent(p.ScriptPlan) {
+		planDTO := commerceScriptPlanToDTO(commerceNormalizePlanCopy(p.ScriptPlan))
+		planDTO.BriefDigest = nil
+		dto.ScriptPlan = planDTO
 	}
 	return dto
 }
@@ -576,12 +932,4 @@ func commerceProjectSummaryToDTO(p commerce.CommerceProject) commerceProjectSumm
 		OutputCount:     len(p.Outputs),
 		UpdatedAt:       p.UpdatedAt,
 	}
-}
-
-func commerceCloneEDL(edl commerce.CommerceEDL) commerce.CommerceEDL {
-	clone := normalizeCommerceEDL(edl, false)
-	clone.RemovedSegments = append([]commerce.EDLRemovedSegment{}, edl.RemovedSegments...)
-	clone.Items = append([]commerce.EDLItem{}, edl.Items...)
-	clone.Subtitles = append([]commerce.EDLSubtitle{}, edl.Subtitles...)
-	return clone
 }

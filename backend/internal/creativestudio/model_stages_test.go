@@ -292,3 +292,112 @@ func TestVoiceTranscribeStageIsListedAndResolvable(t *testing.T) {
 	}
 	t.Fatal("voice_transcribe missing from admin stage list")
 }
+
+func TestStageModelExplicitTaskTypeConstraintsDeclarationPersistsAndPropagates(t *testing.T) {
+	store, _ := fixture(t)
+	ctx := context.Background()
+	secret := "example-fixture-login-value"
+	if err := store.BootstrapAdmin(ctx, "admin@example.test", secret); err != nil {
+		t.Fatal(err)
+	}
+	_, admin, err := store.Login(ctx, "admin@example.test", secret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDir := t.TempDir()
+	enabled := true
+	if err = store.SaveStageModel(ctx, admin.ID, keyDir, StageInput{
+		Stage: "video_generate", Model: "opaque-video-model", Endpoint: "https://api.example.test/v1",
+		Key: "fixture-secret-api-key", TaskTypeConstraints: &enabled,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	verifier := fakeStageVerifier{fn: func(string, string, string) error { return nil }}
+	if err = store.VerifyStageModel(ctx, admin.ID, keyDir, "video_generate", verifier); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := store.ResolveStageModel(ctx, keyDir, "video_generate")
+	if err != nil || !resolved.TaskTypeConstraints {
+		t.Fatalf("declaration not propagated: %#v %v", resolved, err)
+	}
+	// An ordinary re-save that omits the declaration must not silently reset it.
+	if err = store.SaveStageModel(ctx, admin.ID, keyDir, StageInput{Stage: "video_generate", Model: "opaque-video-model", Endpoint: "https://api.example.test/v1", Key: "fixture-secret-api-key"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.VerifyStageModel(ctx, admin.ID, keyDir, "video_generate", verifier); err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err = store.ResolveStageModel(ctx, keyDir, "video_generate"); err != nil || !resolved.TaskTypeConstraints {
+		t.Fatalf("omitted declaration reset capability: %#v %v", resolved, err)
+	}
+	disabled := false
+	if err = store.SaveStageModel(ctx, admin.ID, keyDir, StageInput{Stage: "video_generate", Model: "opaque-video-model", Endpoint: "https://api.example.test/v1", Key: "fixture-secret-api-key", TaskTypeConstraints: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.VerifyStageModel(ctx, admin.ID, keyDir, "video_generate", verifier); err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err = store.ResolveStageModel(ctx, keyDir, "video_generate"); err != nil || resolved.TaskTypeConstraints {
+		t.Fatalf("explicit disable not propagated: %#v %v", resolved, err)
+	}
+}
+
+func TestStageModelOmittedTaskTypeConstraintsResetOnDifferentModelOrEndpoint(t *testing.T) {
+	store, _ := fixture(t)
+	ctx := context.Background()
+	secret := "example-fixture-login-value"
+	if err := store.BootstrapAdmin(ctx, "admin@example.test", secret); err != nil {
+		t.Fatal(err)
+	}
+	_, admin, err := store.Login(ctx, "admin@example.test", secret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDir := t.TempDir()
+	enabled := true
+	base := StageInput{
+		Stage: "video_generate", Model: "opaque-video-model", Endpoint: "https://api.example.test/v1",
+		Key: "fixture-secret-api-key", TaskTypeConstraints: &enabled,
+	}
+	if err = store.SaveStageModel(ctx, admin.ID, keyDir, base); err != nil {
+		t.Fatal(err)
+	}
+	assertConstraints := func(model, endpoint string, want bool) {
+		t.Helper()
+		verifier := fakeStageVerifier{fn: func(string, string, string) error { return nil }}
+		if err := store.VerifyStageModel(ctx, admin.ID, keyDir, "video_generate", verifier); err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := store.ResolveStageModel(ctx, keyDir, "video_generate")
+		if err != nil || resolved.Model != model || resolved.Endpoint != endpoint || resolved.TaskTypeConstraints != want {
+			t.Fatalf("resolved = %#v, want model=%q endpoint=%q constraints=%v (err=%v)", resolved, model, endpoint, want, err)
+		}
+	}
+	assertConstraints(base.Model, base.Endpoint, true)
+
+	// Switching model with an omitted declaration must reset it to false.
+	differentModel := StageInput{Stage: base.Stage, Model: "another-video-model", Endpoint: base.Endpoint, Key: base.Key}
+	if err = store.SaveStageModel(ctx, admin.ID, keyDir, differentModel); err != nil {
+		t.Fatal(err)
+	}
+	assertConstraints(differentModel.Model, differentModel.Endpoint, false)
+
+	// Switching endpoint with an omitted declaration must also reset it to false.
+	differentEndpoint := StageInput{Stage: base.Stage, Model: differentModel.Model, Endpoint: "https://other.example.test/v1", Key: base.Key}
+	if err = store.SaveStageModel(ctx, admin.ID, keyDir, differentEndpoint); err != nil {
+		t.Fatal(err)
+	}
+	assertConstraints(differentEndpoint.Model, differentEndpoint.Endpoint, false)
+
+	// Explicit true on a new binding is adopted, then preserved on same-binding omitted save.
+	differentEndpoint.TaskTypeConstraints = &enabled
+	if err = store.SaveStageModel(ctx, admin.ID, keyDir, differentEndpoint); err != nil {
+		t.Fatal(err)
+	}
+	assertConstraints(differentEndpoint.Model, differentEndpoint.Endpoint, true)
+	sameBindingOmitted := StageInput{Stage: base.Stage, Model: differentEndpoint.Model, Endpoint: differentEndpoint.Endpoint, Key: base.Key}
+	if err = store.SaveStageModel(ctx, admin.ID, keyDir, sameBindingOmitted); err != nil {
+		t.Fatal(err)
+	}
+	assertConstraints(sameBindingOmitted.Model, sameBindingOmitted.Endpoint, true)
+}

@@ -125,8 +125,9 @@ func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request, ac
 	query := r.URL.Query()
 	items, total, err := s.store.ListAccountsFiltered(r.Context(), actor.ID, creativestudio.AccountFilter{
 		Query: strings.TrimSpace(query.Get("query")), AccountType: strings.TrimSpace(query.Get("accountType")),
-		Status: strings.TrimSpace(query.Get("status")), OrgID: strings.TrimSpace(query.Get("orgId")),
-		Page: page, PageSize: size,
+		Status: strings.TrimSpace(query.Get("status")), Role: strings.TrimSpace(query.Get("role")),
+		OrgID: strings.TrimSpace(query.Get("orgId")),
+		Page:  page, PageSize: size,
 	})
 	if err != nil {
 		writeAdminDomainError(w, err)

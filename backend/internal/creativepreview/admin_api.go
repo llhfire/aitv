@@ -115,6 +115,23 @@ func (s *Server) dispatchAdminAPI(w http.ResponseWriter, r *http.Request, actor 
 			adminMethodNotAllowed(w)
 		}
 		return
+	case "/api/admin/enterprise-applications":
+		if r.Method == http.MethodGet {
+			s.handleAdminListEnterpriseApplications(w, r, actor)
+		} else {
+			adminMethodNotAllowed(w)
+		}
+		return
+	case "/api/admin/promotions/assignments":
+		switch r.Method {
+		case http.MethodGet:
+			s.handleAdminListPromotionAssignments(w, r, actor)
+		case http.MethodPost:
+			s.handleAdminCreatePromotionAssignment(w, r, actor)
+		default:
+			adminMethodNotAllowed(w)
+		}
+		return
 	case "/api/admin/invites":
 		switch r.Method {
 		case http.MethodGet:
@@ -208,6 +225,8 @@ func (s *Server) dispatchAdminAPI(w http.ResponseWriter, r *http.Request, actor 
 				s.handleAdminKickUserSessions(w, r, actor, segs[0])
 			case "credits":
 				s.handleAdminAdjustUserCredits(w, r, actor, segs[0])
+			case "role":
+				s.handleAdminSetUserRole(w, r, actor, segs[0])
 			default:
 				adminNotFound(w)
 			}
@@ -246,6 +265,30 @@ func (s *Server) dispatchAdminAPI(w http.ResponseWriter, r *http.Request, actor 
 				adminMethodNotAllowed(w)
 			}
 		default:
+			adminNotFound(w)
+		}
+		return
+	}
+	if segs := adminSegments(path, "/api/admin/enterprise-applications/"); segs != nil {
+		if len(segs) == 2 && segs[1] == "review" {
+			if r.Method == http.MethodPost {
+				s.handleAdminReviewEnterpriseApplication(w, r, actor, segs[0])
+			} else {
+				adminMethodNotAllowed(w)
+			}
+		} else {
+			adminNotFound(w)
+		}
+		return
+	}
+	if segs := adminSegments(path, "/api/admin/promotions/assignments/"); segs != nil {
+		if len(segs) == 1 {
+			if r.Method == http.MethodDelete {
+				s.handleAdminDeletePromotionAssignment(w, r, actor, segs[0])
+			} else {
+				adminMethodNotAllowed(w)
+			}
+		} else {
 			adminNotFound(w)
 		}
 		return

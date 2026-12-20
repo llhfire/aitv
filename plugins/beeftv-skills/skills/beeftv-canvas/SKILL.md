@@ -15,7 +15,7 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 2. `storyboard`：分镜脚本准备（`canvas.script.prepare`）与按行增删改。
 3. `generate`：模型目录（`model.catalog`）、节点参数与首尾帧绑定配置（`canvas.node.configure` / `canvas.nodes.configure`，与界面 1:1 覆盖图片/视频/音频全量参数，含 `audioVoice`、`audioEmotion`、`audioSpeed`、`audioPitch`、`audioVolume`、`audioInstructions`、`audioRefText`、`audioLanguage`、`audioFormat`、`audioSampleRate`、`audioOperation`）、生成提案/提交/原地重做与任务等待。
 4. `media`：视频抽首尾帧建画布图片节点（`canvas.video.extract_frames`）、音画分离（`canvas.video.separate_audio`）、免费本地合规标识角标（`canvas.video.add_label`）、AI 画质超分（`canvas.media.upscale`）、视频智能擦除/去字幕/去水印/隐私打码（`canvas.video.smart_erase`）、媒体概览/抽帧看图/黑场静音检测/连续审片与转写。
-5. `timeline`：时间线编排、局部刷新重做镜头、免费本地渲染、一键成片交付（`canvas.timeline.deliver`）与可编辑工程 ZIP 导出。
+5. `timeline`：时间线编排、局部刷新重做镜头、免费本地渲染、一键成片交付（`canvas.timeline.deliver`）与可编辑工程 ZIP 导出；时间线片段既可通过 `nodeId` 引用画布节点，也可携带仅属于时间线的 `directMedia`（例如视频轨空白单击「上传视频」加入的本地视频，不新建画布节点）。用户要时间线原始素材包时，调用 `canvas.project.export` 并传 `format: "timeline_media"`，保留完整原文件及可见字幕。
 6. `library`：素材库与项目检索、批量整理文件夹/分类/标签与入库状态（`asset.organize`）、创作设定集（Creative Bible）、本地文档分页读取与文件导出。
 7. `workspace`：工作区设置与偏好（`workspace.settings.get` / `workspace.settings.update`，含 `cloudSyncConcurrency`）、环境与任务报错只读排查（`workspace.diagnose`，当生成、导出或本地预览报错时优先调它检查磁盘/FFmpeg/代理与近期失败日志根因并给出修复建议）、本地存储扫描与分类清理（`workspace.storage.inspect` 只读干跑 / `workspace.storage.cleanup` 经确认清理未引用素材、旧版导出压缩包、可重建缓存与临时文件）、画布云同步与空间/算力池切换（`workspace.cloud_sync.status` / `list` / `push` / `pull` / `revisions` / `restore` / `remove` / `purge_trash` / `preferences` / `set_space`）、联网搜索与公开网页读取（`web.search` / `web.fetch`）、第三方 API 渠道与声明式协议插件配置、已安装技能与市场/GitHub 安装、社区插件安装、画布工作流及底层业务接口。
 
@@ -81,7 +81,7 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 
 - 产物落盘后用媒体工具核对实际画面与声音，不把任务成功当成质量合格：`media_overview` 先取 `version`，再按最低必要原则用 `media_inspect`（图片/抽帧/片段；外部 MCP 调用 `mode=video` 时会同时返回本机只读临时视频路径 `localFilePath`，支持读取本地视频的客户端如 Antigravity 可直接打开观看连续画面）、`media_check`（黑场/静音）、`media_review`（连续动作或声音，单次不超过 15 秒）。
 - 等待生成或渲染任务时优先直接调用 `task_wait`（外部 MCP 默认分段等待 60 秒、上限 90 秒并发送进度通知，任务完成会立刻返回；超时返回 `pending: true` 时继续等待原任务，不重复提交）。
-- 外部 MCP 可一次调用 `canvas.timeline.deliver` 完成时间线保存、免费本地渲染与成片节点绑定；内置助手使用 `canvas.timeline.update` + `canvas.timeline.render`（必要时再调 `canvas.project.export`）；只重做单镜且剪辑结构不变时传 `refreshNodeIds` 局部刷新。
+- 外部 MCP 可一次调用 `canvas.timeline.deliver` 完成时间线保存、免费本地渲染与成片节点绑定；内置助手使用 `canvas.timeline.update` + `canvas.timeline.render`（必要时再调 `canvas.project.export`）；只重做单镜且剪辑结构不变时传 `refreshNodeIds` 局部刷新。编辑或转交时间线时保留已有 `directMedia` 片段的 `assetId`、`storageKey` 等素材关联，不要把它们改写成不存在的画布节点或丢弃直连媒体。
 - 交付前检查成片本身并核对可编辑工程 ZIP 回执；没检查的项目如实说明，不承诺尚未完成或未验证的交付。
 
 ## 出错与定制

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"infinite-canvas/backend/internal/creativestudio"
+	"infinite-canvas/backend/internal/protocol"
 	"path/filepath"
 	"testing"
 	"time"
@@ -25,7 +26,11 @@ func budgetFixtureAt(t *testing.T, credits int64, path string) (*BudgetService, 
 			t.Fatal(err)
 		}
 		if stage != "local_compose" {
-			if err := q.db.Create(&creativestudio.StageModel{Stage: stage, Model: "fixture-model", Endpoint: "https://provider.example", EncryptedKey: "fixture-encrypted", Version: 1, Verified: true, UpdatedBy: "system"}).Error; err != nil {
+			model := &creativestudio.StageModel{Stage: stage, Model: "fixture-model", Endpoint: "https://provider.example", EncryptedKey: "fixture-encrypted", Version: 1, Verified: true, UpdatedBy: "system"}
+			if stage == "video_edit" {
+				model.VideoProtocol = protocol.Sub2APIVideoProtocol
+			}
+			if err := q.db.Create(model).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -128,7 +133,7 @@ func TestBudgetRejectsInsufficientExpiredAndChangedModel(t *testing.T) {
 	}
 }
 func TestBudgetPlanIncludesReferenceEditAndDramaShots(t *testing.T) {
-	ref, err := plannedSteps("ad-reference", json.RawMessage(`{"referenceVideo":"video","avatarRef":"avatar","productRefs":["prod"],"newVoice":true,"productNote":"替换产品"}`))
+	ref, err := plannedStepsFor("ad-reference", json.RawMessage(`{"referenceVideo":"video","avatarRef":"avatar","productRefs":["prod"],"newVoice":true,"productNote":"替换产品"}`), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +147,7 @@ func TestBudgetPlanIncludesReferenceEditAndDramaShots(t *testing.T) {
 		}
 	}
 	input := json.RawMessage(`{"script":` + dramaFixture("动作") + `,"operation":"all"}`)
-	drama, err := plannedSteps("drama-studio", input)
+	drama, err := plannedStepsFor("drama-studio", input, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

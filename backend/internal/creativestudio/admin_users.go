@@ -26,6 +26,7 @@ type AccountFilter struct {
 	Query       string `json:"query"`
 	AccountType string `json:"accountType"`
 	Status      string `json:"status"`
+	Role        string `json:"role"`
 	OrgID       string `json:"orgId"`
 	Page        int    `json:"page"`
 	PageSize    int    `json:"pageSize"`
@@ -136,7 +137,7 @@ func (s *Store) AdminCreateAccount(ctx context.Context, actorID string, in Admin
 	if role == "" {
 		role = "user"
 	}
-	if role != "user" && role != "admin" {
+	if !validPromoterRole(role) {
 		return nil, ErrInvalid
 	}
 	accountType := strings.TrimSpace(in.AccountType)
@@ -549,6 +550,10 @@ func (s *Store) ListAccountsFiltered(ctx context.Context, actorID string, filter
 	if status != "" && status != "active" && status != "disabled" {
 		return nil, 0, ErrInvalid
 	}
+	role := strings.TrimSpace(filter.Role)
+	if role != "" && !validPromoterRole(role) {
+		return nil, 0, ErrInvalid
+	}
 	orgID := strings.TrimSpace(filter.OrgID)
 	if len(orgID) > 64 {
 		return nil, 0, ErrInvalid
@@ -565,6 +570,9 @@ func (s *Store) ListAccountsFiltered(ctx context.Context, actorID string, filter
 		db = db.Where("disabled = ?", false)
 	} else if status == "disabled" {
 		db = db.Where("disabled = ?", true)
+	}
+	if role != "" {
+		db = db.Where("role = ?", role)
 	}
 	if orgID != "" {
 		sub := s.db.WithContext(ctx).Model(&OrgMember{}).Select("user_id").Where("org_id = ?", orgID)

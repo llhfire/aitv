@@ -63,9 +63,45 @@ Wails / local dev / external MCP clients
 
 ## 硬约束
 
-- 不提供登录、注册、计费、支付、公开分享或云存储路由。
+- 本地单用户桌面形态不提供登录、注册、计费、支付、公开分享或云存储路由；独立创意工作台 / SaaS 形态在 `backend/cmd/creative-preview/` 中单独挂载认证与运营后台（见下节）。
 - BeefTV 官方算力密钥保存在本机加密连接存储中；其他手动渠道密钥仍在本地模型配置中。密钥不进入画布快照或日志响应。
 - 外部 API 是生成能力，不是 SaaS 数据面；不得在“本地化清理”中删除 Provider、Protocol、自定义渠道或插件扩展点。
 - worker 并发策略由任务运行时管理，架构整理不得顺带改变其行为。
 
 HTTP 稳定合同见 [HTTP API](/docs/backend/http-api) 和 `backend/internal/handler/openapi.yaml`。
+
+## 独立创意工作台 / SaaS 后端目录
+
+独立创意工作台（`creative-preview`）复用桌面画布与生成域，同时在独立进程与独立数据边界内提供多账号、企业组织、一键创作、创作工具箱、达人带货与平台运营后台；生产可由 PostgreSQL 统一承载数据，`deploy/` 提供容器编排。
+
+| 区域 | 位置 | 职责 |
+| --- | --- | --- |
+| 创意预览组合根 | `backend/cmd/creative-preview/`（`main.go`、`db.go`、`oneclick.go`） | 隔离数据目录启动、`accounts.sqlite` / PostgreSQL 切换、画布工作区与内置助手宿主、工具箱 / 带货 / 运营后台路由挂载；`-root`、`-port`（默认 8894）、`-host`、`-canvas-dist`、`-tos-env-file`、`-oneclick`、`-oneclick-worker`、`-canvas-agent`、`-agent-host-dir`、`-database-url`、`-prod`、`-origin`、`-listen`；环境变量 `CREATIVE_DATABASE_URL`、`CREATIVE_ORIGIN`、`CREATIVE_LISTEN_HOST`、`CREATIVE_PROD_MODE` |
+| 独立媒体 Worker | `backend/cmd/media-worker/`（`main.go`、`worker.go`、`runtime.go`、`media_http.go`） | 队列与媒体处理 Worker，支持 `-db-driver sqlite|postgres`、`-root`、`-dsn`、`DATABASE_URL`、`MEDIA_WORKER_MODE=http` / `-media-http` 与 `MEDIA_WORKER_*` 配置 |
+| 创意 HTTP 组合层 | `backend/internal/creativepreview/`（`server.go`、`assistant_bridge.go`、`workspace.go`、`workspace_models.go`） | 隔离会话与同源/工作区校验、托管模型只读目录与写入口拦截（`managed_models_only`）、画布工作区与静态 UI 托管、内置助手桥接 |
+| 账号与运营后台路由 | `backend/internal/creativepreview/`（`register_api.go`、`enterprise_api.go`、`promoter_api.go`、`credits_api.go`、`admin_api.go`、`admin_users_api.go`、`admin_orgs_api.go`、`admin_models_api.go`、`admin_tasks_api.go`、`admin_task_actions.go`、`admin_analytics_api.go`、`operations_api.go`） | 公开注册/登录方式配置与企业入驻申请、`/creative-auth/*` 委托、`/api/credits/ledger` 个人积分流水、`/api/promoter/*` 推广员数据、`/api/admin/*` 用户/角色 / 企业入驻审核 / 邀请码 / 定价 / 推广归属 / 三源任务监控 / 数据分析与 CSV 导出 / 模型配置中心 / 审计、`/api/operations/metrics` 与旧 `/api/creative-operations/*` 兼容 |
+| 创意素材与任务 | `backend/internal/creativepreview/`（`canvas_tasks.go`、`canvas_tasks_exec.go`、`canvas_tasks_bind.go`、`canvas_tasks_upstream.go`、`timeline_render.go`、`timeline_archive.go`、`media_api.go`、`media_library.go`、`media_tags.go`、`media_versions.go`、`creative_history.go`、`legacy.go`、`pages.go`、`oneclick_page.go`、`canvas_ui.go`） | `/api/tasks*` 任务执行与 SSE、`/api/timeline/renders` 时间线成片导出、`/api/timeline/archives` 原始素材包归档、`/api/resources*` 与素材标签/版本链、只读历史 `/api/creative-history/*`、旧作品 `/api/creative-legacy`、页面与一键创作 UI 壳 |
+| 创作工具箱 API | `backend/internal/creativepreview/tools_api.go` | `/api/creative-tools/*` 能力探测、视频抽帧、改比例、转写与 AI 剧本拆解，并发上限 2 与统一错误映射 |
+| 达人带货 API 与流水线 | `backend/internal/creativepreview/commerce_api.go`、`commerce_dto.go`、`commerce_handlers.go`、`commerce_pipeline.go`、`commerce_render.go`、`commerce_share.go`、`commerce_share_page.go`、`ui/commerce-share.*` | `/api/commerce/*` 18 个端点（含只读分享令牌与公开分享 API）、四阶段 DTO 转换、选品/脚本/分镜/钩子/口播对齐与成片渲染编排；`/s/commerce/:token` 独立只读分享页与 `/commerce-share.js|css` 静态资源 |
+| 达人带货领域 | `backend/internal/commerce/`（`models.go`、`store.go`、`douyin_goods.go`、`douyin_transport.go`、`feishu_doc.go`、`planner.go`、`aligner.go`） | 项目持久化、抖音短链跳转识别、商品详情与视频挂车查询、24 小时商品缓存、飞书公开文档抓取、脚本矩阵/分镜钩子策划、VAD+ASR 到 EDL 对齐 |
+| 账号、组织与计费领域 | `backend/internal/creativestudio/`（`accounts.go`、`orgs.go`、`enterprise_applications.go`、`promotions.go`、`credits_ledger.go`、`invites.go`、`model_catalog.go`、`model_stages.go`、`pricing_scenarios.go`、`stage_prices.go`、`external_integrations.go`、`system_settings.go`、`generation_credit.go`、`import.go`、`http.go`） | 双轨账号与会话、平台角色（user/admin/promoter）、PBKDF2 密码、登录限流、组织与席位、企业入驻申请审核、推广归属与推广员统计、积分流水、邀请码与注册策略、三层模型目录/阶段绑定、多场景定价与毛利率、外部集成加密配置、积分预留/调账、历史导入幂等与 `/creative-auth/*` |
+| 参考广告原片复刻 | `backend/internal/oneclick/`（`replica_plan.go`、`replica_trial.go`、`replica_shot.go`、`replica_speech.go`、`replica_tracking.go`、`replica_evidence.go`、`replica_detail.go`、`replica_keyframes.go`、`replica_captions_video.go`、`replica_inspection.go`、`replica_still_scan.go`、`executor_replica.go`、`replica_direction.go`、`replica_media.go`、`replica_scene_frame.go`、`replica_review.go`、`edit_review.go`、`replica_revision.go`、`replica_recovery.go`、`resume.go`） | 按帧冻结报价、定帧识别、镜头观察与指令提炼、同场景图与动态视频生成、复核、历史选择与取回 |
+| 一键创作领域 | `backend/internal/oneclick/`（`queue.go`、`worker.go`、`worker_quoted.go`、`executor.go`、`executor_long.go`、`budget.go`、`budget_executor.go`、`long_video.go`、`composer_long.go`、`edit_hits.go`、`edit_plan.go`、`job_list.go`、`job_view.go`、`http.go`、`seedance.go`、`qwen_tts.go`、`openai_stages.go`、`mediakit_lipsync.go`、`provider_router.go`、`tos_video_assets.go`、`hidden_jobs.go`、`recover_known.go`、`step_history.go`） | 一键任务队列与租约、分步报价与确认、执行器与 Worker、长视频分段/合并与按段补跑、编辑原片命中片段与镜头分析（`creative_edit_hit_plans`）、异步视频编辑协议、列表筛选分页与任务元数据、上游阶段适配、可核对恢复、隐藏偏好 |
+| 本地媒体工具 | `backend/internal/mediatools/`（`ffmpeg.go`、`probe.go`、`frames.go`、`reframe.go`、`vad.go`、`asr.go`、`autoedit.go`、`video_derive.go`、`video_edit.go`、`video_shots.go`、`poster.go`、`image_grid_split.go` 等） | FFmpeg / ffprobe 探测、抽帧、改比例、VAD、ASR、自动剪辑与视频派生编辑 |
+| TOS 素材元数据 | `backend/internal/tosassets/`（`config.go`、`store.go`、`range.go`、`thumbnail.go`） | 对象存储素材元数据持久化、签名读取、Range 读取与缩略图 |
+| 只读历史归档 | `backend/internal/creativehistory/`（`history.go`、`details.go`） | 只读历史任务投影与 AES-GCM 加密明细 |
+| 旧作品与画布迁移 | `backend/internal/legacyimport/`（`archive.go`、`media.go`、`canvas.go`、`beeftv_canvas.go`）、`backend/internal/referencestorage/`、`backend/internal/mediabackup/`、`backend/internal/modelregistry/` | 旧作品归档快照与素材/画布映射迁移、对象存储上传签名、媒体备份与模型注册辅助 |
+| 生产部署与编排 | `deploy/`（`Dockerfile.api`、`creative-preview-entrypoint.sh`、`Dockerfile.media-worker`、`Caddyfile.prod`、`docker-compose.prod.yml`、`docker-compose.postgres.yml`、`docker-compose.tools.yml`）、`deploy/creative-saas/`（历史模板归档） | 创意工作台 / SaaS 生产模板：PostgreSQL 16、`cmd/creative-preview` API（打包 Vite 与 `agent-host`，使用 `/api/health/live|ready` 探针）、Media Worker、Caddy HTTPS 反代与可选开源侧车 |
+
+## 独立创意工作台前端目录
+
+| 区域 | 位置 | 职责 |
+| --- | --- | --- |
+| 路由入口 | `web/src/router.tsx`、`web/src/pages/admin/admin-routes.tsx` | 懒加载 `/studio/*`、`/tasks`、`/library`、`/credits`、`/promoter`、`/archive` 与 `/admin/*`；`/studio/oneclick` 重定向 `/studio/marketing`，`/operations` 重定向 `/admin` |
+| 运营后台页面 | `web/src/pages/admin/`（`admin-layout.tsx`、`admin-analytics-page.tsx`、`admin-analytics-charts.tsx`、`admin-users-page.tsx`、`admin-users-dialogs.tsx`、`admin-user-role-dialog.tsx`、`admin-orgs-page.tsx`、`admin-orgs-tabs.tsx`、`admin-orgs-dialogs.tsx`、`admin-enterprise-applications-tab.tsx`、`admin-invites-dialog.tsx`、`admin-pricing-page.tsx`、`admin-promotions-page.tsx`、`admin-tasks-page.tsx`、`admin-task-drawer.tsx`、`admin-models-page.tsx`、`admin-models-channels-tab.tsx`、`admin-models-catalog-tab.tsx`、`admin-models-stages-tab.tsx`、`admin-models-external-tab.tsx`、`admin-audits-page.tsx`、`admin-dialogs.tsx`、`admin-shared.tsx`、`admin-utils.ts`） | 8 个独立懒加载页面：数据分析（`/admin/analytics`）、用户管理（`/admin/users`）、企业与邀请码（`/admin/orgs`，含企业入驻申请页签）、定价管理（`/admin/pricing`）、推广归属分配（`/admin/promotions`）、任务监控（`/admin/tasks`）、模型配置中心（`/admin/models`）、审计日志（`/admin/audits`） |
+| 四大一键工坊 | `web/src/pages/creative/marketing-studio.tsx`、`drama-studio.tsx`（含 `drama-production-board.tsx`、`drama-script-editor.tsx`）、`ad-skit-studio.tsx`、`ad-reference-studio.tsx`、`task-center.tsx` | 产品口播广告、漫剧短剧四步工坊、小剧场、参考视频二创与任务中心 |
+| 创作工具箱 | `web/src/pages/creative/creative-toolbox.tsx`、`toolbox-media-panels.tsx`、`toolbox-panel-shared.tsx`、`toolbox-script-panel.tsx`、`toolbox-script-format.ts`、`toolbox-prompt-plaza.tsx`、`prompt-plaza-data.ts` | 视频抽帧、横转竖改比例、字幕与剧本拆解、爆款提示词广场 |
+| 达人带货工作台 | `web/src/pages/creative/creative-commerce.tsx`、`creative-commerce-routes.tsx`、`commerce-project-list.tsx`、`commerce-stage-input.tsx`、`commerce-stage-script.tsx`、`commerce-stage-storyboard.tsx`、`commerce-stage-autoedit.tsx`、`commerce-stage-hooks.ts`、`commerce-plan-editing.ts`、`commerce-plan-editor.tsx`、`commerce-plan-preview-modal.tsx`、`commerce-plan-share-modal.tsx`、`commerce-plan-timeline.tsx`、`commerce-edl-panel.tsx`、`commerce-outputs-grid.tsx`、`commerce-storyboard-shot-card.tsx`、`commerce-timeline-bridge.ts`、`commerce-workbench-actions.ts`、`commerce-workbench-shared.ts`、`commerce-capability-notices.tsx`、`commerce-teleprompter-modal.tsx` | `/studio/commerce` 项目列表与四阶段工作台、方案内联编辑/预览/分享、全屏提词器、EDL 审阅与成片输出 |
+| 画布历史与旧作品 | `web/src/pages/creative/canvas-history-detail.tsx`、`canvas-history-tasks.tsx`、`canvas-target-picker.tsx`、`web/src/pages/creative-library/`、`web/src/pages/creative-archive/`、`web/src/pages/creative-operations/`（旧入口） | 只读历史任务、素材库、旧作品归档与已迁出的旧运营页面 |
+| 共享创作组件 | `web/src/components/creative/`（`creative-studio-shell.tsx`、`creative-quote-modal.tsx`、`creative-job-status-panel.tsx`、`creative-media-picker.tsx`、`creative-studio-constants.ts`、`use-creative-studio-workspace.ts`） | 工坊壳层、报价确认弹窗、任务进度面板与素材选择器 |
+| 创意 API 客户端 | `web/src/services/api/creative-admin.ts`、`creative-commerce.ts`、`creative-tools.ts`、`creative-oneclick.ts`、`creative-history.ts`、`creative-library.ts`、`creative-operations.ts`、`creative-archive.ts`、`creative-bible.ts`、`creative-credits.ts`、`creative-promoter.ts` | 认证与运营后台、带货、工具箱、一键创作、画布历史、素材库、积分流水、推广员与旧作品接口客户端 |

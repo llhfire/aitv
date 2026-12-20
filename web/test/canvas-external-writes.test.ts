@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { apiClient, configureApiRuntime } from "@/services/api/request";
+import { apiClient, configureApiRuntime, configureCreativeWorkspaceBinding } from "@/services/api/request";
 import { getClientDiagnosticEvents, setDiagnosticUserScope } from "@/services/diagnostics/client-diagnostics";
 import {
     fetchExternalCanvasWrites,
@@ -20,9 +20,40 @@ afterEach(() => {
     apiClient.defaults.adapter = originalAdapter;
     globalThis.EventSource = originalEventSource;
     delete apiClient.defaults.headers.common["X-Desktop-Token"];
+    configureCreativeWorkspaceBinding(null);
 });
 
 describe("桌面端实时画布 SSE 与外部改动记录", () => {
+    test("创意工作区的画布事件携带工作区身份并接收更新", async () => {
+        configureApiRuntime("/api");
+        configureCreativeWorkspaceBinding("account-1");
+        globalThis.window = { location: { protocol: "https:", href: "https://example.test/canvas/1", origin: "https://example.test" } } as Window & typeof globalThis;
+        let headers: Record<string, string> = {};
+        globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+            headers = init?.headers as Record<string, string>;
+            return new Response(new ReadableStream({ start(controller) {
+                controller.enqueue(new TextEncoder().encode('event: canvas.updated\ndata: {"revision":3}\n\n'));
+            } }), { status: 200 });
+        }) as typeof fetch;
+        const revisions: Array<number | undefined> = [];
+        const unsubscribe = subscribeCanvasEventsStream("canvas-1", (revision) => revisions.push(revision));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        unsubscribe();
+        expect(headers["X-Creative-Workspace-Id"]).toBe("account-1");
+        expect(revisions).toEqual([3]);
+    });
+
+    test("创意工作区拒绝向跨域地址发送身份绑定", async () => {
+        configureApiRuntime("https://other.example/api");
+        configureCreativeWorkspaceBinding("account-1");
+        globalThis.window = { location: { protocol: "https:", href: "https://example.test/canvas/1", origin: "https://example.test" } } as Window & typeof globalThis;
+        let calls = 0;
+        globalThis.fetch = (async () => { calls += 1; return new Response(); }) as typeof fetch;
+        const unsubscribe = subscribeCanvasEventsStream("canvas-1", () => {});
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        unsubscribe();
+        expect(calls).toBe(0);
+    });
     test("浏览器画布事件使用嵌入运行时的 API 前缀", () => {
         configureApiRuntime("/beeftv/app/session-1/api");
         globalThis.window = { location: { protocol: "http:" } } as Window & typeof globalThis;

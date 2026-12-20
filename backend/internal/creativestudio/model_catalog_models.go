@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 	"infinite-canvas/backend/internal/localcrypto"
+	"infinite-canvas/backend/internal/protocol"
 )
 
 // ListCatalogModels lists admin catalog models, optionally filtered by channel.
@@ -246,23 +247,51 @@ func (s *Store) BindCatalogModelToStage(ctx context.Context, actorID, keyDir, st
 		if _, err := localcrypto.Decrypt(keyDir, channel.EncryptedKey); err != nil {
 			return err
 		}
+		baseEndpoint, err := normalizeModelEndpoint(channel.BaseURL)
+		if err != nil {
+			return ErrInvalid
+		}
 		var old StageModel
 		lookup := tx.Where("stage = ?", stage).Take(&old).Error
 		if lookup != nil && !errors.Is(lookup, gorm.ErrRecordNotFound) {
 			return lookup
 		}
-		next := StageModel{
-			Stage:        stage,
-			Model:        catalog.ModelID,
-			Endpoint:     channel.BaseURL,
-			EncryptedKey: channel.EncryptedKey,
-			Version:      old.Version + 1,
-			Verified:     catalog.Verified,
-			UpdatedBy:    actorID,
-			UpdatedAt:    now,
+		exists := lookup == nil
+		oldSub2API := exists && old.VideoProtocol == protocol.Sub2APIVideoProtocol && validVideoProtocolForStage(stage, old.VideoProtocol)
+		sameBinding := false
+		if exists && old.Model == catalog.ModelID {
+			if oldSub2API {
+				sameBinding = promoteSub2APIEndpoint(baseEndpoint) == promoteSub2APIEndpoint(old.Endpoint)
+			} else {
+				sameBinding = baseEndpoint == old.Endpoint
+			}
 		}
-		if lookup == nil {
-			result := tx.Model(&StageModel{}).Where("stage = ? AND version = ?", stage, old.Version).Select("model", "endpoint", "encrypted_key", "version", "verified", "updated_by", "updated_at").Updates(&next)
+		endpoint := baseEndpoint
+		constraints := false
+		videoProtocol := ""
+		if sameBinding {
+			constraints = old.TaskTypeConstraints
+			if validVideoProtocolForStage(stage, old.VideoProtocol) {
+				videoProtocol = old.VideoProtocol
+			}
+			if oldSub2API {
+				endpoint = promoteSub2APIEndpoint(baseEndpoint)
+			}
+		}
+		next := StageModel{
+			Stage:               stage,
+			Model:               catalog.ModelID,
+			Endpoint:            endpoint,
+			EncryptedKey:        channel.EncryptedKey,
+			Version:             old.Version + 1,
+			Verified:            catalog.Verified,
+			TaskTypeConstraints: constraints,
+			VideoProtocol:       videoProtocol,
+			UpdatedBy:           actorID,
+			UpdatedAt:           now,
+		}
+		if exists {
+			result := tx.Model(&StageModel{}).Where("stage = ? AND version = ?", stage, old.Version).Select("model", "endpoint", "encrypted_key", "version", "verified", "task_type_constraints", "video_protocol", "updated_by", "updated_at").Updates(&next)
 			if result.Error != nil {
 				return result.Error
 			}

@@ -47,7 +47,7 @@ type alignLLMItem struct {
 type alignLLMResponse struct {
 	Items           []alignLLMItem      `json:"items"`
 	RemovedSegments []EDLRemovedSegment `json:"removedSegments"`
-	Subtitles       []EDLSubtitle       `json:"subtitles"`
+	Subtitles       []alignmentCue      `json:"subtitles"`
 }
 
 // AlignTranscriptToStoryboard aligns raw-video transcripts to storyboard shots.
@@ -71,24 +71,24 @@ func AlignTranscriptToStoryboard(ctx context.Context, llm TextCompleter, shots [
 	return deterministicAlignment(shots, rawVideoIDs, segments), nil
 }
 
-func finalizeEDL(removed []EDLRemovedSegment, items []EDLItem, subtitles []EDLSubtitle) CommerceEDL {
+func finalizeEDL(removed []EDLRemovedSegment, items []EDLItem, subtitles []alignmentCue) CommerceEDL {
 	if removed == nil {
 		removed = []EDLRemovedSegment{}
 	}
 	if items == nil {
 		items = []EDLItem{}
 	}
-	if subtitles == nil {
-		subtitles = []EDLSubtitle{}
-	}
-	return CommerceEDL{
+	bindCaptions(items, subtitles)
+	edl := CommerceEDL{
 		AspectRatio:     "9:16",
 		TargetFPS:       30,
 		RemovedSegments: removed,
 		Items:           items,
-		Subtitles:       subtitles,
+		Subtitles:       []EDLSubtitle{},
 		UpdatedAt:       time.Now().UTC(),
 	}
+	edl.RebuildSubtitles()
+	return edl
 }
 
 func prepareAlignmentSegments(rawVideoIDs []string, speechSegments []SpeechSegment, asrSegments []ASRSegment) []preparedSegment {
@@ -278,7 +278,6 @@ func applyPip(item *EDLItem, shot StoryboardShot, overridePosition string) {
 func deterministicAlignment(shots []StoryboardShot, rawVideoIDs []string, segments []preparedSegment) CommerceEDL {
 	items := make([]EDLItem, 0, len(shots))
 	removed := []EDLRemovedSegment{}
-	subtitles := []EDLSubtitle{}
 	bounds := resourceMaxEnds(segments)
 	cursor := 0
 	lastResource := ""
@@ -291,7 +290,6 @@ func deterministicAlignment(shots []StoryboardShot, rawVideoIDs []string, segmen
 		if !isLiveShot(shot) {
 			item := defaultGeneratedItem(shot, shotIndex)
 			items = append(items, item)
-			subtitles = appendSubtitleForItem(subtitles, item)
 			continue
 		}
 		if cursor >= len(segments) {
@@ -316,7 +314,6 @@ func deterministicAlignment(shots []StoryboardShot, rawVideoIDs []string, segmen
 			}
 			applyPip(&item, shot, "")
 			items = append(items, item)
-			subtitles = appendSubtitleForItem(subtitles, item)
 			lastEnd = end
 			continue
 		}
@@ -387,12 +384,11 @@ func deterministicAlignment(shots []StoryboardShot, rawVideoIDs []string, segmen
 		}
 		applyPip(&item, shot, "")
 		items = append(items, item)
-		subtitles = appendSubtitleForItem(subtitles, item)
 		cursor = chosen + 1
 		lastResource = segment.ResourceID
 		lastEnd = segment.EndMs
 	}
-	return finalizeEDL(removed, items, subtitles)
+	return finalizeEDL(removed, items, nil)
 }
 
 func nextSyntheticWindow(resourceID string, lastEnd, durationMs int64, bounds map[string]int64) (int64, int64) {
@@ -441,19 +437,6 @@ func isSilenceSegment(segment preparedSegment) bool {
 	return true
 }
 
-func appendSubtitleForItem(subtitles []EDLSubtitle, item EDLItem) []EDLSubtitle {
-	text := strings.TrimSpace(item.SpokenText)
-	if text == "" {
-		return subtitles
-	}
-	return append(subtitles, EDLSubtitle{
-		StartMs:   item.StartMs,
-		EndMs:     item.EndMs,
-		Text:      text,
-		Highlight: item.Section == "hook" || item.Section == "cta",
-	})
-}
-
 func tryLLMAlignment(ctx context.Context, llm TextCompleter, shots []StoryboardShot, rawVideoIDs []string, segments []preparedSegment) (CommerceEDL, bool) {
 	systemPrompt := `你是短视频粗剪对齐助手。只输出一个严格的 JSON 对象，不要输出 Markdown 代码块或解释。
 输入包含分镜 shots（每个镜头有 id、section、spokenText、slotType）与实拍素材口播分段 segments（resourceId、startMs、endMs、text）。
@@ -461,9 +444,9 @@ func tryLLMAlignment(ctx context.Context, llm TextCompleter, shots []StoryboardS
 1. 将每个 slotType 为 live_action 或 product_pip 的镜头匹配到实拍口播分段的精确 [startMs, endMs]，sourceResourceId 必须来自输入素材。
 2. 识别重复的 NG 句（同一句话录了多遍），默认保留最后一遍完整表达；被跳过的片段放入 removedSegments，reason 使用 ng_repeat、silence 或 ng_off_script。
 3. 为每个镜头输出一个 items 条目（ai_generated 镜头可使用其 selectedAssetId 或 slots 候选素材，时间从 0 开始），items 按分镜顺序排列。
-4. 输出 subtitles 字幕（时间与对应源片段一致，hook/cta 或关键促销信息 highlight=true），可选输出 overlayText 花字。
+4. 输出 subtitles 字幕（每条必须带对应的 shotId，时间与对应源片段一致，hook/cta 或关键促销信息 highlight=true），可选输出 overlayText 花字。
 JSON 结构：
-{"items":[{"shotId":"","sourceResourceId":"","startMs":0,"endMs":3000,"spokenText":"","overlayText":"","enabled":true,"speed":1}],"removedSegments":[{"sourceResourceId":"","startMs":0,"endMs":1000,"reason":"ng_repeat","text":""}],"subtitles":[{"startMs":0,"endMs":3000,"text":"","highlight":false}]}
+{"items":[{"shotId":"","sourceResourceId":"","startMs":0,"endMs":3000,"spokenText":"","overlayText":"","enabled":true,"speed":1}],"removedSegments":[{"sourceResourceId":"","startMs":0,"endMs":1000,"reason":"ng_repeat","text":""}],"subtitles":[{"shotId":"","startMs":0,"endMs":3000,"text":"","highlight":false}]}
 所有时间单位为毫秒，startMs < endMs 且不得超出对应素材的已知时间范围。`
 	shotPrompt := make([]map[string]any, 0, len(shots))
 	for _, shot := range shots {
@@ -668,27 +651,7 @@ func validateAndBuildLLMAlignment(shots []StoryboardShot, rawVideoIDs []string, 
 		}
 		return removed[i].StartMs < removed[j].StartMs
 	})
-	subtitles := []EDLSubtitle{}
-	for _, subtitle := range response.Subtitles {
-		subtitle.Text = strings.TrimSpace(subtitle.Text)
-		if subtitle.Text == "" || subtitle.StartMs < 0 || subtitle.EndMs <= subtitle.StartMs {
-			continue
-		}
-		subtitles = append(subtitles, subtitle)
-	}
-	if len(subtitles) == 0 {
-		for _, item := range items {
-			subtitles = appendSubtitleForItem(subtitles, item)
-		}
-	} else {
-		sort.SliceStable(subtitles, func(i, j int) bool {
-			if subtitles[i].StartMs != subtitles[j].StartMs {
-				return subtitles[i].StartMs < subtitles[j].StartMs
-			}
-			return subtitles[i].EndMs < subtitles[j].EndMs
-		})
-	}
-	return finalizeEDL(removed, items, subtitles), true
+	return finalizeEDL(removed, items, response.Subtitles), true
 }
 
 func validLLMItemTimes(item alignLLMItem, bounds map[string]int64) bool {

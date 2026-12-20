@@ -42,8 +42,8 @@ func TestExtensionForMIMEAndSniffing(t *testing.T) {
 		"application/unknown":     "",
 	}
 	for input, want := range mimeCases {
-		if got := extensionForMIME(input); got != want {
-			t.Fatalf("extensionForMIME(%q) = %q, want %q", input, got, want)
+		if got := ExtensionForMIME(input); got != want {
+			t.Fatalf("ExtensionForMIME(%q) = %q, want %q", input, got, want)
 		}
 	}
 

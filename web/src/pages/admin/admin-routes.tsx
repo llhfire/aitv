@@ -9,6 +9,7 @@ import {
     loadAdminModelsPage,
     loadAdminOrgsPage,
     loadAdminPricingPage,
+    loadAdminPromotionsPage,
     loadAdminTasksPage,
     loadAdminUsersPage,
 } from "@/lib/workspace-route-modules";
@@ -19,6 +20,7 @@ const AdminAnalyticsPage = lazy(loadAdminAnalyticsPage);
 const AdminUsersPage = lazy(loadAdminUsersPage);
 const AdminOrgsPage = lazy(loadAdminOrgsPage);
 const AdminPricingPage = lazy(loadAdminPricingPage);
+const AdminPromotionsPage = lazy(loadAdminPromotionsPage);
 const AdminTasksPage = lazy(loadAdminTasksPage);
 const AdminModelsPage = lazy(loadAdminModelsPage);
 const AdminAuditsPage = lazy(loadAdminAuditsPage);
@@ -32,6 +34,7 @@ export const ADMIN_CHILD_PATHS = [
     "users",
     "orgs",
     "pricing",
+    "promotions",
     "tasks",
     "models",
     "audits",
@@ -54,6 +57,7 @@ export const adminConsoleRoutes: RouteObject[] = [
             { path: "users", element: deferred(<AdminUsersPage />) },
             { path: "orgs", element: deferred(<AdminOrgsPage />) },
             { path: "pricing", element: deferred(<AdminPricingPage />) },
+            { path: "promotions", element: deferred(<AdminPromotionsPage />) },
             { path: "tasks", element: deferred(<AdminTasksPage />) },
             { path: "models", element: deferred(<AdminModelsPage />) },
             { path: "audits", element: deferred(<AdminAuditsPage />) },

@@ -1,5 +1,7 @@
 # BeefTV 创意工作台：生产部署模板（Caddy + PostgreSQL + Media Worker）
 
+> **历史模板归档**：本目录保留早期编排示例（引用旧 `backend/Dockerfile` 与占位 media-worker），不作为当前部署基线；正式部署请使用上级目录的 `deploy/Dockerfile.api`、`deploy/creative-preview-entrypoint.sh` 与 `deploy/docker-compose.prod.yml`（见 [`deploy/README.md`](../README.md)）。
+
 本目录提供面向大陆云服务器的生产级部署模板。模板只包含编排与配置，不包含任何真实域名、IP、密码、Token、对象存储凭据或机器路径；所有私密值通过 `.env` 环境变量占位或只读卷在部署时注入。
 
 ## 文件说明

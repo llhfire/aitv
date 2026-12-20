@@ -8,6 +8,7 @@ import (
 	"errors"
 	"infinite-canvas/backend/internal/model"
 	"io"
+	"strings"
 )
 
 // ScopedTOS is implemented by tosassets.Store. Ownership checks occur in the
@@ -40,6 +41,9 @@ func (a TOSVideoAssets) ReferenceURL(ctx context.Context, owner, id string) (str
 func (a TOSVideoAssets) ReferenceVideoURL(ctx context.Context, owner, id string) (string, error) {
 	return a.referenceURL(ctx, owner, id, "video")
 }
+func (a TOSVideoAssets) ReferenceAudioURL(ctx context.Context, owner, id string) (string, error) {
+	return a.referenceURL(ctx, owner, id, "audio")
+}
 func (a TOSVideoAssets) referenceURL(ctx context.Context, owner, id, kind string) (string, error) {
 	if a.Store == nil {
 		return "", ErrInvalid
@@ -49,7 +53,23 @@ func (a TOSVideoAssets) referenceURL(ctx context.Context, owner, id, kind string
 		return "", errors.New("model reference signer unavailable")
 	}
 	r, link, err := signer.PresignModelInputURL(ctx, owner, id)
-	if err != nil || r == nil || r.UserID != owner || r.Status != model.ResourceStatusReady || r.Kind != kind || (kind == "video" && (r.Size <= 0 || r.Size > 200<<20 || (r.MimeType != "video/mp4" && r.MimeType != "video/quicktime"))) || (kind == "image" && (r.Size <= 0 || r.Size > 20<<20 || (r.MimeType != "image/png" && r.MimeType != "image/jpeg" && r.MimeType != "image/webp"))) {
+	if err != nil || r == nil || r.UserID != owner || r.Status != model.ResourceStatusReady || r.Kind != kind {
+		return "", errors.New("reference unavailable")
+	}
+	switch kind {
+	case "video":
+		if r.Size <= 0 || r.Size > maxEditVideoBytes || (r.MimeType != "video/mp4" && r.MimeType != "video/quicktime") {
+			return "", errors.New("reference unavailable")
+		}
+	case "image":
+		if r.Size <= 0 || r.Size > maxEditImageBytes || (r.MimeType != "image/png" && r.MimeType != "image/jpeg" && r.MimeType != "image/webp") {
+			return "", errors.New("reference unavailable")
+		}
+	case "audio":
+		if r.Size <= 0 || r.Size > maxEditAudioBytes || !strings.HasPrefix(r.MimeType, "audio/") {
+			return "", errors.New("reference unavailable")
+		}
+	default:
 		return "", errors.New("reference unavailable")
 	}
 	return link, nil

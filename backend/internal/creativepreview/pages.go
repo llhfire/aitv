@@ -35,6 +35,7 @@ type pageData struct {
 	Total                        int64
 	RegistrationMode             string
 	RegisterNotice               bool
+	EnterpriseNotice             bool
 }
 
 func randomHex() (string, error) {
@@ -136,13 +137,19 @@ func (s *Server) servePages(w http.ResponseWriter, r *http.Request) bool {
 		"org_name_taken":      "该公司名称已被注册，请核对或联系公司管理员邀请加入。",
 		"username_taken":      "该用户名已被占用。", "org_seat_limit": "该企业席位已满。",
 		"invalid_input": "注册信息不完整或格式不正确。", "register_failed": "注册失败，请稍后重试。",
-		"rate_limited": "注册请求过于频繁，请稍后再试。",
+		"rate_limited":         "注册请求过于频繁，请稍后再试。",
+		"enterprise_submitted": "企业入驻申请已提交，运营人员审核后会联系您并提供企业邀请码。",
+		"application_exists":   "该公司已有待审核的入驻申请，请耐心等待运营人员处理。",
+		"enterprise_failed":    "企业入驻申请提交失败，请稍后重试。",
 	}
 	noticeKey := r.URL.Query().Get("notice")
 	data.Notice = notices[noticeKey]
 	switch noticeKey {
 	case "registration_closed", "invite_code_invalid", "org_name_taken", "username_taken", "org_seat_limit", "invalid_input", "register_failed", "rate_limited":
 		data.RegisterNotice = true
+	}
+	if noticeKey == "enterprise_submitted" || noticeKey == "application_exists" || noticeKey == "enterprise_failed" {
+		data.EnterpriseNotice = true
 	}
 	if err := pageTemplate.Execute(w, data); err != nil {
 		return true
@@ -172,6 +179,10 @@ func (c *capturedResponse) Write(p []byte) (int, error) {
 func (s *Server) submitForm(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/form/register" {
 		s.submitRegisterForm(w, r)
+		return
+	}
+	if r.URL.Path == "/form/enterprise-application" {
+		s.submitEnterpriseApplicationForm(w, r)
 		return
 	}
 	paths := map[string]string{"/form/login": "/creative-auth/login", "/form/logout": "/creative-auth/logout", "/form/accounts": "/creative-admin/accounts", "/form/credits": "/creative-admin/credits"}

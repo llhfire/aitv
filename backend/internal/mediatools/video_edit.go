@@ -243,8 +243,8 @@ func MergeVideos(ctx context.Context, srcPaths []string, outDir string) (*Derive
 	var concatInputs strings.Builder
 	for i, f := range allFacts {
 		filterParts = append(filterParts, fmt.Sprintf(
-			"[%d:V:0]setpts=PTS-STARTPTS,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[v%d]",
-			i, targetFPS, targetW, targetH, targetW, targetH, i,
+			"[%d:V:0]setpts=PTS-STARTPTS,fps=%d,%s,format=yuv420p[v%d]",
+			i, targetFPS, FitVideo(targetW, targetH), i,
 		))
 		if anyAudio {
 			if f.HasAudio {

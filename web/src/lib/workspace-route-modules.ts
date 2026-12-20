@@ -4,6 +4,8 @@ const workspaceRouteLoaders = {
     create: () => import("@/pages/create"),
     plugins: () => import("@/pages/plugins"),
     skills: () => import("@/pages/skills/marketplace"),
+    credits: () => import("@/pages/creative/credits-page"),
+    promoter: () => import("@/pages/creative/promoter-page"),
 };
 
 export const loadAssetsPage = workspaceRouteLoaders.assets;
@@ -12,6 +14,8 @@ export const loadCanvasProjectPage = () => import("@/pages/canvas/project");
 export const loadCreatePage = workspaceRouteLoaders.create;
 export const loadPluginsPage = workspaceRouteLoaders.plugins;
 export const loadSkillsPage = workspaceRouteLoaders.skills;
+export const loadCreditsPage = workspaceRouteLoaders.credits;
+export const loadPromoterPage = workspaceRouteLoaders.promoter;
 
 const adminRouteLoaders = {
     layout: () => import("@/pages/admin/admin-layout"),
@@ -19,6 +23,7 @@ const adminRouteLoaders = {
     users: () => import("@/pages/admin/admin-users-page"),
     orgs: () => import("@/pages/admin/admin-orgs-page"),
     pricing: () => import("@/pages/admin/admin-pricing-page"),
+    promotions: () => import("@/pages/admin/admin-promotions-page"),
     tasks: () => import("@/pages/admin/admin-tasks-page"),
     models: () => import("@/pages/admin/admin-models-page"),
     audits: () => import("@/pages/admin/admin-audits-page"),
@@ -31,6 +36,7 @@ export const loadAdminAnalyticsPage = adminRouteLoaders.analytics;
 export const loadAdminUsersPage = adminRouteLoaders.users;
 export const loadAdminOrgsPage = adminRouteLoaders.orgs;
 export const loadAdminPricingPage = adminRouteLoaders.pricing;
+export const loadAdminPromotionsPage = adminRouteLoaders.promotions;
 export const loadAdminTasksPage = adminRouteLoaders.tasks;
 export const loadAdminModelsPage = adminRouteLoaders.models;
 export const loadAdminAuditsPage = adminRouteLoaders.audits;

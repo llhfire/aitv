@@ -60,11 +60,11 @@ func TestKindsIdempotencyAndAccountIsolation(t *testing.T) {
 			t.Fatal("cross account read")
 		}
 	}
-	list, e := q.List(ctx, "user-a", 100)
+	list, _, e := q.ListFiltered(ctx, JobListFilter{Owner: "user-a", Limit: 100})
 	if e != nil || len(list) != 4 {
 		t.Fatal("wrong count")
 	}
-	other, e := q.List(ctx, "user-b", 100)
+	other, _, e := q.ListFiltered(ctx, JobListFilter{Owner: "user-b", Limit: 100})
 	if e != nil || len(other) != 0 {
 		t.Fatal("foreign tasks visible")
 	}

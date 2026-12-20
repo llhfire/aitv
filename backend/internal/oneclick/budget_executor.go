@@ -2,6 +2,7 @@ package oneclick
 
 import (
 	"context"
+	"errors"
 
 	"gorm.io/gorm"
 	"infinite-canvas/backend/internal/creativestudio"
@@ -53,9 +54,29 @@ func (e *Executor) beginBudgetStep(tx *gorm.DB, job *Job, name string, model Res
 func (e *Executor) finishBudgetStep(ctx context.Context, job *Job, name, status string) error {
 	var quote BudgetQuote
 	if err := e.Queue.db.WithContext(ctx).Where("job_id = ? AND owner = ? AND status = ?", job.ID, job.Owner, "reserved").Take(&quote).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrConflict
+		}
 		return ErrConflict
 	}
-	return e.Budget.line(ctx, job.Owner, quote.ID, name, "inflight", status)
+	err := e.Budget.line(ctx, job.Owner, quote.ID, name, "inflight", status)
+	if errors.Is(err, ErrInvalid) && status == "committed" {
+		// A resumed job reuses steps completed under an earlier settled quote;
+		// those lines are already committed and have no row in the retry quote.
+		var committed int64
+		countErr := e.Queue.db.WithContext(ctx).Table("creative_oneclick_budget_lines AS l").
+			Joins("JOIN creative_oneclick_budget_quotes AS q ON q.id = l.quote_id").
+			Where("q.job_id = ? AND q.owner = ? AND l.name = ? AND l.status = ?", job.ID, job.Owner, name, "committed").
+			Count(&committed).Error
+		var ready int64
+		stepErr := e.Queue.db.WithContext(ctx).Model(&Step{}).
+			Where("job_id = ? AND owner = ? AND name = ? AND status = ?", job.ID, job.Owner, name, "ready").
+			Count(&ready).Error
+		if countErr == nil && stepErr == nil && committed > 0 && ready == 1 {
+			return nil
+		}
+	}
+	return err
 }
 
 // ReconcileFinalized handles a crash between a durable terminal job and its

@@ -82,7 +82,7 @@ func (w *Worker) CheckQuote(ctx context.Context, owner, quoteID string) error {
 	if quote.Status == "offered" && !w.Executor.Queue.now().Before(quote.ExpiresAt) {
 		return ErrConflict
 	}
-	plan, err := plannedSteps(quote.Kind, json.RawMessage(quote.Input))
+	plan, err := resolveVideoPlan(ctx, quote.Owner, quote.Kind, json.RawMessage(quote.Input), w.Executor.Assets, w.Executor.EditPlanner)
 	if err != nil {
 		return err
 	}
@@ -90,25 +90,92 @@ func (w *Worker) CheckQuote(ctx context.Context, owner, quoteID string) error {
 	if err = w.Executor.Queue.db.WithContext(ctx).Where("quote_id = ?", quote.ID).Find(&lines).Error; err != nil {
 		return err
 	}
-	if len(lines) != len(plan) {
+	planByName := make(map[string]plannedLine, len(plan.Lines))
+	for _, step := range plan.Lines {
+		planByName[step.name] = step
+	}
+	if quote.Status == "offered" && len(lines) != len(plan.Lines) {
 		return ErrConflict
+	}
+	if plan.Mode == "replica" {
+		vision, err := w.Executor.Models.Resolve(ctx, "vision")
+		if err != nil || vision.Model == "" || vision.Version < 1 {
+			return ErrInvalid
+		}
+	}
+	if err := w.Executor.checkEditTools(plan); err != nil {
+		return err
+	}
+	if plan.HitMode && plan.Mode != "replica" && !hitPlanWholeVideo(plan) {
+		if _, ok := w.Executor.Composer.(EditRangeSplitter); !ok {
+			return ErrInvalid
+		}
+		if _, ok := w.Executor.Composer.(TimelineComposer); !ok {
+			return ErrInvalid
+		}
+		if _, ok := w.Executor.Composer.(ReferenceComposer); !ok {
+			return ErrInvalid
+		}
 	}
 	byName := make(map[string]BudgetLine, len(lines))
 	for _, line := range lines {
+		step, ok := planByName[line.Name]
+		if !ok || line.Stage != step.stage {
+			return ErrConflict
+		}
+		if _, duplicate := byName[line.Name]; duplicate {
+			return ErrConflict
+		}
 		byName[line.Name] = line
+	}
+	if quote.Status == "reserved" && len(lines) != len(plan.Lines) {
+		// A retry quote prices only the missing steps. Every step absent from
+		// the quote must already be durably completed on the same job.
+		if quote.JobID == "" {
+			return ErrConflict
+		}
+		for _, step := range plan.Lines {
+			if _, ok := byName[step.name]; ok {
+				continue
+			}
+			var existing Step
+			if err := w.Executor.Queue.db.WithContext(ctx).Where("job_id = ? AND owner = ? AND name = ? AND status = ?", quote.JobID, quote.Owner, step.name, "ready").Take(&existing).Error; err != nil {
+				return ErrConflict
+			}
+		}
 	}
 	supported, ok := w.Executor.Provider.(interface{ Supports(string) bool })
 	if !ok {
 		return ErrInvalid
 	}
-	for _, step := range plan {
+	for _, step := range plan.Lines {
 		line, ok := byName[step.name]
-		if !ok || line.Stage != step.stage {
-			return ErrConflict
+		if !ok {
+			continue
+		}
+		if plan.Mode == "replica" && quote.Status == "reserved" && (line.Status == "committed" || line.Status == "refunded") {
+			// Completed stages do not use the current provider configuration.
+			status := "ready"
+			if line.Status == "refunded" {
+				status = "failed"
+			}
+			var existing Step
+			if err := w.Executor.Queue.db.WithContext(ctx).Where("owner=? AND job_id=? AND name=? AND status=? AND amount=?", quote.Owner, quote.JobID, line.Name, status, line.Price).Take(&existing).Error; err != nil {
+				return ErrConflict
+			}
+			if step.stage != "local_compose" && (existing.Model != line.Model || existing.ModelVersion != line.ModelVersion) {
+				return ErrConflict
+			}
+			continue
 		}
 		if step.stage == "local_compose" {
 			if w.Executor.Composer == nil {
 				return ErrInvalid
+			}
+			if step.name == "reference-merge" && plan.Mode != "replica" {
+				if _, ok := w.Executor.Composer.(ReferenceComposer); !ok {
+					return ErrInvalid
+				}
 			}
 			continue
 		}
@@ -118,6 +185,9 @@ func (w *Worker) CheckQuote(ctx context.Context, owner, quoteID string) error {
 		model, err := w.Executor.Models.Resolve(ctx, step.stage)
 		if err != nil || model.Model != line.Model || model.Version != line.ModelVersion {
 			return ErrConflict
+		}
+		if err := validateSub2APIVideoQuote(quote.Kind, json.RawMessage(quote.Input), model.VideoProtocol, step.name, step.stage); err != nil {
+			return err
 		}
 		if specific, ok := w.Executor.Provider.(interface{ SupportsModel(string, string) bool }); ok && !specific.SupportsModel(step.stage, model.Model) {
 			return ErrInvalid

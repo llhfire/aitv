@@ -20,7 +20,7 @@ func TestReferenceNewQuoteChargesOneVideoStepAndRejectsInvalidInputs(t *testing.
 	if balance(t, q) != 100 {
 		t.Fatal("quote charged")
 	}
-	for _, raw := range []string{`{"referenceMode":"reference","referenceVideos":["foreign-video"],"productNote":"x","duration":6,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["a","b","c","d","e","f"],"productNote":"x","duration":6,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":31,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":6,"ratio":"bad"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":6,"ratio":"9:16","newVoice":true}`} {
+	for _, raw := range []string{`{"referenceMode":"reference","referenceVideos":["foreign-video"],"productNote":"x","duration":6,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["a","b","c","d","e","f"],"productNote":"x","duration":6,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":181,"ratio":"9:16"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":6,"ratio":"bad"}`, `{"referenceMode":"reference","referenceVideos":["video"],"productNote":"x","duration":6,"ratio":"9:16","newVoice":true}`} {
 		if _, _, err = s.Quote(ctx, "user-a", "ad-reference", json.RawMessage(raw)); err == nil {
 			t.Fatal("invalid or foreign reference accepted")
 		}
@@ -30,7 +30,7 @@ func TestReferenceNewQuoteChargesOneVideoStepAndRejectsInvalidInputs(t *testing.
 func TestReferenceNewHTTPQuoteOwnerIsolation(t *testing.T) {
 	_, q := budgetFixture(t, 100)
 	origin := "http://localhost:8896"
-	handler, err := HTTPHandler(q, func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }, testAssets{}, origin, func(context.Context, string) error { return nil }, func(context.Context, string, string) error { return nil })
+	handler, err := HTTPHandler(q, func(r *http.Request) (string, error) { return r.Header.Get("X-Test-Owner"), nil }, testAssets{}, origin, nil, func(context.Context, string) error { return nil }, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

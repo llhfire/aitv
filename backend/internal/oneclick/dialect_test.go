@@ -87,7 +87,7 @@ func TestQuoteLinesEndpointReturnsStableNameOrder(t *testing.T) {
 	origin := "http://localhost:8896"
 	handler, err := HTTPHandler(q, func(r *http.Request) (string, error) {
 		return r.Header.Get("X-Test-Owner"), nil
-	}, testAssets{}, origin, nil)
+	}, testAssets{}, origin, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +140,7 @@ func TestConcurrentClaimsNeverDuplicateJobs(t *testing.T) {
 		assertUniqueClaims(t, q, claimed, jobs)
 	})
 	t.Run("claim-quoted", func(t *testing.T) {
+		t.Setenv("CREATIVE_MAX_ACTIVE_ONECLICK_JOBS", "100")
 		budget, q := budgetFixture(t, 1000)
 		ctx := context.Background()
 		const jobs = 6

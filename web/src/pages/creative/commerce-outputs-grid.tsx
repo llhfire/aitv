@@ -1,4 +1,6 @@
-import { Download, FileJson, Film, Subtitles } from "lucide-react";
+import { Check, Copy, Download, FileJson, Film, Subtitles } from "lucide-react";
+import copy from "copy-to-clipboard";
+import { useState } from "react";
 import { Link } from "react-router";
 
 import { EmptyState } from "@/components/ui/product/empty-state";
@@ -31,6 +33,14 @@ export function CommerceOutputsGrid({ project, edl, onFeedback }: CommerceOutput
     const outputs = Array.isArray(project.outputs) ? project.outputs : [];
     const baseName = safeFileBase(project.title || "带货成片");
     const srtText = exportEDLAsSRT(edl);
+    const [shareState, setShareState] = useState<"idle" | "copied" | "error">("idle");
+
+    function handleCopyProjectLink() {
+        void Promise.resolve(copy(window.location.href)).then((ok) => {
+            setShareState(ok ? "copied" : "error");
+            if (ok) window.setTimeout(() => setShareState("idle"), 2000);
+        });
+    }
 
     function handleExportSrt() {
         if (!srtText.trim()) {
@@ -78,6 +88,10 @@ export function CommerceOutputsGrid({ project, edl, onFeedback }: CommerceOutput
                     <button type="button" onClick={handleExportTimelineJson} className={COMMERCE_SECONDARY_BUTTON_CLASS}>
                         <FileJson className="size-3.5" aria-hidden />
                         导出多轨时间线 JSON
+                    </button>
+                    <button type="button" onClick={handleCopyProjectLink} className={COMMERCE_SECONDARY_BUTTON_CLASS}>
+                        {shareState === "copied" ? <Check className="size-3.5 text-status-success" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+                        {shareState === "copied" ? "已复制分享链接" : shareState === "error" ? "复制失败，请手动复制" : "复制分享链接"}
                     </button>
                     <Link to="/canvas" className={COMMERCE_PRIMARY_BUTTON_CLASS}>
                         前往画布精修
@@ -141,6 +155,9 @@ export function CommerceOutputsGrid({ project, edl, onFeedback }: CommerceOutput
                                         下载 .srt
                                     </button>
                                 </div>
+                                <p className="text-[var(--fs-caption)] leading-relaxed text-muted-foreground">
+                                    手机端可长按视频画面保存到相册；如无法保存，请点击「下载 MP4」。
+                                </p>
                             </article>
                         );
                     })}

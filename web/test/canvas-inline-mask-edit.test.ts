@@ -74,8 +74,10 @@ describe("inline canvas mask editing", () => {
         }));
         expect(html).toContain("当前模型配置仅支持文生图，不支持图片重绘");
         expect(html).toContain('role="status"');
-        expect(html).toContain("disabled:cursor-not-allowed");
-        expect(html).not.toContain("disabled:cursor-wait");
+        const submitButton = html.match(/<button\b[^>]*aria-label="AI 修改"[^>]*>/)?.[0];
+        expect(submitButton).toBeDefined();
+        expect(submitButton).not.toContain('disabled=""');
+        expect(submitButton).toContain("aria-describedby=");
     });
 
     test("renders inline mask editor with prompt input, settings, and semantic theme tokens", () => {

@@ -325,3 +325,79 @@ HTTPS 图片提交前读取同源 `/models` 元数据，仅成功响应明确声
 本地 schema v30 新增 `mcp_calls`，每个工作区保留最近 200 次 MCP 工具调用及关联任务运行编号。记录不保存工具参数或响应正文。`image_submissions.settled_quota` 保存对应尝试的官方媒体结算回执额度，空值表示尚无已确认金额。
 
 本地 schema v31 新增 `task_effects` 表（唯一索引 `idx_task_effects_identity` 与 `(task_id, kind, status)` 索引），将任务完成后的交付、画布节点绑定与对话消息附加进度独立持久化在 `tasks.recovery_outcome` 之外，支持按 `next_attempt_at` 指数退避、记录画布修订号相关的终端拒绝，使空闲巡检在无待处理任务时返回空候选集且不加载画布正文或触发写操作；v31 迁移仅对升级前已完成超过 1 小时的历史成功任务（排除仍在取回/已暂停/超时及带有 `canvas_bind:` 等待标记的任务）回填已结算基线，避免升级首启重放历史绑定；就绪检查要求 `task_effects` 表与唯一索引完整，缺表或缺索引时拒绝 Ready。
+
+## 创意工作台与运营后台数据表（SQLite / PostgreSQL 双兼容）
+
+独立创意工作台（`backend/cmd/creative-preview/`）、一键创作（`backend/internal/oneclick/`）、达人带货（`backend/internal/commerce/`）与运营后台（`backend/internal/creativepreview/`、`backend/internal/creativestudio/`）全部通过 GORM 管理表结构，字段类型只使用 SQLite 与 PostgreSQL 都支持的通用类型（字符串定长/文本、整数、布尔、时间），并为两张数据库驱动提供一致的 `TableName()` 与迁移入口。
+
+### 本地 4 个 SQLite 文件分工
+
+独立创意工作台在未配置 PostgreSQL 时使用隔离数据目录（含 `.creative-preview-only` 标记）下的 4 个 SQLite 文件，各自职责固定：
+
+| SQLite 文件 | 位置 | 内容 |
+| --- | --- | --- |
+| `accounts.sqlite` | 隔离数据目录根 | 账号、会话、组织、邀请码、系统设置、积分预留、模型渠道/目录/阶段/定价、外部集成配置、审计与账本、一键任务（`creative_oneclick_*`）、达人带货项目与商品缓存（`commerce_*`） |
+| `canvas/open_ai_canvas.db` | `canvas/` 子目录 | 画布工作区数据，由 `backend/internal/bootstrap` 以 `ProfileServer` 打开（画布项目、素材映射、插件与助手运行数据） |
+| `canvas-tasks.sqlite` | 隔离数据目录根 | 创意画布生成任务队列 `creative_canvas_tasks` 与素材版本/标签等画布任务侧记录 |
+| `media-import.sqlite` | 隔离数据目录根 | 旧作品归档 `creative_legacy_archive`、素材迁移映射 `creative_legacy_media_mappings` 以及 SQLite 模式下的 TOS 素材元数据表 `creative_tos_resources` |
+
+生产模式使用 PostgreSQL 时（`-database-url` 或环境变量 `CREATIVE_DATABASE_URL`，必须以 `postgres://` 或 `postgresql://` 开头），`accounts.sqlite`、一键任务、带货项目、TOS 素材元数据与画布任务全部合并进同一个 PostgreSQL 连接池（`PreviewOptions.TaskDB` 指向共享 `db`，旧作品归档表也由同一库迁移），不再打开本地 SQLite 文件；旧桌面服务端亦可通过 `CANVAS_DATABASE_DRIVER=postgres` 与 `DATABASE_URL` 切换 PostgreSQL。`backend/cmd/media-worker/` 的独立媒体 Worker 同样支持 `-db-driver sqlite|postgres` 与 `-dsn` / `DATABASE_URL`。
+
+### 账号、组织与注册表
+
+| 表 | 关键列与约束 | 用途 |
+| --- | --- | --- |
+| `creative_accounts` | `id` PK；`username` 唯一索引；`password_hash`、`role`（`user` / `promoter` / `admin`）、`disabled`、`version`、`credits`、`account_type`（`personal` / `enterprise`）、`display_name`、`register_source`、`disabled_reason`、`disabled_at`、`must_change_password`、`last_login_at`、`last_login_ip` | 双轨账号、平台角色与积分余额；密码使用 PBKDF2 哈希存储 |
+| `creative_sessions` | `token_hash` PK；`account_id` 索引；`version`；`expires_at` 索引 | 服务端会话（Cookie `creative_session`，有效期 12 小时），不保存明文令牌 |
+| `creative_organizations` | `id` PK；`name`；`normalized_name` 唯一索引；`status`；`seat_limit`；`credits`；`discount_bps`；`concurrency_limit`；`contact_name`；`owner_user_id` 索引 | 企业团队租户与共享积分池、席位/折扣/并发配置 |
+| `creative_org_members` | 联合主键 `(org_id, user_id)`；`org_role`（`org_owner` / `org_manager` / `org_member`）；`monthly_quota`；`monthly_used`；`status`；`joined_at` | 组织成员关系与成员月额度 |
+| `creative_enterprise_applications` | `id` PK；`company_name`；`normalized_name` 索引；`contact_name`；`contact_phone`；`contact_email`；`note`；`status`（`pending` / `approved` / `rejected`）；`review_note`；`reviewed_by`；`reviewed_at`；时间戳 | 登录页公开提交的企业入驻申请与管理员审核记录；通过时开通企业组织并生成 `org_member` 邀请码 |
+| `creative_promotion_assignments` | `id` PK；`(promoter_user_id, product_id)` 唯一索引；`product_title`；`short_title`；`category`；`shop_name`；`cover_url`；`sale_price`；`note`；`assigned_by`；时间戳 | 管理员为 `promoter` 账号分配的推广商品归属；推广员只能读取自己的记录 |
+| `creative_invite_codes` | `code` PK；`kind`（`any` / `personal` / `enterprise` / `org_member`）；`org_id` 索引；`max_uses`；`used_count`；`bonus_credits`；`expires_at`；`disabled`；`note`；`created_by` | 管理员批量签发的注册邀请码 |
+| `creative_system_settings` | `key` PK；`value_json`；`updated_by` | 系统配置；`registration` 键保存注册模式（`invite_only` / `open` / `admin_only`）、默认赠送积分、默认席位上限与积分汇率 |
+| `creative_ledger` | `id` PK；`account_id` 索引；`actor_id`；`delta`；`reason` | 账号及组织积分变动流水 |
+| `creative_generation_reservations` | `id` PK（操作幂等编号）；`account_id` 索引；`amount`；`status` | 生成积分预扣/结算/退款幂等记录 |
+| `creative_audits` | `id` PK；`actor_id` / `target_id` 索引；`action`；`detail` | 管理员操作、任务干预与安全审计日志 |
+| `creative_bootstrap_guard` | `id` PK | 初始化引导守卫，防止重复引导 |
+| `creative_legacy_imports`、`creative_legacy_ledger`、`creative_legacy_audits` | 各自主键与来源指纹 | 历史数据导入幂等记录及旧账本 / 审计迁移表 |
+
+### 三层模型配置、多场景定价与外部集成表
+
+| 表 | 关键列与约束 | 用途 |
+| --- | --- | --- |
+| `creative_model_channels` | `id` PK；`name`；`protocol`（`openai-compatible` / `volcengine-ark` / `bailian-compatible`）；`base_url`；`encrypted_key`；`key_preview`；`max_concurrency`；`timeout_sec`；`enabled`；`updated_by` | 第一层：运营配置的上游模型渠道，密钥加密保存且不随接口返回 |
+| `creative_model_catalog` | `id` PK；`channel_id` + `model_id` 联合唯一索引 `idx_catalog_channel_model`；`display_name`；`capability`；`enabled`；`sort_order`；`cost_fen`；`price_multiplier_bps`；`credits_hint`；`tags_json`；`verified` | 第二层：可上架到前台的模型目录、能力与成本/倍率 |
+| `creative_stage_models` | `stage` PK；`model`；`endpoint`；`encrypted_key`；`version`；`verified`；`task_type_constraints`（默认 `false`，声明模型是否支持 task_type 约束）；`video_protocol`（默认 `""`，可选声明视频协议；目前仅允许 `video_generate` / `video_edit` 声明 `sub2api`，空值沿用原协议）；`updated_by` | 第三层：创作阶段模型绑定与验证（短剧初稿/审稿/修订、小剧场创意/复核、通用文字、图片识别、文生图、参考图编辑、视频生成、语音生成、语音转写、视频编辑、口型同步、动作迁移） |
+| `creative_stage_prices` | `stage` PK；`amount`；`version`；`updated_by` | 阶段级积分价格 |
+| `creative_scenario_prices` | `scenario_key` PK；`category`（`canvas` / `oneclick` / `toolbox` / `commerce`）；`label`；`stage_ref`；`credits`；`cost_fen`；`billing_unit`（`per_call` / `per_sec` / `per_min`）；`enabled`；`version` | 面向用户的场景售价与成本，用于毛利率核算 |
+| `creative_external_configs` | `provider` PK（`tikhub` / `justone`）；`endpoint`；`encrypted_key`；`version`；`updated_by` | 达人带货外部数据集成凭据（TikHub、JustOneAPI），加密存储 |
+
+### 画布任务与一键创作表
+
+| 表 | 关键列与约束 | 用途 |
+| --- | --- | --- |
+| `creative_canvas_tasks` | `id` PK；`user_id` / `project_id` / `client_operation_id` / `node_id` 索引；`type`、`operation`、`status` 索引、`progress`、`stage`、`prompt`、`model`、`input_json`、`outputs_json`、`result_json`、`result_state`、`text_draft`、`error`、`error_code`、`outcome_json`、`client_context_json`、`logs_json`、`external_task_id`、`upstream_stage`（可空，默认空；仅 Sub2API 视频编辑已提交时写入 `video_edit`）、`attempts`、`started_at`、`completed_at` | 创意画布生成任务；`external_task_id` 支持服务重启后按上游任务标识恢复/续取而不重复提交，`upstream_stage` 用于续查时恢复 `video_edit` 阶段，旧任务空值按 `video_generate` 处理 |
+| `creative_oneclick_jobs` | `id` PK（36）；`owner` 与 `created_at` 复合索引、`(owner, key)` 唯一索引；`kind`（`marketing-studio` / `drama-studio` / `ad-skit` / `ad-reference` / `voice-only`）；`input`、`input_hash`、`status`、`stage`、`external_id`、`output`、`error`、`lease_token`、`lease_until`；列表元数据 `title`（`size:200` 索引）、`summary`（`size:400`）、`mode`（`size:32`）、`duration_sec`、`ratio`（`size:16`），入队时由服务端从输入派生并在启动时为旧行回填标题 | 一键创作任务与租约并发控制；列表筛选/搜索/分页只查这些服务端派生列，不返回原始 `input` |
+| `creative_oneclick_steps` | 联合主键 `(job_id, name)`；`owner` 索引；`status`、`model`、`model_version`、`amount`、`reservation_id`、`external_id`、`resource_id`、`text_output` | 一键任务分步执行与积分预留关联 |
+| `creative_oneclick_events` | `id` PK；唯一索引 `idx_oneclick_external(job_id, stage, external_id)`；`owner` 索引；`stage`、`status`、`external_id`、`message` | 保留每次上游提交事件记录 |
+| `creative_oneclick_history_records` | `sequence` 自增 PK；`id` 唯一索引；`job_id` / `owner` 索引；`stage`、`status`、`message` | 追加式任务历史，独立于事件唯一约束 |
+| `creative_oneclick_budget_quotes`、`creative_oneclick_budget_lines` | 报价 `id` PK + owner 索引；明细联合主键 `(quote_id, name)`，含 `stage`、`price`、`price_version`、`model`、`status` | 分步报价与预算核对 |
+| `creative_oneclick_openai_results` | `id` PK；唯一索引 `idx_openai_job_step(job_id, step)`；`owner` 索引；`stage`、`state`、`text`、`resource_id` | 文本/图像等阶段结果缓存与幂等 |
+| `creative_oneclick_hidden_jobs` | `job_id` PK；`owner` 索引 | 仅终态任务的列表隐藏偏好，不删除结果、历史或积分记录 |
+| `creative_edit_hit_plans` | `cache_key` PK（SHA-256）；`owner` 索引；`spans`（JSON 命中区间数组，整秒半开区间 `[startSec, endSec)`）；`shot_cuts`（JSON 镜头切点数组，新版缓存使用 30 fps 帧号，默认空串）；`created_at` | 编辑原片命中片段与镜头分析缓存；按所有者、原片、编辑指令、参考图、时长与提示词版本复用视觉及镜头分析结果，报价、确认、补跑与执行共用同一计划 |
+
+### 达人带货业务表
+
+| 表 | 关键列与约束 | 用途 |
+| --- | --- | --- |
+| `commerce_projects` | `id` PK；`owner_id` 索引；`share_token`（可空，索引，只读分享令牌）；`name`；`share_text`；`product_id`；`goods`、`profile`、`script_plan`、`storyboard`、`raw_video_ids`、`edl`、`outputs`（JSON 文本列）；`feishu_url`；`brief_text`；`selected_version_id`；`status`；`version` | 带货项目全量档案：商品信息、Brief、脚本矩阵（含 `briefDigest`、口播稿、发布文案、话题、时间轴槽位与 AI 植入）、四段式分镜、原片列表、剪辑决策表 EDL 与成片输出；`share_token` 生成/撤销只读分享链接；按 owner 隔离并以 `version` 乐观并发更新 |
+| `commerce_goods_cache` | `key` PK；`goods`；`expires_at` 索引 | 抖音商品解析结果 24 小时缓存 |
+
+### 创意素材扩展与只读归档表
+
+| 表 | 用途 |
+| --- | --- |
+| `creative_media_tags`、`creative_media_versions` | 创意素材标签与版本链（`owner` 隔离） |
+| `creative_tos_resources` | TOS 对象存储素材元数据与状态 |
+| `creative_legacy_archive`、`creative_legacy_media_mappings`、`creative_legacy_canvas_mappings`、`creative_beeftv_imports`、`creative_beeftv_snapshot_refs` | 旧作品归档快照、旧素材与画布映射、BeefTV 画布图导入幂等与快照引用 |
+| `creative_beeftv_history_tasks`、`creative_beeftv_history_details` | 创意工作区只读画布历史任务摘要与 AES-GCM 加密的原始错误/日志明细（密文认证绑定账号、任务与源快照） |

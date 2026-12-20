@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { exportTimelineFcpxmlPackage } from "@/lib/timeline/timeline-fcpxml";
 import { downloadOwnedOrBrowserMedia } from "@/services/desktop-media-save";
+import { isCreativePreviewMode } from "@/services/workspace-mode";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineProject } from "@/types/timeline";
 
 import { executeTimelineRender, type TimelineRenderOutcome } from "./canvas-timeline-export";
+import { exportTimelineArchive } from "./timeline-archive";
 
 export type AssembledResourceNodeInput = {
     resourceId: string;
@@ -37,7 +39,8 @@ export function useTimelineExportActions({
     message,
     onCreateAssembledNodeFromResource,
 }: UseTimelineExportActionsOptions) {
-    const [exporting, setExporting] = useState(false);
+    const [activeExport, setActiveExport] = useState<"media" | "archive" | null>(null);
+    const exporting = activeExport !== null;
     const [finalizingExport, setFinalizingExport] = useState(false);
     const [exportPercent, setExportPercent] = useState(0);
     const [exportDetail, setExportDetail] = useState("");
@@ -47,12 +50,12 @@ export function useTimelineExportActions({
     useEffect(() => {
         if (!open) exportControllerRef.current?.abort();
         return () => exportControllerRef.current?.abort();
-    }, [open]);
+    }, [open, projectId]);
 
     const finishExport = useCallback(() => {
         exportControllerRef.current = null;
         finalizingExportRef.current = false;
-        setExporting(false);
+        setActiveExport(null);
         setFinalizingExport(false);
         setExportPercent(0);
         setExportDetail("");
@@ -60,7 +63,7 @@ export function useTimelineExportActions({
 
     const runRender = useCallback(async (): Promise<TimelineRenderOutcome> => {
         if (exportControllerRef.current) throw new Error("正在导出，请等待当前操作完成");
-        setExporting(true);
+        setActiveExport("media");
         const controller = new AbortController();
         exportControllerRef.current = controller;
         setExportPercent(0);
@@ -96,11 +99,29 @@ export function useTimelineExportActions({
         }
     }, [defaultBaseTitle, finishExport, message, runRender]);
 
+    const handleArchive = useCallback(async () => {
+        if (exportControllerRef.current) return;
+        const controller = new AbortController();
+        exportControllerRef.current = controller;
+        setActiveExport("archive");
+        try {
+            const size = await exportTimelineArchive(projectId ?? "", draft, controller.signal, (percent, detail) => {
+                setExportPercent(percent);
+                setExportDetail(detail);
+            });
+            if (!controller.signal.aborted) message.success(`素材包已生成（${size}），已发起下载`);
+        } catch (error) {
+            if (!controller.signal.aborted) message.error(error instanceof Error ? error.message : "素材打包失败，请重试");
+        } finally {
+            finishExport();
+        }
+    }, [draft, finishExport, message, projectId]);
+
     const handleExportFcpxml = useCallback(async () => {
         if (exportControllerRef.current) return;
         const controller = new AbortController();
         exportControllerRef.current = controller;
-        setExporting(true);
+        setActiveExport("media");
         setExportPercent(5);
         setExportDetail("准备剪辑工程包…");
         try {
@@ -170,6 +191,7 @@ export function useTimelineExportActions({
         isFinalizingExport: () => finalizingExportRef.current,
         abortExport,
         handleExport,
+        archive: isCreativePreviewMode() ? { packing: activeExport === "archive", onDownload: handleArchive } : undefined,
         handleExportFcpxml,
         handleCreateAssembledNode,
     };

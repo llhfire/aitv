@@ -33,6 +33,7 @@ import type { CanvasTheme } from "@/lib/canvas-theme";
 import { formatTimelineTime, getTimelineClipTitle } from "@/lib/timeline/timeline-view";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineProject, TimelineTrack } from "@/types/timeline";
+import type { TimelineVideoUploadTarget } from "@/lib/timeline/timeline-media-insertion";
 
 export { CanvasTimelineInspector } from "./canvas-timeline-inspector";
 
@@ -264,6 +265,10 @@ type CanvasTimelineTrackAreaProps = {
     onAddManualSubtitle?: (atMs?: number) => void;
     onUploadFiles: (files: FileList | null) => void;
     onTriggerUpload: () => void;
+    pendingVideoUpload?: TimelineVideoUploadTarget | null;
+    onVideoTrackBlankClick?: (trackId: string | null, atMs: number) => void;
+    onTriggerVideoUpload?: () => void;
+    onCancelVideoUpload?: () => void;
 };
 
 export function CanvasTimelineTrackArea({
@@ -289,11 +294,22 @@ export function CanvasTimelineTrackArea({
     onAddManualSubtitle,
     onUploadFiles,
     onTriggerUpload,
+    pendingVideoUpload = null,
+    onVideoTrackBlankClick,
+    onTriggerVideoUpload,
+    onCancelVideoUpload,
 }: CanvasTimelineTrackAreaProps) {
     const [dragOver, setDragOver] = useState(false);
     const [marqueeRect, setMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
-    const marqueeStartRef = useRef<{ pointerId: number; clientX: number; clientY: number; contentX: number; contentY: number; active: boolean } | null>(null);
+    const marqueeStartRef = useRef<{ pointerId: number; clientX: number; clientY: number; contentX: number; contentY: number; trackId: string | null; active: boolean } | null>(null);
+    const videoUploadButtonRef = useRef<HTMLButtonElement>(null);
     const isEmpty = draft.clips.length === 0;
+
+    useEffect(() => {
+        if (!pendingVideoUpload) return;
+        const frame = requestAnimationFrame(() => videoUploadButtonRef.current?.focus({ preventScroll: true }));
+        return () => cancelAnimationFrame(frame);
+    }, [pendingVideoUpload]);
 
     // 播放中当播放头接近或超出当前水平视口边界时自动跟随滚动，避免用户看不到移动中的光标线。
     useEffect(() => {
@@ -312,16 +328,19 @@ export function CanvasTimelineTrackArea({
     const handleBackgroundPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
         if (event.button !== 0) return;
         const target = event.target as HTMLElement | null;
+        if (target?.closest("[data-timeline-clip-id]")) onCancelVideoUpload?.();
         if (target?.closest("[data-timeline-clip-id], [data-timeline-ruler], button")) return;
         const container = scrollRef.current;
         if (!container) return;
         const rect = container.getBoundingClientRect();
+        const trackRow = target?.closest<HTMLElement>("[data-timeline-track-row]");
         marqueeStartRef.current = {
             pointerId: event.pointerId,
             clientX: event.clientX,
             clientY: event.clientY,
             contentX: event.clientX - rect.left,
             contentY: event.clientY - rect.top,
+            trackId: trackRow?.dataset.timelineTrackRow ?? null,
             active: false,
         };
         try {
@@ -373,6 +392,9 @@ export function CanvasTimelineTrackArea({
             }
             const clickedMs = Math.min(Math.max(0, durationMs), Math.max(0, Math.round(start.contentX / Math.max(pxPerMs, 1e-6))));
             onSeek(clickedMs);
+            onVideoTrackBlankClick?.(start.trackId, clickedMs);
+        } else {
+            onCancelVideoUpload?.();
         }
         setMarqueeRect(null);
         if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
@@ -408,6 +430,10 @@ export function CanvasTimelineTrackArea({
         const clips = draft.clips.filter((clip) => clip.trackId === track.id).sort((a, b) => a.startMs - b.startMs);
         const hidden = track.visible === false;
         const isSubtitleTrack = track.kind === "subtitle";
+        const pendingVideoUploadHere = pendingVideoUpload?.trackId === track.id && track.kind === "video" && !track.locked ? pendingVideoUpload : null;
+        const pendingUploadLeft = pendingVideoUploadHere
+            ? Math.max(4, Math.min(Math.round(pendingVideoUploadHere.atMs * pxPerMs), Math.max(4, trackWidth - 112)))
+            : 0;
         const isDragTrack = dragGuide?.trackId === track.id;
         const insertLineX = isDragTrack && dragGuide.insertLineMs !== null
             ? Math.round(dragGuide.insertLineMs * pxPerMs)
@@ -522,6 +548,31 @@ export function CanvasTimelineTrackArea({
                         </div>
                     );
                 })}
+                {pendingVideoUploadHere ? (
+                    <button
+                        ref={videoUploadButtonRef}
+                        type="button"
+                        data-timeline-video-upload-trigger={track.id}
+                        data-timeline-video-upload-at-ms={pendingVideoUploadHere.atMs}
+                        aria-label={`在 ${formatTimelineTime(pendingVideoUploadHere.atMs)} 上传视频到 ${track.label}`}
+                        title={`在 ${formatTimelineTime(pendingVideoUploadHere.atMs)} 上传视频到 ${track.label}`}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onTriggerVideoUpload?.();
+                        }}
+                        className="absolute z-40 inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs font-medium leading-none shadow-sm transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                        style={{
+                            left: pendingUploadLeft,
+                            top: 12,
+                            background: theme.accent.primary,
+                            borderColor: theme.timeline.clipSelectedBorder,
+                            color: theme.accent.onPrimary,
+                        }}
+                    >
+                        <Upload className="size-3" aria-hidden="true" />
+                        <span>上传视频</span>
+                    </button>
+                ) : null}
                 {insertLineX !== null ? (
                     <div
                         data-timeline-insert-indicator

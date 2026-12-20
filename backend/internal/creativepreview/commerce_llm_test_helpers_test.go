@@ -32,17 +32,28 @@ func newCommerceLLMStub(t *testing.T, key string) *commerceLLMStub {
 }
 
 func commercePlanReply() string {
-	versions := make([]map[string]any, 0, 5)
-	for index := 1; index <= 5; index++ {
+	versions := make([]map[string]any, 0, 3)
+	for index := 1; index <= 3; index++ {
 		shots := []map[string]any{
-			{"label": "开场钩子", "durationSec": 3, "cameraNote": "近景推镜", "actionNote": "手持产品对镜展示", "spokenText": "我也是问了院里朋友才买的", "overlayText": "真实分享", "soundEffect": "叮"},
-			{"label": "痛点引入", "durationSec": 3, "cameraNote": "中景", "actionNote": "展示使用场景", "spokenText": "家里有小孩真的要注意", "overlayText": "宝妈必看", "soundEffect": "转场"},
-			{"label": "卖点证明", "durationSec": 4, "cameraNote": "特写", "actionNote": "喷洒演示", "spokenText": "经口无毒无色无味", "overlayText": "经口无毒", "soundEffect": ""},
-			{"label": "行动引导", "durationSec": 3, "cameraNote": "近景", "actionNote": "指向下方链接", "spokenText": "点击下方链接立即抢购", "overlayText": "点击抢购", "soundEffect": "叮"},
+			{"label": "开场钩子", "section": "hook", "durationSec": 3, "cameraNote": "近景推镜", "actionNote": "手持产品对镜展示", "spokenText": "我也是问了院里朋友才买的", "overlayText": "真实分享", "soundEffect": "叮", "slotType": "ai_generated", "aiStyle": "live_contrast", "aiPrompt": "竖屏 9:16 真人妈妈手持消毒喷雾强反差开场"},
+			{"label": "痛点引入", "section": "intro", "durationSec": 3, "cameraNote": "中景", "actionNote": "展示使用场景", "spokenText": "家里有小孩真的要注意", "overlayText": "宝妈必看", "soundEffect": "转场", "slotType": "live_action"},
+			{"label": "卖点证明", "section": "proof", "durationSec": 4, "cameraNote": "特写", "actionNote": "喷洒演示", "spokenText": "经口无毒无色无味", "overlayText": "经口无毒", "soundEffect": "", "certificateNote": "检测报告放桌面右侧", "slotType": "product_pip"},
+			{"label": "行动引导", "section": "cta", "durationSec": 3, "cameraNote": "近景", "actionNote": "指向下方链接", "spokenText": "点击下方链接立即抢购", "overlayText": "点击抢购", "soundEffect": "叮", "slotType": "live_action"},
+		}
+		slots := []map[string]any{
+			{"id": "slot-1", "order": 1, "shotNo": "开场钩子", "section": "hook", "startSec": 0, "durationSec": 3, "slotType": "ai_generated", "title": "AI 反差开场", "description": "AI 生成真人妈妈强反差开场画面", "spokenText": "我也是问了院里朋友才买的", "overlayText": "真实分享", "mediaKind": "video", "aiStyle": "live_contrast", "aiPrompt": "竖屏 9:16 真人妈妈手持消毒喷雾强反差开场"},
+			{"id": "slot-2", "order": 2, "shotNo": "痛点引入", "section": "intro", "startSec": 3, "durationSec": 3, "slotType": "live_action", "title": "痛点引入", "description": "达人展示居家使用场景", "spokenText": "家里有小孩真的要注意", "overlayText": "宝妈必看"},
+			{"id": "slot-3", "order": 3, "shotNo": "卖点证明", "section": "proof", "startSec": 6, "durationSec": 4, "slotType": "product_pip", "title": "卖点证明", "description": "商品图画中画展示喷洒演示", "spokenText": "经口无毒无色无味", "overlayText": "经口无毒"},
+			{"id": "slot-4", "order": 4, "shotNo": "行动引导", "section": "cta", "startSec": 10, "durationSec": 3, "slotType": "live_action", "title": "行动引导", "description": "达人指向下方链接引导下单", "spokenText": "点击下方链接立即抢购", "overlayText": "点击抢购"},
+		}
+		insertions := []map[string]any{
+			{"id": "ai-1", "slotId": "slot-1", "shotNo": "开场钩子", "position": "opening_hook", "positionLabel": "开头钩子", "style": "live_contrast", "styleLabel": "真人强反差", "title": "AI 反差开场", "reason": "3 秒抓住宝妈停留", "prompt": "竖屏 9:16 真人妈妈手持消毒喷雾强反差开场", "mediaKind": "video", "durationSec": 3},
 		}
 		versions = append(versions, map[string]any{
 			"id": fmt.Sprintf("v%d", index), "name": fmt.Sprintf("策略版本%d", index), "angle": "痛点开场",
-			"summary": fmt.Sprintf("第 %d 套差异化策略", index), "durationSec": 13, "shots": shots,
+			"summary": fmt.Sprintf("第 %d 套差异化策略", index), "durationSec": 13,
+			"oralScript": "我也是问了院里朋友才买的，家里有小孩真的要注意。经口无毒无色无味，点击下方链接立即抢购。",
+			"shots":      shots, "videoSlots": slots, "aiInsertions": insertions,
 		})
 	}
 	payload := map[string]any{
@@ -53,7 +64,17 @@ func commercePlanReply() string {
 			"creatorPersona": "真实宝妈", "forbiddenWords": []string{"最", "第一"},
 		},
 		"scriptPlan": map[string]any{
+			"summary":    "文档要求突出宝妈家庭场景、经口无毒与 59 元到手价。",
+			"oralScript": "家里有小孩真的要注意，贝可食消毒喷雾经口无毒无色无味，现在点击下方链接立即抢购。",
+			"briefDigest": map[string]any{
+				"brandName": "贝可食", "productName": "贝可食消毒喷雾",
+				"requiredSellingPoints": []string{"经口无毒", "无色无味"},
+				"mustShootShots":        []string{"手持产品对镜展示", "喷洒演示"},
+				"complianceRules":       []string{"避免绝对化用语"},
+			},
 			"strategySummary": "围绕宝妈真实体验做痛点开场与卖点证明",
+			"publishCopies":   []string{"宝妈家庭消毒好物", "免洗无毒更省心", "经口无毒检测报告公开", "59 元到手快囤", "有娃家庭必备喷雾"},
+			"topics":          map[string]any{"required": []string{"#母婴好物"}, "optional": []string{"#消毒喷雾", "#宝妈日常"}},
 			"shootPrep": map[string]any{
 				"scenes": []string{"居家客厅"}, "outfits": []string{"休闲家居服"}, "lighting": []string{"自然光补光"},
 				"phoneSettings": []string{"4K 30fps"}, "audio": []string{"领夹麦"}, "props": []string{"消毒喷雾", "儿童玩具"},
@@ -186,8 +207,18 @@ func TestCommercePlanStoryboardAndHooks(t *testing.T) {
 	if props, _ := shootPrep["props"].([]any); len(props) != 2 || props[0] != "消毒喷雾" {
 		t.Fatalf("shootPrep props = %#v", shootPrep["props"])
 	}
+	if scriptPlan["summary"] == "" || scriptPlan["oralScript"] == "" {
+		t.Fatalf("script summary/oralScript = %#v", scriptPlan)
+	}
+	if copies, _ := scriptPlan["publishCopies"].([]any); len(copies) != 5 {
+		t.Fatalf("publishCopies = %#v", scriptPlan["publishCopies"])
+	}
+	topics, _ := scriptPlan["topics"].(map[string]any)
+	if req, _ := topics["required"].([]any); len(req) != 1 || req[0] != "#母婴好物" {
+		t.Fatalf("topics = %#v", scriptPlan["topics"])
+	}
 	versions, _ := scriptPlan["versions"].([]any)
-	if len(versions) != 5 {
+	if len(versions) != 3 {
 		t.Fatalf("script versions = %#v", scriptPlan["versions"])
 	}
 	version, _ := versions[0].(map[string]any)
@@ -201,7 +232,8 @@ func TestCommercePlanStoryboardAndHooks(t *testing.T) {
 	scriptShot, _ := scriptShots[0].(map[string]any)
 	if scriptShot["shotNo"] != "开场钩子" || scriptShot["timeRange"] != "00:00-00:03" || scriptShot["durationSec"] != float64(3) ||
 		scriptShot["camera"] != "近景推镜" || scriptShot["action"] != "手持产品对镜展示" ||
-		scriptShot["spokenText"] != "我也是问了院里朋友才买的" || scriptShot["overlayHint"] != "真实分享" {
+		scriptShot["spokenText"] != "我也是问了院里朋友才买的" || scriptShot["overlayHint"] != "真实分享" ||
+		scriptShot["soundEffect"] != "叮" {
 		t.Fatalf("script shot DTO = %#v", scriptShot)
 	}
 	if llm.callCount() != 1 {

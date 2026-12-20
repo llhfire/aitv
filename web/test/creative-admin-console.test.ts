@@ -36,7 +36,9 @@ import {
     formatYuanFromFen,
     inviteCodeStatus,
     isActiveTask,
+    taskCancelRefundCredits,
     taskOverdueTone,
+    taskStatusTone,
 } from "@/pages/admin/admin-utils";
 import type {
     AdminAnalyticsData,
@@ -75,6 +77,10 @@ function task(overrides: Partial<AdminTaskItem> = {}): AdminTaskItem {
         canRecover: true,
         canCancel: true,
         canRetry: true,
+        reservedCredits: 0,
+        committedCredits: 0,
+        refundableCredits: 0,
+        inflightCredits: 0,
         createdAt: "2026-12-17T08:00:00Z",
         updatedAt: "2026-12-17T08:05:00Z",
         ...overrides,
@@ -120,8 +126,8 @@ function kpi(overrides: Partial<AdminAnalyticsKpi> = {}): AdminAnalyticsKpi {
 }
 
 describe("运营控制台路由与预加载", () => {
-    test("注册 /admin 根路由与 7 个子路由，并兼容 /operations", () => {
-        expect(ADMIN_CHILD_PATHS).toHaveLength(7);
+    test("注册 /admin 根路由与 8 个子路由，并兼容 /operations", () => {
+        expect(ADMIN_CHILD_PATHS).toHaveLength(8);
         for (const child of ADMIN_CHILD_PATHS) {
             const matches = matchRoutes(adminConsoleRoutes, `/admin/${child}`);
             expect(matches).not.toBeNull();
@@ -168,7 +174,7 @@ describe("AdminLayout 访问控制与壳层", () => {
         expect(html).not.toContain("运营管理后台");
     });
 
-    test("管理员展示 228px 侧栏、7 项导航与返回创作工作台", () => {
+    test("管理员展示 228px 侧栏、8 项导航与返回创作工作台", () => {
         useUserStore.setState({
             user: {
                 id: "admin-1",
@@ -192,7 +198,7 @@ describe("AdminLayout 访问控制与壳层", () => {
         expect(useUserStore.getState().user?.role).toBe("admin");
         expect(html).toContain("data-admin-console");
         expect(html).toContain("w-[228px]");
-        for (const label of ["数据分析", "用户管理", "企业与邀请码", "定价管理", "任务监控", "模型配置", "审计日志"]) {
+        for (const label of ["数据分析", "用户管理", "企业与邀请码", "定价管理", "推广归属分配", "任务监控", "模型配置", "审计日志"]) {
             expect(html).toContain(label);
         }
         expect(html).toContain("返回创作工作台");
@@ -215,6 +221,8 @@ describe("运营数据格式化、毛利与任务状态规则", () => {
         expect(formatAccountType("enterprise")).toBe("企业账号");
         expect(formatTaskSource("commerce")).toBe("达人带货");
         expect(formatTaskStatus("queued")).toBe("排队中");
+        expect(formatTaskStatus("needs_attention")).toBe("待核对");
+        expect(taskStatusTone("needs_attention")).toBe("warning");
         expect(formatStageLabel("voice_transcribe")).toBe("语音转写");
         expect(formatRegisterSource("admin_created")).toBe("后台开户");
         expect(formatInviteKind("org_member")).toBe("指定企业成员");
@@ -239,6 +247,15 @@ describe("运营数据格式化、毛利与任务状态规则", () => {
         expect(taskOverdueTone(task({ status: "succeeded", durationSec: 900, timedOut: false }))).toBe("none");
         expect(isActiveTask("queued")).toBe(true);
         expect(isActiveTask("failed")).toBe(false);
+        expect(isActiveTask("needs_attention")).toBe(false);
+        expect(
+            taskCancelRefundCredits(
+                task({ status: "needs_attention", refundableCredits: 8, inflightCredits: 12 }),
+            ),
+        ).toBe(20);
+        expect(
+            taskCancelRefundCredits(task({ status: "running", refundableCredits: 8, inflightCredits: 12 })),
+        ).toBe(8);
 
         const baseInvite: AdminInviteCode = {
             code: "INV-1",
@@ -263,7 +280,16 @@ describe("运营数据格式化、毛利与任务状态规则", () => {
 
 describe("核心页面组件渲染", () => {
     test("任务监控汇总卡与任务表展示状态、超时与运维操作", () => {
-        const summary: AdminTasksSummary = { queued: 12, running: 1234, timedOut: 3, failedToday: 7, totalActive: 1246 };
+        const summary: AdminTasksSummary = {
+            queued: 12,
+            running: 1234,
+            timedOut: 3,
+            failedToday: 7,
+            totalActive: 1246,
+            needsAttention: 2,
+            attentionReservedCredits: 35,
+            attentionInflightCredits: 12,
+        };
         const cards = renderToStaticMarkup(createElement(TaskSummaryCards, { summary }));
         expect(cards).toContain("1,234");
         expect(cards).toContain("1,246");
@@ -271,6 +297,9 @@ describe("核心页面组件渲染", () => {
         expect(cards).toContain("超时预警");
         expect(cards).toContain("运行超过 5 分钟需关注");
         expect(cards).toContain("今日失败");
+        expect(cards).toContain("待核对（Needs Attention）");
+        expect(cards).toContain("预留 35 积分");
+        expect(cards).toContain("待核对步骤占用 12 积分");
 
         const table = renderToStaticMarkup(
             createElement(AdminTasksTable, {
@@ -287,6 +316,34 @@ describe("核心页面组件渲染", () => {
         expect(table).toContain("取消并退积分");
         expect(table).toContain("重试任务");
         expect(table).toContain("余额不足");
+
+        const attentionTable = renderToStaticMarkup(
+            createElement(AdminTasksTable, {
+                tasks: [
+                    task({
+                        id: "task-attention",
+                        source: "oneclick",
+                        kind: "ad-reference",
+                        status: "needs_attention",
+                        timedOut: false,
+                        canRecover: true,
+                        canCancel: true,
+                        canRetry: false,
+                        reservedCredits: 30,
+                        committedCredits: 10,
+                        refundableCredits: 8,
+                        inflightCredits: 12,
+                        error: "结果待核对，请勿重复提交",
+                    }),
+                ],
+            }),
+        );
+        expect(attentionTable).toContain("待核对");
+        expect(attentionTable).toContain("尝试取回");
+        expect(attentionTable).toContain("核对后退款");
+        expect(attentionTable).not.toContain("重试任务");
+        expect(attentionTable).toContain("预留 30 · 已消耗 10 · 待核对 12");
+        expect(attentionTable).toContain("结果待核对，请勿重复提交");
 
         const failed = renderToStaticMarkup(
             createElement(AdminTasksTable, { tasks: [], loading: false, error: "任务列表加载失败" }),

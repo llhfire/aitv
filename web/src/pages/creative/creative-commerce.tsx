@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
+import { useIsMobileViewport } from "@/hooks/use-media-query";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Callout } from "@/components/ui/product/callout";
 import { cn } from "@/lib/utils";
@@ -46,15 +47,24 @@ function CommerceStageStepper({
     project,
     activeStage,
     onSelect,
+    isMobile,
 }: {
     project: CommerceProject;
     activeStage: CommerceStageId;
     onSelect: (stage: CommerceStageId) => void;
+    isMobile: boolean;
 }) {
     const completion = stageCompletion(project);
+    const stages = isMobile ? COMMERCE_STAGES.filter((stage) => stage.id <= 3) : COMMERCE_STAGES;
     return (
-        <ol className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="带货项目四阶段">
-            {COMMERCE_STAGES.map((stageDef) => {
+        <ol
+            className={cn(
+                "mt-3 grid gap-2",
+                isMobile ? "grid-cols-3" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
+            )}
+            aria-label="带货项目四阶段"
+        >
+            {stages.map((stageDef) => {
                 const active = stageDef.id === activeStage;
                 const done = completion[stageDef.id];
                 return (
@@ -68,6 +78,7 @@ function CommerceStageStepper({
                             className={cn(
                                 "flex w-full items-center gap-2.5 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                                 active ? "border-primary bg-primary/10" : "border-border bg-surface hover:bg-surface-hover",
+                                isMobile && "flex-col items-start gap-1.5 p-2.5",
                             )}
                         >
                             <span
@@ -91,9 +102,11 @@ function CommerceStageStepper({
                                 >
                                     {stageDef.label}
                                 </span>
-                                <span className="block truncate text-[var(--fs-caption)] text-muted-foreground">
-                                    {active ? stageDef.hint : done ? "已完成" : "待进行"}
-                                </span>
+                                {!isMobile ? (
+                                    <span className="block truncate text-[var(--fs-caption)] text-muted-foreground">
+                                        {active ? stageDef.hint : done ? "已完成" : "待进行"}
+                                    </span>
+                                ) : null}
                             </span>
                         </button>
                     </li>
@@ -107,6 +120,7 @@ export default function CreativeCommercePage() {
     const { projectId = "" } = useParams<{ projectId?: string }>();
     const navigate = useNavigate();
     const { track } = useStageRequest();
+    const isMobile = useIsMobileViewport();
 
     const [capabilities, setCapabilities] = useState<CommerceCapabilities | null>(null);
 
@@ -189,7 +203,8 @@ export default function CreativeCommercePage() {
                 if (controller.signal.aborted) return;
                 setProject(data);
                 setTitleDraft(data.title ?? "");
-                setActiveStage(deriveCommerceStage(data));
+                const derived = deriveCommerceStage(data);
+                setActiveStage(isMobile && derived === 4 ? 3 : derived);
                 setProjectLoading(false);
             })
             .catch((error) => {
@@ -198,7 +213,11 @@ export default function CreativeCommercePage() {
                 setProjectLoading(false);
             });
         return () => controller.abort();
-    }, [projectId, reloadToken]);
+    }, [projectId, reloadToken, isMobile]);
+
+    useEffect(() => {
+        if (isMobile && activeStage === 4) setActiveStage(3);
+    }, [isMobile, activeStage]);
 
     const handleProjectChange = useCallback((updated: CommerceProject) => {
         setProject(updated);
@@ -402,7 +421,12 @@ export default function CreativeCommercePage() {
                         <p className="mt-0.5 text-[var(--fs-caption)] text-muted-foreground">
                             可随时点击步骤切换回看任意已完成或当前阶段。
                         </p>
-                        <CommerceStageStepper project={project} activeStage={activeStage} onSelect={setActiveStage} />
+                        <CommerceStageStepper project={project} activeStage={activeStage} onSelect={setActiveStage} isMobile={isMobile} />
+                        {isMobile ? (
+                            <Callout tone="info">
+                                手机端支持第 1–3 阶段（选品建档、脚本生成、镜头编排）；第 4 阶段「口播上传与一键成片」请在电脑端打开进行剪辑。
+                            </Callout>
+                        ) : null}
                     </section>
 
                     {activeStage === 1 ? (
@@ -426,10 +450,16 @@ export default function CreativeCommercePage() {
                             key={`${project.id}-storyboard`}
                             project={project}
                             onProjectChange={handleProjectChange}
-                            onNext={() => setActiveStage(4)}
+                            onNext={() => {
+                                if (isMobile) {
+                                    setNotice("第 4 阶段「口播上传与一键成片」请在电脑端打开进行剪辑。");
+                                    return;
+                                }
+                                setActiveStage(4);
+                            }}
                         />
                     ) : null}
-                    {activeStage === 4 ? (
+                    {!isMobile && activeStage === 4 ? (
                         <CommerceStageAutoEdit
                             key={`${project.id}-autoedit`}
                             project={project}

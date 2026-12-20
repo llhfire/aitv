@@ -2,7 +2,7 @@ import { useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { App, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
-import "antd/dist/reset.css";
+import "@/styles/antd-reset.css";
 import "@/styles/globals.css";
 import "@/styles/beeftv-local-overrides.css";
 import "@/styles/workspace-product.css";

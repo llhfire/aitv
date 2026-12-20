@@ -287,13 +287,13 @@ test("CanvasTimelineDialog 空画布直达：上传图文音、9:16 预设、音
         // 空画布入口：导出/生成新片段初始禁用，文件上传 accept 覆盖视频/音频/图片格式
         expect(await page.getByRole("button", { name: "导出成片", exact: true }).isDisabled()).toBe(true);
         expect(await page.getByRole("button", { name: "生成新片段", exact: true }).isDisabled()).toBe(true);
-        const accept = await page.locator('input[type="file"]').getAttribute("accept");
+        const accept = await page.locator('input[type="file"]:not([data-timeline-video-upload-input])').getAttribute("accept");
         for (const ext of [".mp4", ".mov", ".m4a", ".flac", ".ogg", ".opus", ".png", ".jpg", ".jpeg", ".webp"]) {
             expect(accept).toContain(ext);
         }
 
         // 上传图片 + 音频 + 视频
-        await page.locator('input[type="file"]').setInputFiles([
+        await page.locator('input[type="file"]:not([data-timeline-video-upload-input])').setInputFiles([
             { name: "poster.png", mimeType: "image/png", buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
             { name: "bgm.m4a", mimeType: "audio/mp4", buffer: Buffer.from("fake-m4a") },
             { name: "shot.mp4", mimeType: "video/mp4", buffer: Buffer.from("fake-mp4") },

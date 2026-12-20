@@ -1,4 +1,7 @@
-import type { CoreStudioKind, OneClickKind } from "@/services/api/creative-oneclick";
+import type { CoreStudioKind, OneClickKind, ReplicaShot } from "@/services/api/creative-oneclick";
+
+/** 进行中任务向服务端校验状态的最短轮询间隔。 */
+export const ONECLICK_ACTIVE_POLL_INTERVAL_MS = 30_000;
 
 export const ONECLICK_KIND_NAMES: Record<OneClickKind, string> = {
     "marketing-studio": "产品口播广告",
@@ -13,8 +16,11 @@ export const ONECLICK_STATUS_LABELS: Record<string, string> = {
     running: "正在处理",
     completed: "已完成",
     ready: "已完成",
+    image_approved: "关键帧已人工批准",
+    review_passed: "复核通过",
+    review_blocked: "待返工",
     failed: "失败",
-    needs_attention: "待核对",
+    needs_attention: "结果待核对",
     submitted: "已记录提交结果",
     upstream_failed: "上游失败，待核对",
     recovery_requested: "已请求取回",
@@ -77,7 +83,7 @@ export const CORE_STUDIOS: StudioRouteMeta[] = [
         path: "/studio/reference",
         title: "参考广告创作",
         shortTitle: "参考广告创作",
-        description: "参考爆款视频的节奏与镜头语言生成新片，或按受限条件在原视频中替换人物与商品。",
+        description: "按原片逐镜头替换商品包装，或参考生成新片、局部编辑原视频。",
     },
 ];
 
@@ -123,7 +129,7 @@ export function formatStudioTime(value?: string): string {
     return new Date(parsed).toLocaleString("zh-CN");
 }
 
-export function formatStepName(name: string): string {
+export function formatStepName(name: string, shots?: ReplicaShot[] | null): string {
     if (name === "first-frame") return "生成首帧";
     if (name === "product-image") return "生成产品图";
     if (name === "video") return "生成视频";
@@ -135,6 +141,33 @@ export function formatStepName(name: string): string {
     if (name === "script-rewrite") return "剧本修订";
     if (name === "reference-new") return "参考生成新片";
     if (name === "reference-edit") return "编辑原视频";
+    if (name === "reference-merge") return "合并成片";
+    if (name.startsWith("reference-new-")) {
+        const index = Number(name.slice("reference-new-".length));
+        return Number.isInteger(index) && index > 0 ? `参考生成新片（第 ${index} 段）` : name;
+    }
+    if (name.startsWith("reference-edit-")) {
+        const index = Number(name.slice("reference-edit-".length));
+        return Number.isInteger(index) && index > 0 ? `编辑原视频（第 ${index} 段）` : name;
+    }
+    const prior = /^prior-(replica-(?:image|video)-\d+(?:-k\d+)?)-/.exec(name);
+    if (prior) return `${formatStepName(prior[1], shots)}（历史版本）`;
+    const shot = /^(replica-prompt|replica-image|replica-video|replica-review|reference-review)-(\d+)(?:-k(\d+))?$/.exec(name);
+    if (shot) {
+        const label: Record<string, string> = {
+            "replica-prompt": "编写制作指令",
+            "replica-image": "生成同场景图",
+            "replica-video": "生成参考视频",
+            "replica-review": "复核同场景图",
+            "reference-review": "复核画面",
+        };
+        const index = Number(shot[2]);
+        const plan = shots?.find((item) => item.index === index);
+        const title = plan?.sourceIndex ? `原镜头 ${plan.sourceIndex}` : `镜头 ${index}`;
+        if (shot[1] === "replica-image" && (shot[3] || plan?.keyframes)) return `${title} · 关键帧 ${Number(shot[3] ?? 1)}`;
+        if (shot[1] === "replica-video" && plan?.mode === "edit") return `${title} · 编辑原视频`;
+        return `${title} · ${label[shot[1]]}`;
+    }
     if (name === "reference-script") return "撰写口播词";
     if (name === "reference-voice") return "生成新配音";
     if (name === "reference-lipsync") return "口型对齐";

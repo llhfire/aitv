@@ -359,7 +359,7 @@ export function AdminPasswordField({
         setCopied(false);
     }, [value]);
     return (
-        <AdminField label={label} error={error} hint="至少 12 位字符；生成后请复制并线下安全交付给用户。">
+        <AdminField label={label} error={error} hint="至少 6 位字符；生成后请复制并线下安全交付给用户。">
             <div className="flex flex-wrap items-start gap-2">
                 <Input.Password
                     value={value}

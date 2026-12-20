@@ -1,5 +1,5 @@
 import { Button } from "antd";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Callout } from "@/components/ui/product/callout";
@@ -12,6 +12,8 @@ import {
     type OneClickKind,
     type OneClickQuoteBundle,
 } from "@/services/api/creative-oneclick";
+import { canStartReplica } from "./replica-authorization";
+import { ReplicaPlan } from "./replica-plan";
 import { formatStepName, formatStudioTime, ONECLICK_STAGE_LABELS } from "./creative-studio-constants";
 
 export function pendingQuoteStorageKey(owner: string): string {
@@ -27,6 +29,10 @@ export function useCreativeQuoteFlow(options: {
     const [quote, setQuote] = useState<OneClickQuoteBundle | null>(null);
     const [quoteNotice, setQuoteNotice] = useState("");
     const [busy, setBusy] = useState(false);
+
+    const running = useRef(false);
+    const scope = useRef(0);
+    useEffect(() => () => { scope.current++; }, [owner]);
 
     useEffect(() => {
         if (!owner) return;
@@ -48,53 +54,89 @@ export function useCreativeQuoteFlow(options: {
         return () => controller.abort();
     }, [owner, onNotice]);
 
+    const submit = useCallback(async (offer: OneClickQuoteBundle, limit?: number) => {
+        const key = pendingQuoteStorageKey(owner);
+        const id = offer.quote.id;
+        const stamp = scope.current;
+        const pending = sessionStorage.getItem(key);
+        if (pending && pending !== id) {
+            onNotice("已有待核实的提交，请先查看任务记录。");
+            return;
+        }
+        sessionStorage.setItem(key, id);
+        let job: OneClickJob;
+        try {
+            ({ job } = await confirmOneClickQuote(id, limit));
+        } catch {
+            if (scope.current === stamp) {
+                setQuote(offer);
+                setQuoteNotice("提交结果尚未确认，请核实同一报价。不会自动重试。");
+            }
+            return;
+        }
+        if (sessionStorage.getItem(key) === id) sessionStorage.removeItem(key);
+        if (scope.current !== stamp) return;
+        setQuote(null);
+        setQuoteNotice("");
+        onNotice("任务已提交，正在后台处理中。");
+        await onConfirmed(job);
+    }, [owner, onConfirmed, onNotice]);
+
     const requestQuote = useCallback(
-        async (kind: OneClickKind, input: unknown) => {
-            if (busy) return;
+        async (kind: OneClickKind, input: unknown, limit?: number) => {
+            if (running.current || quote) return;
             if (!owner) {
                 onNotice("请先登录创意工作台。");
                 return;
             }
+            const stamp = scope.current;
+            running.current = true;
             setBusy(true);
             try {
-                const storageKey = pendingQuoteStorageKey(owner);
-                const pending = storageKey ? sessionStorage.getItem(storageKey) : null;
+                const pending = sessionStorage.getItem(pendingQuoteStorageKey(owner));
                 if (pending && /^[\w-]+$/.test(pending)) {
                     const existing = await getOneClickQuote(pending);
+                    if (stamp !== scope.current) return;
                     setQuote(existing);
-                    setQuoteNotice("上次提交结果尚未确认，请重试同一报价，避免重复扣费。");
+                    setQuoteNotice("上次提交结果尚未确认，请核实同一报价。不会自动重试。");
                     return;
                 }
                 setQuoteNotice("");
-                const nextQuote = await createOneClickQuote(kind, input);
-                setQuote(nextQuote);
+                const next = await createOneClickQuote(kind, input);
+                if (stamp !== scope.current) return;
+                if (limit !== undefined && kind === "ad-reference") {
+                    if (canStartReplica(next, limit)) {
+                        await submit(next, limit);
+                        return;
+                    }
+                    setQuoteNotice(next.quote.total > limit
+                        ? `报价超过本次上限 ${limit} 积分，未提交。确认将按完整报价制作。`
+                        : "未能核对本次限额或计划，未自动提交。请检查报价。");
+                }
+                setQuote(next);
             } catch (error) {
-                onNotice(errorMessageOf(error));
+                if (stamp === scope.current) onNotice(errorMessageOf(error));
             } finally {
+                running.current = false;
                 setBusy(false);
             }
         },
-        [busy, owner, onNotice],
+        [owner, onNotice, quote, submit],
     );
 
     const confirm = useCallback(async () => {
-        if (!quote || busy || !owner) return;
-        const storageKey = pendingQuoteStorageKey(owner);
+        if (!quote || running.current || !owner) return;
+        running.current = true;
         setBusy(true);
-        sessionStorage.setItem(storageKey, quote.quote.id);
         try {
-            const response = await confirmOneClickQuote(quote.quote.id);
-            sessionStorage.removeItem(storageKey);
-            setQuote(null);
-            setQuoteNotice("");
-            onNotice("任务已提交，正在后台处理中。");
-            await onConfirmed(response.job);
-        } catch {
-            setQuoteNotice("提交结果尚未确认，请重试同一报价，避免重复创建任务。");
+            await submit(quote);
+        } catch (error) {
+            setQuoteNotice(errorMessageOf(error));
         } finally {
+            running.current = false;
             setBusy(false);
         }
-    }, [busy, onConfirmed, onNotice, owner, quote]);
+    }, [owner, quote, submit]);
 
     const close = useCallback(() => {
         if (busy) return;
@@ -129,16 +171,17 @@ export function CreativeQuoteModal({
         <AppModal
             open={Boolean(quote)}
             title="确认制作报价"
+            scrollBody
             onCancel={onCancel}
             maskClosable={!busy}
             closable={!busy}
             footer={
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                     <Button onClick={onCancel} disabled={busy}>
                         取消
                     </Button>
                     <Button type="primary" loading={busy} onClick={onConfirm}>
-                        确认并开始制作
+                        确认并开始制作{quote ? ` · ${quote.quote.total} 积分` : ""}
                     </Button>
                 </div>
             }
@@ -162,13 +205,31 @@ export function CreativeQuoteModal({
 
                     {notice ? <Callout tone="warning">{notice}</Callout> : null}
 
+                    {quote.replicaShots?.length ? (
+                        <ReplicaPlan shots={quote.replicaShots} />
+                    ) : quote.editSegments?.length ? (
+                        <div className="space-y-2">
+                            <h3 className="text-[var(--fs-body)] font-medium">将送去编辑的原片片段</h3>
+                            <ul className="flex flex-wrap gap-2 text-[var(--fs-caption)] tabular-nums">
+                                {quote.editSegments.map(({ startSec, endSec }) => (
+                                    <li key={startSec} className="rounded-md border border-border px-2 py-1">
+                                        {startSec}–{endSec} 秒
+                                    </li>
+                                ))}
+                            </ul>
+                            <p className="text-[var(--fs-caption)] text-muted-foreground">
+                                短镜头可能扩展到相邻画面。其余时段沿用原片画面。
+                            </p>
+                        </div>
+                    ) : null}
+
                     <div>
                         <p className="mb-2 text-[var(--fs-caption)] font-medium text-muted-foreground">执行步骤明细</p>
                         <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
                             {quote.lines.map((line, index) => (
                                 <li key={`${line.name || line.stage}-${index}`} className="flex items-center justify-between gap-3 px-3 py-2 text-[var(--fs-body)]">
-                                    <span className="min-w-0 truncate text-foreground">
-                                        {line.name ? formatStepName(line.name) : ONECLICK_STAGE_LABELS[line.stage] || line.stage}
+                                    <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">
+                                        {line.name ? formatStepName(line.name, quote.replicaShots) : ONECLICK_STAGE_LABELS[line.stage] || line.stage}
                                     </span>
                                     <span className="shrink-0 tabular-nums text-muted-foreground">{line.price} 积分</span>
                                 </li>

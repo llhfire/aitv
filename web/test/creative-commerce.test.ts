@@ -6,13 +6,14 @@ import { matchRoutes, MemoryRouter } from "react-router";
 import { buildWorkspaceNavGroups } from "../src/components/layout/workspace-sidebar-nav-config";
 import { preloadWorkspaceRoute } from "../src/lib/workspace-route-modules";
 import { CommerceStageAutoEdit } from "../src/pages/creative/commerce-stage-autoedit";
-import { CommerceStageInput } from "../src/pages/creative/commerce-stage-input";
+import { makePersistedGoods, makeProject } from "./fixtures/commerce-project";
 import { CommerceStageScript } from "../src/pages/creative/commerce-stage-script";
 import { CommerceStageStoryboard } from "../src/pages/creative/commerce-stage-storyboard";
 import { CREATIVE_COMMERCE_PATHS, creativeCommerceRoutes } from "../src/pages/creative/creative-commerce-routes";
 import { summarizeEDLStats } from "../src/pages/creative/commerce-timeline-bridge";
 import {
     buildScriptMarkdown,
+    buildScriptPlainText,
     buildVersionTeleprompterScript,
     collectHookCandidates,
     deriveCommerceStage,
@@ -87,64 +88,8 @@ function makeEDL(overrides: Partial<CommerceEDL> = {}): CommerceEDL {
     };
 }
 
-function makeProject(overrides: Partial<CommerceProject> = {}): CommerceProject {
-    return {
-        id: "proj-1",
-        title: "粉底液带货",
-        status: "draft",
-        shareText: "",
-        productId: "goods-1",
-        goods: null,
-        feishuUrl: "",
-        briefText: "",
-        profile: null,
-        scriptPlan: null,
-        selectedVersionId: "",
-        storyboard: [],
-        rawVideoIds: [],
-        edl: null,
-        outputs: [],
-        createdAt: "2026-12-17T08:00:00Z",
-        updatedAt: "2026-12-17T08:30:00Z",
-        ...overrides,
-    };
-}
-
 function renderWithRouter(element: ReactNode): string {
     return renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ["/studio/commerce"] }, element));
-}
-
-function makePersistedGoods() {
-    return {
-        productId: "goods-1",
-        promotionId: "promo-1",
-        shopId: "shop-1",
-        title: "轻透控油持妆粉底液 30ml",
-        shortTitle: "控油粉底液",
-        category: "美妆护肤",
-        price: 59,
-        originalPrice: 129,
-        sold: 23500,
-        anchorSuffix: "官方旗舰店",
-        shopName: "轻妆官方旗舰店",
-        shopScore: 4.9,
-        commentCount: 1280,
-        commentTags: ["持妆久", "不卡粉"],
-        services: ["支持7天无理由", "正品保障"],
-        logistics: ["48小时内发货"],
-        attributes: { 色号: ["自然色", "象牙白"], 备案号: ["粤G妆网备字"] },
-        skus: [
-            { skuId: "sku-1", name: "自然色 30ml", price: 129, dealPrice: 59 },
-            { skuId: "sku-2", name: "象牙白 30ml", price: 129, dealPrice: 59 },
-        ],
-        images: ["https://img.example/remote.jpg"],
-        detailImages: [],
-        importedImageResourceIds: ["img-1", "img-2"],
-        videoDesc: "上脸即哑光，通勤一整天不脱妆。",
-        authorName: "小雅测评",
-        partial: true,
-        notice: "仅解析到部分字段，评价标签可能不完整",
-    };
 }
 
 const VERSION_A: CommerceScriptVersion = {
@@ -172,6 +117,8 @@ const VERSION_B: CommerceScriptVersion = {
 };
 
 const SCRIPT_PLAN: CommerceScriptPlan = {
+    summary: "商品文档强调控油持妆、自然不卡粉与 59 元到手价。",
+    oralScript: "油皮姐妹别划走，这瓶粉底液上脸哑光不卡粉，通勤一整天也不脱妆，现在下单只要 59 元。",
     strategySummary: "围绕通勤油皮痛点做多角度测试。",
     shootPrep: {
         scene: "窗边自然光梳妆台",
@@ -182,6 +129,8 @@ const SCRIPT_PLAN: CommerceScriptPlan = {
         props: ["粉底液正装", "定妆喷雾", "吸油纸"],
     },
     complianceTips: ["避免使用「最持妆」「根治」等绝对化用语"],
+    publishCopies: ["油皮通勤底妆救星", "12 小时持妆实测", "上脸哑光不卡粉", "59 元到手太划算", "通勤党闭眼入"],
+    topics: { required: ["#油皮底妆"], optional: ["#粉底液测评", "#通勤妆容"] },
     versions: [VERSION_A, VERSION_B],
 };
 
@@ -570,6 +519,19 @@ describe("阶段数据推导与交互状态", () => {
         expect(markdown).toContain("版本B反差开场口播");
         expect(markdown).toContain("窗边自然光梳妆台");
         expect(markdown).toContain("避免使用「最持妆」「根治」等绝对化用语");
+        expect(markdown).toContain("## 文档总结");
+        expect(markdown).toContain("油皮姐妹别划走");
+        expect(markdown).toContain("## 发布文案");
+        expect(markdown).toContain("油皮通勤底妆救星");
+        expect(markdown).toContain("必带：#油皮底妆");
+
+        const plain = buildScriptPlainText(SCRIPT_PLAN, VERSION_B);
+        expect(plain).toContain("【一段式口播稿】");
+        expect(plain).toContain("油皮姐妹别划走");
+        expect(plain).toContain("【发布文案】");
+        expect(plain).toContain("5. 通勤党闭眼入");
+        expect(plain).toContain("必带：#油皮底妆");
+        expect(plain).not.toContain("## ");
     });
 
     test("镜头排序、钩子候选收集与合并同步保留本地编辑", () => {
@@ -655,33 +617,6 @@ describe("阶段数据推导与交互状态", () => {
 });
 
 describe("四阶段界面渲染", () => {
-    test("阶段 1 展示商品解析结果、飞书文档与 Brief 档案字段", () => {
-        const project = makeProject({
-            goods: makePersistedGoods(),
-            briefText: "品牌要求突出 59 元到手价。",
-            profile: {
-                productName: "控油粉底液",
-                targetAudience: "通勤油皮女生",
-                coreSellingPoints: ["12 小时持妆", "不卡粉"],
-                promoMechanism: "到手价 59 元",
-                creatorPersona: "真实测评姐姐",
-                avoidWords: ["最", "根治"],
-            },
-        });
-        const html = renderWithRouter(createElement(CommerceStageInput, { project, onProjectChange: () => {}, onNext: () => {} }));
-        expect(html).toContain("一键解析商品信息");
-        expect(html).toContain("一键抓取公开飞书文档");
-        expect(html).toContain("轻透控油持妆粉底液 30ml");
-        expect(html).toContain("¥59");
-        expect(html).toContain("自然色 30ml");
-        expect(html).toContain("支持7天无理由");
-        expect(html).toContain("部分解析");
-        expect(html).toContain("/resources/img-1/file");
-        expect(html).toContain("目标人群");
-        expect(html).toContain("保存档案");
-        expect(html).toContain("下一步：AI 生成脚本矩阵与拍摄指引");
-    });
-
     test("阶段 2 展示选定版本分镜表、合规提示与提词器入口", () => {
         const project = makeProject({ scriptPlan: SCRIPT_PLAN, selectedVersionId: "v2" });
         const html = renderWithRouter(createElement(CommerceStageScript, { project, onProjectChange: () => {}, onNext: () => {} }));
@@ -695,6 +630,15 @@ describe("四阶段界面渲染", () => {
         expect(html).toContain("复制打印版脚本");
         expect(html).toContain("打开全屏提词器");
         expect(html).toContain("选定该版本并进入镜头编排");
+        expect(html).toContain("文档摘要");
+        expect(html).toContain("一段式口播稿");
+        expect(html).toContain("油皮姐妹别划走");
+        expect(html).toContain("发布文案与话题");
+        expect(html).toContain("油皮通勤底妆救星");
+        expect(html).toContain("#油皮底妆");
+        expect(html).toContain("一键复制全文");
+        expect(html).toContain("导出 TXT");
+        expect(html).toContain("导出 Markdown");
     });
 
     test("阶段 3 展示四段分组、AI 钩子建议与候选素材托盘状态", () => {

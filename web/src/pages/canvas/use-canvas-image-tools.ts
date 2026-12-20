@@ -372,8 +372,7 @@ export function useCanvasImageTools({
                     uploadedMaskKey = uploadedMask.storageKey?.trim() || undefined;
                 } catch (error) {
                     if (!operation.isCurrent()) return false;
-                    message.error(generationErrorMessage(error));
-                    return false;
+                    throw new Error(`蒙版上传失败：${generationErrorMessage(error)}`, { cause: error });
                 }
             }
             const extraNodeMetadata: Partial<CanvasNodeMetadata> = payload.nodeMetadata?.emotionEdit

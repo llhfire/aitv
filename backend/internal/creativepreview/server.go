@@ -15,6 +15,7 @@ import (
 	"infinite-canvas/backend/internal/bootstrap"
 	"infinite-canvas/backend/internal/commerce"
 	"infinite-canvas/backend/internal/creativestudio"
+	"infinite-canvas/backend/internal/oneclick"
 )
 
 var canvasID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -30,11 +31,13 @@ type Server struct {
 	legacy             *legacyCatalog
 	modelKeyDir        string
 	oneclick           http.Handler
+	oneclickQueue      *oneclick.Queue
 	agentHostToken     string
 	internalOpsBaseURL string
 	internalOpsServer  *http.Server
 	agentHost          *canvasAgentHost
 	tasks              *canvasTaskManager
+	archiveDir         string
 	taskUpstreamClient *http.Client
 	taskMediaClient    *http.Client
 	commerceStore      *commerce.Store
@@ -83,6 +86,16 @@ func (s *Server) MountOneClick(handler http.Handler) error {
 	return nil
 }
 
+// MountOneClickQueue exposes the task queue used by operator recovery and
+// refund actions so admin handlers reuse the queue's own validation rules.
+func (s *Server) MountOneClickQueue(queue *oneclick.Queue) error {
+	if queue == nil {
+		return errors.New("后台任务队列不可用")
+	}
+	s.oneclickQueue = queue
+	return nil
+}
+
 func allowedCanvasRequest(r *http.Request) bool {
 	parts := strings.Split(r.URL.Path, "/")
 	if r.Method == http.MethodPost && (r.URL.Path == "/api/ops/canvas.document.commit" || r.URL.Path == "/api/ops/canvas.document.patch") {
@@ -99,6 +112,9 @@ func allowedCanvasRequest(r *http.Request) bool {
 	}
 	if len(parts) == 4 && parts[0] == "" && parts[1] == "api" && parts[2] == "canvas-projects" && canvasID.MatchString(parts[3]) {
 		return r.Method == http.MethodGet || r.Method == http.MethodPut || r.Method == http.MethodDelete
+	}
+	if len(parts) == 5 && parts[0] == "" && parts[1] == "api" && parts[2] == "canvas-projects" && canvasID.MatchString(parts[3]) && parts[4] == "events" {
+		return r.Method == http.MethodGet
 	}
 	if len(parts) >= 5 && parts[0] == "" && parts[1] == "api" && parts[2] == "canvas-projects" && canvasID.MatchString(parts[3]) && parts[4] == "history" {
 		if len(parts) == 5 {
@@ -256,14 +272,26 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	w = tracked
 	w.Header().Set("Cache-Control", "no-store")
+	if s.serveHealth(w, r) {
+		return
+	}
 	if r.Host != s.host {
 		http.Error(w, "invalid host", http.StatusForbidden)
+		return
+	}
+	if s.serveCommerceSharePage(w, r) {
 		return
 	}
 	if s.servePages(w, r) {
 		return
 	}
 	if s.serveAuthAPI(w, r) {
+		return
+	}
+	if s.serveCreditsLedger(w, r) {
+		return
+	}
+	if s.servePromoterAPI(w, r) {
 		return
 	}
 	if s.serveAdminAPI(w, r) {

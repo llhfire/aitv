@@ -1,4 +1,5 @@
 import type {
+    AdminAccountRole,
     AdminAccountType,
     AdminAnalyticsRange,
     AdminBillingUnit,
@@ -16,6 +17,16 @@ export const ADMIN_ACCOUNT_TYPE_LABELS: Record<AdminAccountType, string> = {
     personal: "个人账号",
     enterprise: "企业账号",
 };
+
+export const ADMIN_ROLE_LABELS: Record<AdminAccountRole, string> = {
+    admin: "平台管理员",
+    user: "普通用户",
+    promoter: "推广员",
+};
+
+export function formatAdminRole(role: string): string {
+    return ADMIN_ROLE_LABELS[role as AdminAccountRole] ?? role;
+}
 
 export const ADMIN_ORG_ROLE_LABELS: Record<AdminOrgRole, string> = {
     org_owner: "企业主账号",
@@ -35,6 +46,7 @@ export const ADMIN_TASK_STATUS_LABELS: Record<AdminTaskStatus, string> = {
     succeeded: "已完成",
     failed: "失败",
     cancelled: "已取消",
+    needs_attention: "待核对",
 };
 
 export const ADMIN_SCENARIO_CATEGORIES: AdminScenarioCategory[] = ["canvas", "oneclick", "toolbox", "commerce"];
@@ -270,11 +282,22 @@ export function taskStatusTone(status: AdminTaskStatus): "success" | "warning" |
             return "warning";
         case "failed":
             return "error";
+        case "needs_attention":
+            return "warning";
         case "cancelled":
             return "neutral";
         default:
             return "neutral";
     }
+}
+
+/** 与后端取消退款口径一致：进行中任务只退可直接退回部分，终态（含待核对）含待核对占用。 */
+export function taskCancelRefundCredits(
+    task: Pick<AdminTaskItem, "status" | "refundableCredits" | "inflightCredits">,
+): number {
+    const refundable = Number.isFinite(task.refundableCredits) ? task.refundableCredits : 0;
+    const inflight = Number.isFinite(task.inflightCredits) ? task.inflightCredits : 0;
+    return isActiveTask(task.status) ? refundable : refundable + inflight;
 }
 
 export function inviteCodeStatus(

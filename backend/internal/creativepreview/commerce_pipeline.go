@@ -130,6 +130,7 @@ func (s *Server) commerceAnalyzeRaw(w http.ResponseWriter, r *http.Request, owne
 	defer os.RemoveAll(tmpDir)
 	asrCfg, _, asrOK := s.resolveCreativeASRConfig(ctx, "")
 	var rawSegments []commerce.TranscriptSegment
+	var pauses []commerce.EDLRemovedSegment
 	for index, id := range ids {
 		if ctx.Err() != nil {
 			writeCreativeToolProcessError(w, ctx.Err(), "request_cancelled", "请求已取消")
@@ -145,6 +146,11 @@ func (s *Server) commerceAnalyzeRaw(w http.ResponseWriter, r *http.Request, owne
 		if err != nil {
 			writeCreativeToolProcessError(w, err, "vad_failed", "人声检测失败")
 			return
+		}
+		for i := 1; i < len(speechSegs); i++ {
+			if start, end := speechSegs[i-1].EndMs, speechSegs[i].StartMs; end > start {
+				pauses = append(pauses, commerce.EDLRemovedSegment{SourceResourceID: id, StartMs: start, EndMs: end, Reason: "silence"})
+			}
 		}
 		transcript := make([]commerce.TranscriptSegment, 0, len(speechSegs))
 		if asrOK {
@@ -214,6 +220,7 @@ func (s *Server) commerceAnalyzeRaw(w http.ResponseWriter, r *http.Request, owne
 		previewError(w, http.StatusBadGateway, "alignment_failed", commerceAIErrorMessage("剪辑脚本对齐失败", err))
 		return
 	}
+	edl.CutPauses(pauses)
 	project.EDL = normalizeCommerceEDL(edl, false)
 	saved, err := s.commerceStore.UpdateProject(ctx, owner, project)
 	if err != nil {

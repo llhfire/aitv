@@ -2054,7 +2054,7 @@
   {
     "id": "canvas.project.export",
     "category": "timeline",
-    "summary": "免费导出可编辑工程 ZIP",
+    "summary": "导出可编辑工程 ZIP，或用 format=timeline_media 下载时间线原始素材、字幕和清单",
     "readOnly": false,
     "scope": "canvas",
     "params": {
@@ -2066,9 +2066,229 @@
           "minimum": 0,
           "type": "integer"
         },
+        "format": {
+          "enum": [
+            "project",
+            "timeline_media"
+          ],
+          "type": "string"
+        },
         "operationId": {
           "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
           "type": "string"
+        },
+        "timeline": {
+          "description": "时间线 v2（毫秒）；可见 video/image 不可重叠",
+          "properties": {
+            "clips": {
+              "items": {
+                "properties": {
+                  "directMedia": {
+                    "description": "仅时间线作用域的直连媒体；storageKey 必须为 resource:\u003cresourceId\u003e，assetId 必须关联当前工作区自有素材",
+                    "properties": {
+                      "assetId": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "video",
+                          "audio",
+                          "image"
+                        ],
+                        "type": "string"
+                      },
+                      "storageKey": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "storageKey"
+                    ],
+                    "type": "object"
+                  },
+                  "durationMs": {
+                    "type": "integer"
+                  },
+                  "fadeInMs": {
+                    "type": "integer"
+                  },
+                  "fadeOutMs": {
+                    "type": "integer"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "video",
+                      "image",
+                      "audio",
+                      "subtitle"
+                    ],
+                    "type": "string"
+                  },
+                  "nodeId": {
+                    "type": "string"
+                  },
+                  "sourceStartMs": {
+                    "type": "integer"
+                  },
+                  "speed": {
+                    "maximum": 4,
+                    "minimum": 0.25,
+                    "type": "number"
+                  },
+                  "startMs": {
+                    "type": "integer"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "trackId": {
+                    "type": "string"
+                  },
+                  "transitionIn": {
+                    "properties": {
+                      "durationMs": {
+                        "maximum": 2000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "enum": [
+                          "crossfade",
+                          "dip_to_black"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "durationMs"
+                    ],
+                    "type": "object"
+                  },
+                  "volume": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind",
+                  "trackId",
+                  "startMs",
+                  "durationMs"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "durationMs": {
+              "type": "integer"
+            },
+            "output": {
+              "properties": {
+                "burnSubtitles": {
+                  "type": "boolean"
+                },
+                "fps": {
+                  "type": "integer"
+                },
+                "height": {
+                  "type": "integer"
+                },
+                "normalizeLoudness": {
+                  "type": "boolean"
+                },
+                "subtitleStyle": {
+                  "properties": {
+                    "position": {
+                      "enum": [
+                        "bottom",
+                        "center",
+                        "top"
+                      ],
+                      "type": "string"
+                    },
+                    "preset": {
+                      "enum": [
+                        "classic-white",
+                        "cinema-yellow",
+                        "dark-box",
+                        "warm-orange",
+                        "minimal-shadow"
+                      ],
+                      "type": "string"
+                    },
+                    "scale": {
+                      "enum": [
+                        "sm",
+                        "md",
+                        "lg"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "width": {
+                  "type": "integer"
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "tracks": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "video",
+                      "audio",
+                      "subtitle",
+                      "text",
+                      "image"
+                    ],
+                    "type": "string"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  },
+                  "visible": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "version": {
+              "enum": [
+                2
+              ],
+              "type": "integer"
+            }
+          },
+          "required": [
+            "version",
+            "tracks",
+            "clips",
+            "durationMs"
+          ],
+          "type": "object"
         }
       },
       "required": [
@@ -2638,6 +2858,33 @@
             "clips": {
               "items": {
                 "properties": {
+                  "directMedia": {
+                    "description": "仅时间线作用域的直连媒体；storageKey 必须为 resource:\u003cresourceId\u003e，assetId 必须关联当前工作区自有素材",
+                    "properties": {
+                      "assetId": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "video",
+                          "audio",
+                          "image"
+                        ],
+                        "type": "string"
+                      },
+                      "storageKey": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "storageKey"
+                    ],
+                    "type": "object"
+                  },
                   "durationMs": {
                     "type": "integer"
                   },
@@ -3036,6 +3283,33 @@
             "clips": {
               "items": {
                 "properties": {
+                  "directMedia": {
+                    "description": "仅时间线作用域的直连媒体；storageKey 必须为 resource:\u003cresourceId\u003e，assetId 必须关联当前工作区自有素材",
+                    "properties": {
+                      "assetId": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "video",
+                          "audio",
+                          "image"
+                        ],
+                        "type": "string"
+                      },
+                      "storageKey": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "storageKey"
+                    ],
+                    "type": "object"
+                  },
                   "durationMs": {
                     "type": "integer"
                   },

@@ -28,15 +28,6 @@ import {
     saveRawVideosForProject,
 } from "./commerce-workbench-actions";
 
-function cloneEDL(edl: CommerceEDL): CommerceEDL {
-    return {
-        ...edl,
-        removedSegments: (edl.removedSegments ?? []).map((segment) => ({ ...segment })),
-        items: (edl.items ?? []).map((item) => ({ ...item })),
-        subtitles: (edl.subtitles ?? []).map((cue) => ({ ...cue })),
-    };
-}
-
 export type CommerceStageAutoEditProps = Pick<CommerceStageProps, "project" | "onProjectChange"> & {
     capabilities?: CommerceCapabilities | null;
 };
@@ -49,7 +40,7 @@ export function CommerceStageAutoEdit({ project, onProjectChange, capabilities }
     const rawVideoIdsRef = useRef(rawVideoIds);
     rawVideoIdsRef.current = rawVideoIds;
     const rawSaveVersion = useRef(0);
-    const [edlDraft, setEdlDraft] = useState<CommerceEDL | null>(() => (project.edl ? cloneEDL(project.edl) : null));
+    const [edlDraft, setEdlDraft] = useState<CommerceEDL | null>(() => (project.edl ? structuredClone(project.edl) : null));
     const edlDraftRef = useRef(edlDraft);
     edlDraftRef.current = edlDraft;
 
@@ -123,7 +114,7 @@ export function CommerceStageAutoEdit({ project, onProjectChange, capabilities }
             const updated = result.value;
             onProjectChange(updated);
             if (updated.edl) {
-                setEdlDraft(cloneEDL(updated.edl));
+                setEdlDraft(structuredClone(updated.edl));
                 const stats = summarizeEDLStats(updated.edl);
                 setFeedback({
                     tone: "success",
@@ -148,7 +139,7 @@ export function CommerceStageAutoEdit({ project, onProjectChange, capabilities }
             const result = await track((signal) => saveEDLForProject(project.id, edlDraftRef.current as CommerceEDL, signal));
             if (result.aborted) return;
             onProjectChange(result.value);
-            if (result.value.edl) setEdlDraft(cloneEDL(result.value.edl));
+            if (result.value.edl) setEdlDraft(structuredClone(result.value.edl));
             setFeedback({ tone: "success", text: "剪辑方案已保存。" });
         } catch (error) {
             setFeedback({ tone: "error", text: commerceErrorMessage(error, "保存剪辑方案失败，请稍后重试。") });
@@ -168,7 +159,7 @@ export function CommerceStageAutoEdit({ project, onProjectChange, capabilities }
             if (result.aborted) return;
             const updated = result.value;
             onProjectChange(updated);
-            if (updated.edl) setEdlDraft(cloneEDL(updated.edl));
+            if (updated.edl) setEdlDraft(structuredClone(updated.edl));
             setFeedback({
                 tone: "success",
                 text: `已触发成片渲染，当前共有 ${updated.outputs?.length ?? 0} 条成片可预览与下载。`,
@@ -198,7 +189,7 @@ export function CommerceStageAutoEdit({ project, onProjectChange, capabilities }
             if (result.aborted) return;
             const updated = result.value;
             onProjectChange(updated);
-            if (updated.edl) setEdlDraft(cloneEDL(updated.edl));
+            if (updated.edl) setEdlDraft(structuredClone(updated.edl));
             setFeedback({
                 tone: "success",
                 text: `已提交 ${targetIds.length} 个钩子候选的批量测流渲染，当前共有 ${updated.outputs?.length ?? 0} 条成片。`,

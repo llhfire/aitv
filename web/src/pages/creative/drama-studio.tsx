@@ -1,6 +1,7 @@
 import { Button } from "antd";
 import { CheckCircle2, Clapperboard, FileText, Image as ImageIcon, Layers, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useLocation } from "react-router";
 
 import { CreativeJobStatusPanel } from "@/components/creative/creative-job-status-panel";
 import { CreativeMediaPicker } from "@/components/creative/creative-media-picker";
@@ -22,6 +23,7 @@ import {
     normalizeDramaScript,
     type DramaOperation,
     type DramaScript,
+    type OneClickInputSummary,
     type OneClickJobDetail,
     type SavedScriptOption,
 } from "@/services/api/creative-oneclick";
@@ -94,6 +96,7 @@ function isBlankDramaDraft(draft: DramaStudioDraft): boolean {
 }
 
 export default function DramaStudioPage() {
+    const location = useLocation();
     const [step, setStep] = useState<DramaStep>(1);
     const [topic, setTopic] = useState("");
     const [style, setStyle] = useState<string>(DEFAULT_STYLE);
@@ -155,8 +158,31 @@ export default function DramaStudioPage() {
 
     useEffect(() => {
         if (!owner) return;
-        const draft = loadStudioDraft<Partial<DramaStudioDraft>>(owner, STUDIO_ID);
         setSelectedScriptJobId("");
+        const prefill = (location.state as { prefill?: OneClickInputSummary } | null)?.prefill;
+        if (prefill && (prefill.text?.trim() || prefill.scriptTitle?.trim() || prefill.planIdea?.trim() || prefill.style?.trim())) {
+            setStep(1);
+            setTopic(prefill.text?.trim() || prefill.scriptTitle?.trim() || prefill.planIdea?.trim() || "");
+            setStyle(prefill.style?.trim() || DEFAULT_STYLE);
+            setSegmentsCount("");
+            setRatio(
+                prefill.ratio && (DRAMA_RATIOS as readonly string[]).includes(prefill.ratio)
+                    ? (prefill.ratio as (typeof DRAMA_RATIOS)[number])
+                    : DEFAULT_RATIO,
+            );
+            setResolution(
+                prefill.resolution && VIDEO_RESOLUTIONS.some((item) => item.value === prefill.resolution)
+                    ? prefill.resolution
+                    : DEFAULT_RESOLUTION,
+            );
+            setProductRefs([]);
+            setScript(null);
+            setAssets(EMPTY_ASSETS);
+            setHydratedOwner(owner);
+            workspace.setNotice("已填入复制任务中的文字参数，请重新选择素材后提交。");
+            return;
+        }
+        const draft = loadStudioDraft<Partial<DramaStudioDraft>>(owner, STUDIO_ID);
         if (draft) {
             const restoredScript = draft.script ? normalizeDramaScript(draft.script) : null;
             setStep(isDramaStep(draft.step) ? draft.step : 1);
@@ -368,6 +394,7 @@ export default function DramaStudioPage() {
                         清空草稿
                     </Button>
                 }
+                listHref="/studio/drama"
                 stepsBar={stepsBar}
                 left={
                     <div className="space-y-5">
@@ -640,6 +667,7 @@ export default function DramaStudioPage() {
                         onRecover={(jobId) => void workspace.runJobAction(jobId, "recover")}
                         onHide={(jobId) => void workspace.runJobAction(jobId, "hide")}
                         onRestore={(jobId) => void workspace.runJobAction(jobId, "restore")}
+                        onResume={(jobId) => void workspace.runJobAction(jobId, "resume")}
                         renderExtraResult={(detail) => {
                             const parsed = normalizeDramaScript(detail.result?.script);
                             const hasAssets = Boolean(

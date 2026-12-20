@@ -21,6 +21,7 @@ import {
 import {
     ADMIN_ACCOUNT_TYPE_LABELS,
     ADMIN_ORG_ROLE_LABELS,
+    ADMIN_ROLE_LABELS,
     formatCredits,
     formatDateTime,
     formatRegisterSource,
@@ -33,8 +34,9 @@ import {
     UserDetailDrawer,
     UserStatusDialog,
 } from "./admin-users-dialogs";
+import { UserRoleDialog } from "./admin-user-role-dialog";
 
-type UserAction = "detail" | "credits" | "reset" | "kick" | "toggle";
+type UserAction = "detail" | "role" | "credits" | "reset" | "kick" | "toggle";
 
 export function AdminUsersTable({
     users,
@@ -85,8 +87,8 @@ export function AdminUsersTable({
             key: "role",
             header: "平台角色",
             cell: (user) => (
-                <AdminStatusBadge tone={user.role === "admin" ? "info" : "neutral"}>
-                    {user.role === "admin" ? "平台管理员" : "普通用户"}
+                <AdminStatusBadge tone={user.role === "admin" ? "info" : user.role === "promoter" ? "success" : "neutral"}>
+                    {ADMIN_ROLE_LABELS[user.role] ?? user.role}
                 </AdminStatusBadge>
             ),
         },
@@ -131,6 +133,7 @@ export function AdminUsersTable({
             cell: (user) => {
                 const items: MenuProps["items"] = [
                     { key: "detail", label: "查看详情" },
+                    ...(user.role !== "admin" ? [{ key: "role", label: "调整平台角色" }] : []),
                     { key: "credits", label: "积分调账" },
                     { key: "reset", label: "重置密码" },
                     { key: "kick", label: "强制踢下线" },
@@ -180,6 +183,7 @@ export default function AdminUsersPage() {
     const [creditsTarget, setCreditsTarget] = useState<AdminAccountItem | null>(null);
     const [kickTarget, setKickTarget] = useState<AdminAccountItem | null>(null);
     const [detailUserId, setDetailUserId] = useState<string | null>(null);
+    const [roleTarget, setRoleTarget] = useState<AdminAccountItem | null>(null);
 
     useEffect(() => {
         const timer = window.setTimeout(() => {
@@ -215,6 +219,7 @@ export default function AdminUsersPage() {
 
     function handleAction(action: UserAction, user: AdminAccountItem) {
         if (action === "detail") setDetailUserId(user.id);
+        else if (action === "role") setRoleTarget(user);
         else if (action === "credits") setCreditsTarget(user);
         else if (action === "reset") setResetTarget(user);
         else if (action === "kick") setKickTarget(user);
@@ -327,6 +332,7 @@ export default function AdminUsersPage() {
             <ResetPasswordDialog target={resetTarget} onClose={() => setResetTarget(null)} onSaved={handleSaved} />
             <UserCreditsDialog target={creditsTarget} onClose={() => setCreditsTarget(null)} onSaved={handleSaved} />
             <KickSessionsDialog target={kickTarget} onClose={() => setKickTarget(null)} onSaved={handleSaved} />
+            <UserRoleDialog target={roleTarget} onClose={() => setRoleTarget(null)} onSaved={handleSaved} />
             <UserDetailDrawer userId={detailUserId} onClose={() => setDetailUserId(null)} />
         </AdminPage>
     );

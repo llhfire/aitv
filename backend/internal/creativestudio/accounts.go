@@ -25,6 +25,7 @@ import (
 )
 
 const iterations = 600000
+const minSecretRunes = 6
 const maxCredits int64 = 1000000000
 
 var (
@@ -120,7 +121,7 @@ func (s *Store) Migrate() error {
 	if s == nil || s.db == nil {
 		return ErrInvalid
 	}
-	return s.db.AutoMigrate(&Account{}, &Session{}, &Audit{}, &Ledger{}, &GenerationReservation{}, &StageModel{}, &StagePrice{}, &ExternalConfig{}, &bootstrapGuard{}, &legacyImport{}, &LegacyLedger{}, &LegacyAudit{}, &Organization{}, &OrgMember{}, &InviteCode{}, &SystemSetting{}, &ModelChannel{}, &CatalogModel{}, &ScenarioPrice{})
+	return s.db.AutoMigrate(&Account{}, &Session{}, &Audit{}, &Ledger{}, &GenerationReservation{}, &StageModel{}, &StagePrice{}, &ExternalConfig{}, &bootstrapGuard{}, &legacyImport{}, &LegacyLedger{}, &LegacyAudit{}, &Organization{}, &OrgMember{}, &InviteCode{}, &SystemSetting{}, &ModelChannel{}, &CatalogModel{}, &ScenarioPrice{}, &EnterpriseApplication{}, &PromotionAssignment{})
 }
 func NormalizeUsername(s string) string {
 	return strings.ToLower(strings.TrimSpace(norm.NFKC.String(s)))
@@ -136,7 +137,9 @@ func validUsername(s string) bool {
 	}
 	return true
 }
-func validNewSecret(s string) bool { return utf8.RuneCountInString(s) >= 12 && len([]byte(s)) <= 512 }
+func validNewSecret(s string) bool {
+	return utf8.RuneCountInString(s) >= minSecretRunes && len([]byte(s)) <= 512
+}
 func randomID(n int) (string, error) {
 	b := make([]byte, n)
 	if _, err := io.ReadFull(rand.Reader, b); err != nil {
@@ -312,6 +315,7 @@ func (s *Store) login(ctx context.Context, username, secret string, ttl time.Dur
 	account.PasswordHash = ""
 	return token, &account, nil
 }
+
 // IssueSession creates a fresh session for an already authenticated account
 // (for example immediately after self-registration) without re-verifying the
 // password. Disabled accounts never receive a session.

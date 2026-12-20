@@ -22,7 +22,7 @@ const canvasTaskBindPath = "/api/ops/canvas.task.bind"
 // exposed under the "creative-res-" asset id prefix.
 func (s *Server) serveCanvasAssets(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
-	lookup := path == "/api/assets/lookup"
+	lookup := path == "/api/assets/lookup" || path == "/api/assets/batch"
 	parts := strings.Split(path, "/")
 	item := len(parts) == 4 && parts[0] == "" && parts[1] == "api" && parts[2] == "assets" && canvasID.MatchString(parts[3])
 	if !lookup && !item {

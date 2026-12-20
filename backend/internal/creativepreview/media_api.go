@@ -55,7 +55,8 @@ func (s *Server) ServeMediaAPI(w http.ResponseWriter, r *http.Request) bool {
 	item := len(p) == 4 && p[1] == "api" && p[2] == "resources" && canvasID.MatchString(p[3])
 	file := len(p) == 5 && p[1] == "api" && p[2] == "resources" && canvasID.MatchString(p[3]) && p[4] == "file"
 	thumbnail := len(p) == 5 && p[1] == "api" && p[2] == "resources" && canvasID.MatchString(p[3]) && p[4] == "thumbnail"
-	if !collection && !item && !file && !thumbnail {
+	archive := len(p) == 5 && p[1] == "api" && p[2] == "tasks" && canvasID.MatchString(p[3]) && p[4] == "archive" && (r.Method == http.MethodGet || r.Method == http.MethodHead)
+	if !collection && !item && !file && !thumbnail && !archive {
 		return false
 	}
 	if s.legacy == nil {
@@ -81,8 +82,12 @@ func (s *Server) ServeMediaAPI(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Vary", "Sec-Fetch-Site")
-	// Native media elements cannot attach a custom header; reads still require
-	// an authenticated owner lookup. Every other call binds the browser tab.
+	// Native downloads and media elements cannot attach a custom header.
+	if archive {
+		s.downloadTimelineArchive(w, r, account.ID, p[3])
+		return true
+	}
+	// These reads still check the authenticated owner. Other calls also bind the browser tab.
 	if !file && !thumbnail && r.Header.Get("X-Creative-Workspace-Id") != account.ID {
 		previewError(w, 409, "workspace_session_changed", "账号会话已变化，请重新打开工作区")
 		return true

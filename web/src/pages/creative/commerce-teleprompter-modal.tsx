@@ -86,7 +86,7 @@ export function CommerceTeleprompterModal({ open, title, script, onClose }: Comm
                                 title="减小字号"
                                 disabled={fontLevel <= 0}
                                 onClick={() => setFontLevel((level) => Math.max(0, level - 1))}
-                                className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-surface text-foreground transition-colors hover:bg-surface-hover disabled:opacity-40"
+                                className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-surface text-foreground transition-colors hover:bg-surface-hover disabled:opacity-40 sm:size-7"
                             >
                                 <Minus className="size-3.5" aria-hidden />
                             </button>
@@ -99,7 +99,7 @@ export function CommerceTeleprompterModal({ open, title, script, onClose }: Comm
                                 title="增大字号"
                                 disabled={fontLevel >= FONT_SIZE_VARS.length - 1}
                                 onClick={() => setFontLevel((level) => Math.min(FONT_SIZE_VARS.length - 1, level + 1))}
-                                className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-surface text-foreground transition-colors hover:bg-surface-hover disabled:opacity-40"
+                                className="inline-flex size-8 items-center justify-center rounded-md border border-border bg-surface text-foreground transition-colors hover:bg-surface-hover disabled:opacity-40 sm:size-7"
                             >
                                 <Plus className="size-3.5" aria-hidden />
                             </button>
@@ -112,7 +112,7 @@ export function CommerceTeleprompterModal({ open, title, script, onClose }: Comm
                             id="commerce-teleprompter-speed"
                             value={speedLevel}
                             onChange={(event) => setSpeedLevel(Number(event.target.value))}
-                            className="h-7 rounded-md border border-border bg-surface px-2 text-[var(--fs-caption)] text-foreground focus:border-primary focus:outline-none"
+                            className="h-8 rounded-md border border-border bg-surface px-2 text-[var(--fs-caption)] text-foreground focus:border-primary focus:outline-none sm:h-7"
                         >
                             {SCROLL_SPEED_OPTIONS.map((option) => (
                                 <option key={option.value} value={option.value}>
@@ -125,7 +125,7 @@ export function CommerceTeleprompterModal({ open, title, script, onClose }: Comm
                             type="button"
                             onClick={() => setRunning((value) => !value)}
                             disabled={script.segments.length === 0}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-primary bg-primary px-3 py-1 text-[var(--fs-caption)] font-medium text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-50"
+                            className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-primary bg-primary px-3 py-1 text-[var(--fs-caption)] font-medium text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-50 sm:min-h-7"
                         >
                             {running ? <Pause className="size-3.5" aria-hidden /> : <Play className="size-3.5" aria-hidden />}
                             {running ? "暂停" : "开始滚动"}
@@ -133,7 +133,7 @@ export function CommerceTeleprompterModal({ open, title, script, onClose }: Comm
                         <button
                             type="button"
                             onClick={handleReset}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover"
+                            className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover sm:min-h-7"
                         >
                             <RotateCcw className="size-3.5" aria-hidden />
                             重置
@@ -145,7 +145,7 @@ export function CommerceTeleprompterModal({ open, title, script, onClose }: Comm
                     ref={scrollRef}
                     tabIndex={0}
                     aria-label="提词器内容"
-                    className="h-[56dvh] min-h-64 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface-secondary p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-6"
+                    className="h-[60dvh] min-h-64 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface-secondary p-4 touch-pan-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-[56dvh] sm:p-6"
                 >
                     {script.segments.length > 0 ? (
                         <div className="space-y-5">

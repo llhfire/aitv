@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"gorm.io/gorm"
 
 	"infinite-canvas/backend/internal/database"
+	"infinite-canvas/backend/internal/model"
 )
 
 const canvasTaskTracerName = "creativepreview"
@@ -72,6 +72,7 @@ type canvasTaskRow struct {
 	ClientContextJSON string `gorm:"type:text"`
 	LogsJSON          string `gorm:"type:text"`
 	ExternalTaskID    string `gorm:"size:256"`
+	UpstreamStage     string `gorm:"size:64;default:''"`
 	Attempts          int
 	StartedAt         *time.Time
 	CompletedAt       *time.Time
@@ -106,6 +107,15 @@ func (row canvasTaskRow) view() map[string]any {
 		"textDraft": row.TextDraft, "error": row.Error, "errorCode": row.ErrorCode, "outcome": outcome,
 		"clientOperationId": row.ClientOperationID, "clientContext": nil, "attempts": row.Attempts,
 		"startedAt": row.StartedAt, "completedAt": row.CompletedAt, "createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt}
+	if row.Type == timelineArchiveTask {
+		// A polling response only needs the estimated size, not the full manifest.
+		var summary struct {
+			MediaBytes int64 `json:"mediaBytes"`
+		}
+		_ = json.Unmarshal([]byte(row.InputJSON), &summary)
+		view["estimatedBytes"] = summary.MediaBytes
+		delete(view, "inputJson")
+	}
 	if raw := strings.TrimSpace(row.ClientContextJSON); raw != "" && json.Valid([]byte(raw)) {
 		view["clientContext"] = json.RawMessage(raw)
 	}
@@ -151,6 +161,7 @@ func canvasTaskText(row canvasTaskRow) string {
 
 type canvasTaskRun struct{ cancel context.CancelFunc }
 type canvasTaskManager struct {
+	createMu     sync.Mutex
 	db           *gorm.DB
 	ownsDB       bool
 	mu           sync.Mutex
@@ -359,7 +370,16 @@ func (s *Server) runCanvasTask(taskID, userID string) {
 		return
 	}
 	row.Status, row.Stage, row.Progress, row.StartedAt = "running", "running", 10, &now
-	result, err := s.executeCanvasTask(ctx, userID, row)
+	var result canvasTaskExecResult
+	var err error
+	switch row.Type {
+	case timelineArchiveTask:
+		result, err = s.executeTimelineArchive(ctx, row)
+	case model.TaskTypeTimelineRender:
+		result, err = s.executeTimelineRender(ctx, row)
+	default:
+		result, err = s.executeCanvasTask(ctx, userID, row)
+	}
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 			span.SetStatus(codes.Error, "cancelled")
@@ -507,7 +527,8 @@ func (s *Server) loadCanvasTask(w http.ResponseWriter, r *http.Request, userID, 
 
 func (s *Server) serveCanvasTasks(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
-	if path != "/api/tasks" && !strings.HasPrefix(path, "/api/tasks/") {
+	timelineRequest := path == "/api/timeline/renders" || path == timelineArchivePath
+	if !timelineRequest && path != "/api/tasks" && !strings.HasPrefix(path, "/api/tasks/") {
 		return false
 	}
 	account, ok := s.authorizePreviewAccount(w, r)
@@ -526,6 +547,14 @@ func (s *Server) serveCanvasTasks(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	uid := account.ID
+	if timelineRequest {
+		if r.Method != http.MethodPost {
+			previewError(w, http.StatusMethodNotAllowed, "method_not_allowed", "请求方法不支持")
+			return true
+		}
+		s.createTimelineTask(w, r, uid)
+		return true
+	}
 	if path == "/api/tasks" {
 		switch r.Method {
 		case http.MethodPost:
@@ -607,18 +636,6 @@ func (s *Server) createCanvasTask(w http.ResponseWriter, r *http.Request, userID
 		value, _ := input["clientOperationId"].(string)
 		opID = strings.TrimSpace(value)
 	}
-	if opID != "" {
-		var existing canvasTaskRow
-		err := s.tasks.db.WithContext(r.Context()).Where("user_id = ? AND client_operation_id = ?", userID, opID).Take(&existing).Error
-		if err == nil {
-			mediaOK(w, existing.view())
-			return
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			previewError(w, http.StatusInternalServerError, "task_create_failed", "任务读取失败")
-			return
-		}
-	}
 	nodeID := strings.TrimSpace(req.NodeID)
 	if nodeID == "" {
 		nodeID = strings.TrimSpace(req.VideoNodeID)
@@ -639,197 +656,17 @@ func (s *Server) createCanvasTask(w http.ResponseWriter, r *http.Request, userID
 	if taskType == "" {
 		taskType = "canvas_text"
 	}
-	now := time.Now().UTC()
-	row := canvasTaskRow{ID: newCanvasTaskID(), UserID: userID, ProjectID: strings.TrimSpace(req.ProjectID), ClientOperationID: opID, NodeID: nodeID,
-		Type: taskType, Operation: strings.TrimSpace(req.Operation), Status: "queued", Stage: "queued", Prompt: strings.TrimSpace(req.Prompt), Model: strings.TrimSpace(req.Model),
-		InputJSON: string(inputJSON), OutputsJSON: "[]", LogsJSON: "[]", OutcomeJSON: string(canvasTaskOutcome("queued")), ClientContextJSON: canvasTaskClientContext(req, nodeID), CreatedAt: now, UpdatedAt: now}
-	if err := s.tasks.db.WithContext(r.Context()).Create(&row).Error; err != nil {
-		previewError(w, http.StatusInternalServerError, "task_create_failed", "任务创建失败")
+	if taskType == model.TaskTypeTimelineRender || taskType == timelineArchiveTask {
+		previewError(w, http.StatusBadRequest, "invalid_task_type", "请通过时间线提交导出任务")
 		return
 	}
-	metrics.canvasTasksCreated.Add(1)
-	view := row.view()
-	go s.runCanvasTask(row.ID, userID)
-	mediaOK(w, view)
-}
-func (s *Server) listCanvasTasks(w http.ResponseWriter, r *http.Request, userID string) {
-	query := r.URL.Query()
-	page, size := 1, 50
-	if raw := query.Get("page"); raw != "" {
-		value, err := strconv.Atoi(raw)
-		if err != nil || value < 1 || value > 1_000_000 {
-			previewError(w, http.StatusBadRequest, "invalid_page", "页码无效")
-			return
-		}
-		page = value
-	}
-	if raw := query.Get("pageSize"); raw != "" {
-		value, err := strconv.Atoi(raw)
-		if err != nil || value < 1 || value > 100 {
-			previewError(w, http.StatusBadRequest, "invalid_page", "页码无效")
-			return
-		}
-		size = value
-	}
-	dbq := s.tasks.db.WithContext(r.Context()).Model(&canvasTaskRow{}).Where("user_id = ?", userID)
-	if values, present := query["ids"]; present {
-		ids := canvasTaskQueryIDs(strings.Join(values, ","))
-		if len(ids) == 0 {
-			mediaOK(w, []map[string]any{})
-			return
-		}
-		dbq = dbq.Where("id IN ?", ids)
-	}
-	if strings.EqualFold(strings.TrimSpace(query.Get("activeOnly")), "true") {
-		dbq = dbq.Where("status IN ?", []string{"queued", "running"})
-	}
-	if pid := strings.TrimSpace(query.Get("projectId")); pid != "" {
-		dbq = dbq.Where("project_id = ?", pid)
-	}
-	if nid := strings.TrimSpace(query.Get("videoNodeId")); nid != "" {
-		dbq = dbq.Where("node_id = ?", nid)
-	}
-	var rows []canvasTaskRow
-	if err := dbq.Order("created_at DESC, id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
-		previewError(w, http.StatusInternalServerError, "task_list_failed", "任务列表读取失败")
-		return
-	}
-	views := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		views = append(views, row.view())
-	}
-	mediaOK(w, views)
-}
-func (s *Server) canvasTaskLogs(w http.ResponseWriter, r *http.Request, userID, id string) {
-	row, found := s.loadCanvasTask(w, r, userID, id)
-	if !found {
-		return
-	}
-	logs := []any{}
-	if raw := strings.TrimSpace(row.LogsJSON); raw != "" {
-		var parsed []any
-		if json.Unmarshal([]byte(raw), &parsed) == nil && parsed != nil {
-			logs = parsed
-		}
-	}
-	mediaOK(w, logs)
-}
-func canvasTaskCursor(r *http.Request) (int64, error) {
-	var cursor int64
-	for _, raw := range []string{r.URL.Query().Get("after"), r.Header.Get("Last-Event-ID")} {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			continue
-		}
-		value, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || value < 0 {
-			return 0, errors.New("invalid cursor")
-		}
-		if value > cursor {
-			cursor = value
-		}
-	}
-	return cursor, nil
+	s.enqueueCanvasTask(w, r, canvasTaskRow{
+		UserID: userID, ProjectID: strings.TrimSpace(req.ProjectID), ClientOperationID: opID, NodeID: nodeID,
+		Type: taskType, Operation: strings.TrimSpace(req.Operation), Prompt: strings.TrimSpace(req.Prompt), Model: strings.TrimSpace(req.Model),
+		InputJSON: string(inputJSON), ClientContextJSON: canvasTaskClientContext(req, nodeID),
+	})
 }
 
-type canvasTaskTextDelta struct {
-	ID        string    `json:"id"`
-	TaskID    string    `json:"taskId"`
-	Sequence  int       `json:"sequence"`
-	Content   string    `json:"content"`
-	ByteCount int       `json:"byteCount"`
-	CreatedAt time.Time `json:"createdAt"`
-	ExpiresAt time.Time `json:"expiresAt"`
-}
-
-func canvasTaskReplay(row canvasTaskRow, after int64) map[string]any {
-	deltas := []canvasTaskTextDelta{}
-	if text := canvasTaskText(row); after < 1 && text != "" {
-		created := row.CreatedAt
-		if created.IsZero() {
-			created = row.UpdatedAt
-		}
-		deltas = append(deltas, canvasTaskTextDelta{ID: row.ID + "-1", TaskID: row.ID, Sequence: 1, Content: text, ByteCount: len(text), CreatedAt: created, ExpiresAt: created.Add(24 * time.Hour)})
-	}
-	return map[string]any{"deltas": deltas, "textDraft": row.TextDraft, "finalText": canvasTaskFinalText(row), "complete": canvasTaskTerminal(row.Status), "status": row.Status, "progress": row.Progress, "error": row.Error}
-}
-func (s *Server) canvasTaskTextDeltas(w http.ResponseWriter, r *http.Request, userID, id string) {
-	row, found := s.loadCanvasTask(w, r, userID, id)
-	if !found {
-		return
-	}
-	after, err := canvasTaskCursor(r)
-	if err != nil {
-		previewError(w, http.StatusBadRequest, "invalid_cursor", "游标无效")
-		return
-	}
-	mediaOK(w, canvasTaskReplay(*row, after))
-}
-func writeCanvasTaskSSE(w http.ResponseWriter, flusher http.Flusher, event string, id int, value any) bool {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return false
-	}
-	if id > 0 {
-		if _, err := fmt.Fprintf(w, "id: %d\n", id); err != nil {
-			return false
-		}
-	}
-	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data); err != nil {
-		return false
-	}
-	if flusher != nil {
-		flusher.Flush()
-	}
-	return true
-}
-func (s *Server) canvasTaskTextEvents(w http.ResponseWriter, r *http.Request, userID, id string) {
-	after, err := canvasTaskCursor(r)
-	if err != nil {
-		previewError(w, http.StatusBadRequest, "invalid_cursor", "游标无效")
-		return
-	}
-	row, found := s.loadCanvasTask(w, r, userID, id)
-	if !found {
-		return
-	}
-	h := w.Header()
-	h.Set("Content-Type", "text/event-stream; charset=utf-8")
-	h.Set("Cache-Control", "no-cache, no-transform")
-	h.Set("Connection", "keep-alive")
-	h.Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
-	_, _ = fmt.Fprint(w, ": connected\n\n")
-	if flusher != nil {
-		flusher.Flush()
-	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if after < 1 {
-			if !writeCanvasTaskSSE(w, flusher, "delta", 1, map[string]any{"sequence": 1, "content": canvasTaskText(*row)}) {
-				return
-			}
-			after = 1
-		}
-		if canvasTaskTerminal(row.Status) {
-			_ = writeCanvasTaskSSE(w, flusher, "terminal", 0, map[string]any{"status": row.Status, "textDraft": row.TextDraft, "finalText": canvasTaskFinalText(*row), "error": row.Error})
-			return
-		}
-		select {
-		case <-r.Context().Done():
-			return
-		case <-ticker.C:
-			next, err := s.findCanvasTask(r.Context(), userID, id)
-			if err != nil {
-				_ = writeCanvasTaskSSE(w, flusher, "error", 0, map[string]string{"message": "任务不存在"})
-				return
-			}
-			row = next
-		}
-	}
-}
 func (s *Server) cancelCanvasTask(w http.ResponseWriter, r *http.Request, userID, id string) {
 	row, found := s.loadCanvasTask(w, r, userID, id)
 	if !found {
@@ -865,7 +702,7 @@ func (s *Server) retryCanvasTask(w http.ResponseWriter, r *http.Request, userID,
 	}
 	now := time.Now().UTC()
 	res := s.tasks.db.WithContext(r.Context()).Model(&canvasTaskRow{}).Where("id = ? AND user_id = ? AND status IN ?", id, userID, []string{"failed", "cancelled"}).
-		Updates(map[string]any{"status": "queued", "stage": "queued", "progress": 0, "attempts": gorm.Expr("attempts + 1"), "external_task_id": "", "error": "", "error_code": "", "result_json": "", "outputs_json": "[]", "result_state": "", "text_draft": "", "outcome_json": "", "started_at": now, "completed_at": nil, "updated_at": now})
+		Updates(map[string]any{"status": "queued", "stage": "queued", "progress": 0, "attempts": gorm.Expr("attempts + 1"), "external_task_id": "", "upstream_stage": "", "error": "", "error_code": "", "result_json": "", "outputs_json": "[]", "result_state": "", "text_draft": "", "outcome_json": "", "started_at": now, "completed_at": nil, "updated_at": now})
 	if res.Error != nil {
 		previewError(w, http.StatusInternalServerError, "task_retry_failed", "任务重试失败")
 		return
@@ -914,24 +751,4 @@ func (s *Server) recoverCanvasTask(w http.ResponseWriter, r *http.Request, userI
 		}
 	}
 	mediaOK(w, row.view())
-}
-
-func canvasTaskQueryIDs(raw string) []string {
-	seen := map[string]struct{}{}
-	ids := make([]string, 0)
-	for _, part := range strings.Split(raw, ",") {
-		id := strings.TrimSpace(part)
-		if id == "" || !canvasID.MatchString(id) {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-		if len(ids) >= 100 {
-			break
-		}
-	}
-	return ids
 }

@@ -199,7 +199,20 @@ func (s *Server) canvasOpenDownload(ctx context.Context, raw string, limit int64
 	if err != nil {
 		return nil, errors.New("模型结果下载地址无效")
 	}
-	resp, err := s.canvasHTTPClient(loopback, true).Do(req)
+	client := *s.canvasHTTPClient(loopback, true)
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) > 3 {
+			return http.ErrUseLastResponse
+		}
+		if _, err := s.validateCanvasUpstream(next.Context(), next.URL.String()); err != nil {
+			return http.ErrUseLastResponse
+		}
+		for _, header := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Referer"} {
+			next.Header.Del(header)
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

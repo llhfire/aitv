@@ -24,7 +24,13 @@ func (e *Executor) recordUpstreamFailure(ctx context.Context, job *Job, failure 
 		if err := tx.Model(&Job{}).Where("id = ? AND owner = ? AND status = ? AND lease_token = ? AND lease_until > ?", job.ID, job.Owner, "running", job.LeaseToken, e.Queue.now()).Count(&count).Error; err != nil || count != 1 {
 			return ErrConflict
 		}
-		if err := tx.Model(&Step{}).Where("job_id = ? AND owner = ? AND name = ? AND status = ? AND external_id <> ?", job.ID, job.Owner, failure.stage, "submitted", "").Count(&count).Error; err != nil || count != 1 {
+		stepQuery := tx.Model(&Step{}).Where("job_id = ? AND owner = ? AND name = ? AND status = ?", job.ID, job.Owner, failure.stage, "submitted")
+		if failure.sync {
+			stepQuery = tx.Model(&Step{}).Where("job_id = ? AND owner = ? AND name = ? AND status = ?", job.ID, job.Owner, failure.stage, "submitting")
+		} else {
+			stepQuery = stepQuery.Where("external_id <> ?", "")
+		}
+		if err := stepQuery.Count(&count).Error; err != nil || count != 1 {
 			return ErrConflict
 		}
 		q := &Queue{db: tx, now: e.Queue.now}

@@ -13,7 +13,7 @@ import (
 	"infinite-canvas/backend/internal/database"
 )
 
-func run(root, stage, model, endpoint, keyEnv string, verify bool) error {
+func run(root, stage, model, endpoint, keyEnv string, verify bool, taskTypeConstraints *bool, videoProtocol *string) error {
 	if !filepath.IsAbs(root) || stage == "" || model == "" || endpoint == "" || keyEnv == "" {
 		return errors.New("参数不完整")
 	}
@@ -52,7 +52,7 @@ func run(root, stage, model, endpoint, keyEnv string, verify bool) error {
 		return errors.New("管理员账号不存在")
 	}
 	ctx, keyDir := context.Background(), filepath.Join(root, "model-keys")
-	if err = store.SaveStageModel(ctx, admin.ID, keyDir, creativestudio.StageInput{Stage: stage, Model: model, Endpoint: endpoint, Key: secret}); err != nil {
+	if err = store.SaveStageModel(ctx, admin.ID, keyDir, creativestudio.StageInput{Stage: stage, Model: model, Endpoint: endpoint, Key: secret, TaskTypeConstraints: taskTypeConstraints, VideoProtocol: videoProtocol}); err != nil {
 		return fmt.Errorf("保存阶段模型失败: %w", err)
 	}
 	if verify {
@@ -71,8 +71,20 @@ func main() {
 	endpoint := flag.String("endpoint", "", "model endpoint")
 	keyEnv := flag.String("key-env", "", "env var holding model key")
 	verify := flag.Bool("verify", true, "verify after saving")
+	taskTypeConstraints := flag.Bool("task-type-constraints", false, "declare explicit Seedance task-type constraints for this stage binding")
+	videoProtocol := flag.String("video-protocol", "", "declare optional video protocol for video_generate/video_edit (empty clears; e.g. sub2api)")
 	flag.Parse()
-	if err := run(*root, *stage, *model, *endpoint, *keyEnv, *verify); err != nil {
+	var constraints *bool
+	var protocol *string
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "task-type-constraints":
+			constraints = taskTypeConstraints
+		case "video-protocol":
+			protocol = videoProtocol
+		}
+	})
+	if err := run(*root, *stage, *model, *endpoint, *keyEnv, *verify, constraints, protocol); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

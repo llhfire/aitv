@@ -118,3 +118,29 @@ func TestTimelineUpdatePreservesOtherFieldsAndRejectsUnauthorizedSources(t *test
 		t.Fatalf("unauthorized write committed: %d", d.commits)
 	}
 }
+
+func TestTimelineUpdatePreservesSavedDirectMediaUploadWithoutCanvasNode(t *testing.T) {
+	initial := json.RawMessage(`{"id":"canvas","revision":4,"nodes":[],"timeline":{"version":2,"durationMs":4000,"tracks":[{"id":"v","kind":"video"}],"clips":[{"id":"upload-1","kind":"video","nodeId":"timeline-media-video-1","title":"上传片段","trackId":"v","startMs":0,"durationMs":4000,"volume":1,"directMedia":{"id":"video-1","assetId":"asset","kind":"video","storageKey":"resource:media"}}]}}`)
+	d := &timelineDomain{doc: initial}
+	ctx := &Context{UserID: "owner", Domain: d}
+	raw := json.RawMessage(`{"canvasId":"canvas","expectedRevision":4,"timeline":{"version":2,"durationMs":4000,"tracks":[{"id":"v","kind":"video"}],"clips":[{"id":"upload-1","kind":"video","nodeId":"timeline-media-video-1","title":"上传片段","trackId":"v","startMs":0,"durationMs":4000,"volume":0.5,"directMedia":{"id":"video-1","assetId":"asset","kind":"video","storageKey":"resource:media"}}]}}`)
+	if _, err := opCanvasTimelineUpdate(ctx, raw); err != nil {
+		t.Fatalf("assistant timeline update rejected saved directMedia clip: %v", err)
+	}
+	var after map[string]any
+	if err := json.Unmarshal(d.doc, &after); err != nil {
+		t.Fatal(err)
+	}
+	var timeline editing.Project
+	savedRaw, _ := json.Marshal(after["timeline"])
+	if err := json.Unmarshal(savedRaw, &timeline); err != nil {
+		t.Fatal(err)
+	}
+	if len(timeline.Clips) != 1 || timeline.Clips[0].Volume != 0.5 {
+		t.Fatalf("updated clip missing: %+v", timeline.Clips)
+	}
+	media := timeline.Clips[0].DirectMedia
+	if media == nil || media.ID != "media" || media.AssetID != "asset" || media.Kind != editing.KindVideo || media.StorageKey != "resource:media" {
+		t.Fatalf("saved directMedia = %+v, want canonical resource:media", media)
+	}
+}

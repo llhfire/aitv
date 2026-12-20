@@ -14,6 +14,7 @@ import (
 
 type douyinTestServer struct {
 	server       *httptest.Server
+	mux          *http.ServeMux
 	tikhubCalls  atomic.Int32
 	justoneCalls atomic.Int32
 	shareURL     atomic.Value
@@ -24,6 +25,10 @@ func newDouyinTestServer(t *testing.T, tikhubPayload, justonePayload func() map[
 	t.Helper()
 	fixture := &douyinTestServer{}
 	mux := http.NewServeMux()
+	fixture.mux = mux
+	mux.HandleFunc("/NyBSJhXLO-0/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://www.iesdouyin.com/share/video/7578707034951194850/", http.StatusFound)
+	})
 	mux.HandleFunc("/api/v1/douyin/app/v3/fetch_one_video_by_share_url", func(w http.ResponseWriter, r *http.Request) {
 		fixture.tikhubCalls.Add(1)
 		fixture.shareURL.Store(r.URL.Query().Get("share_url"))
@@ -180,11 +185,20 @@ func sampleJustOneSuccess() map[string]any {
 }
 
 func newTestDouyinClient(fixture *douyinTestServer) *DouyinGoodsClient {
+	baseTransport := fixture.server.Client().Transport
+	targetHost := strings.TrimPrefix(fixture.server.URL, "http://")
 	return &DouyinGoodsClient{
-		HTTPClient:   fixture.server.Client(),
-		TikHubBase:   fixture.server.URL,
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			clone.URL.Scheme = "http"
+			clone.URL.Host = targetHost
+			clone.Host = ""
+			return baseTransport.RoundTrip(clone)
+		})},
+		ResolveTikHub: func(context.Context) (string, string, error) {
+			return fixture.server.URL, "tikhub-token-fixture", nil
+		},
 		JustOneBase:  fixture.server.URL,
-		TikHubToken:  "tikhub-token-fixture",
 		JustOneToken: "justone-token-fixture",
 		RetryDelay:   time.Millisecond,
 	}
@@ -260,9 +274,20 @@ func TestFetchGoodsInputVariants(t *testing.T) {
 		wantProductID string
 	}{
 		{name: "short link text", input: "看看这个 https://v.douyin.com/NyBSJhXLO-0/ 复制打开", wantShareURL: "https://v.douyin.com/NyBSJhXLO-0/", wantTikHub: 1, wantProductID: "3672003964410397034"},
+		{name: "short link without scheme", input: "复制打开 v.douyin.com/NyBSJhXLO-0/ 看看", wantShareURL: "https://v.douyin.com/NyBSJhXLO-0/", wantTikHub: 1, wantProductID: "3672003964410397034"},
 		{name: "video link", input: "https://www.douyin.com/video/7578707034951194850", wantShareURL: "https://www.douyin.com/video/7578707034951194850", wantTikHub: 1, wantProductID: "3672003964410397034"},
+		{name: "video link followed by chinese text", input: "https://www.douyin.com/video/7578707034951194850复制此链接", wantShareURL: "https://www.douyin.com/video/7578707034951194850", wantTikHub: 1, wantProductID: "3672003964410397034"},
 		{name: "note link", input: "https://www.douyin.com/note/7578707034951194850", wantShareURL: "https://www.douyin.com/note/7578707034951194850", wantTikHub: 1, wantProductID: "3672003964410397034"},
+		{name: "discover modal link", input: "https://www.douyin.com/discover?modal_id=7578707034951194850", wantShareURL: "https://www.douyin.com/video/7578707034951194850", wantTikHub: 1, wantProductID: "3672003964410397034"},
+		{name: "user modal link", input: "https://www.douyin.com/user/MS4wLjABAAAA?modal_id=7578707034951194850&vid=1", wantShareURL: "https://www.douyin.com/video/7578707034951194850", wantTikHub: 1, wantProductID: "3672003964410397034"},
+		{name: "iesdouyin share link", input: "https://www.iesdouyin.com/share/video/7578707034951194850/?region=CN", wantShareURL: "https://www.douyin.com/video/7578707034951194850", wantTikHub: 1, wantProductID: "3672003964410397034"},
+		{name: "mobile share link", input: "https://m.douyin.com/share/video/7578707034951194850", wantShareURL: "https://m.douyin.com/share/video/7578707034951194850", wantTikHub: 1, wantProductID: "3672003964410397034"},
 		{name: "direct product id", input: "3672003964410397034", wantShareURL: "", wantTikHub: 0, wantProductID: "3672003964410397034"},
+		{name: "labeled product id", input: "商品ID：3672003964410397034", wantShareURL: "", wantTikHub: 0, wantProductID: "3672003964410397034"},
+		{name: "douyin product link", input: "https://www.douyin.com/product/3672003964410397034", wantShareURL: "", wantTikHub: 0, wantProductID: "3672003964410397034"},
+		{name: "haohuo product link", input: "【抖音商城】https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3672003964410397034&origin_type=604 复制此链接", wantShareURL: "", wantTikHub: 0, wantProductID: "3672003964410397034"},
+		{name: "haohuo product link glued to chinese", input: "https://haohuo.jinritemai.com/views/product/item2?id=3672003964410397034复制此链接", wantShareURL: "", wantTikHub: 0, wantProductID: "3672003964410397034"},
+		{name: "share text with zero width chars", input: "\ufeff复制打开抖音\u200b https://v.douyin.com/NyBSJhXLO-0/ ", wantShareURL: "https://v.douyin.com/NyBSJhXLO-0/", wantTikHub: 1, wantProductID: "3672003964410397034"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -284,6 +309,70 @@ func TestFetchGoodsInputVariants(t *testing.T) {
 				t.Fatalf("product=%s calls=%d", goods.ProductID, fixture.justoneCalls.Load())
 			}
 		})
+	}
+}
+
+func TestExtractSKUNameUsesFirstSaleProperty(t *testing.T) {
+	sku := map[string]any{
+		"salePropertyValues": []any{
+			map[string]any{"value": map[string]any{"DisplayValueName": "300ml 展示名", "ValueName": "300ml 原始名"}},
+			map[string]any{"value": map[string]any{"ValueName": "第二属性"}},
+		},
+	}
+	if got := extractSKUName(sku); got != "300ml 展示名" {
+		t.Fatalf("extractSKUName = %q, want first property display name", got)
+	}
+	fallback := map[string]any{
+		"salePropertyValues": []any{map[string]any{"value": map[string]any{"ValueName": "300ml"}}},
+	}
+	if got := extractSKUName(fallback); got != "300ml" {
+		t.Fatalf("extractSKUName fallback = %q", got)
+	}
+}
+
+func TestFetchGoodsMapsJustOneBusinessErrorCodes(t *testing.T) {
+	cases := []struct {
+		code int
+		want error
+	}{
+		{code: 100, want: ErrDouyinAuth},
+		{code: 600, want: ErrDouyinAuth},
+		{code: 302, want: ErrDouyinRateLimit},
+		{code: 303, want: ErrDouyinQuota},
+		{code: 601, want: ErrDouyinQuota},
+		{code: 602, want: ErrDouyinQuota},
+		{code: 500, want: ErrDouyinUpstream},
+	}
+	for _, tc := range cases {
+		fixture := newDouyinTestServer(t, sampleTikHubSuccess, func() map[string]any {
+			return map[string]any{"code": tc.code, "message": "upstream detail"}
+		})
+		_, err := newTestDouyinClient(fixture).FetchGoods(context.Background(), "https://v.douyin.com/NyBSJhXLO-0/")
+		if !errors.Is(err, tc.want) || !errors.Is(err, ErrDouyinUpstream) {
+			t.Fatalf("code %d error = %v, want %v", tc.code, err, tc.want)
+		}
+	}
+}
+
+func TestFetchGoodsResolvesDouyinMallShortLinkToProductID(t *testing.T) {
+	fixture := newDouyinTestServer(t, sampleTikHubSuccess, sampleJustOneSuccess)
+	fixture.mux.HandleFunc("/1dOR2ta-VxA/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3672003964410397034&origin_type=604&origin_id=99514375927_3672003964410397034", http.StatusFound)
+	})
+	client := newTestDouyinClient(fixture)
+	shareText := "4.17 e@b.Nw 03/11 Oxs:/ 【抖音商城】https://v.douyin.com/1dOR2ta-VxA/ 香格里拉面包奶油夹心面包好吃解馋早餐网红休闲怀旧零食长按复制此条消息，打开抖音搜索，查看商品详情！:7pm"
+	goods, err := client.FetchGoods(context.Background(), shareText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixture.tikhubCalls.Load() != 0 {
+		t.Fatalf("tikhub should be skipped for mall short link, calls=%d", fixture.tikhubCalls.Load())
+	}
+	if fixture.justoneCalls.Load() != 1 || fixture.itemID.Load() != "3672003964410397034" {
+		t.Fatalf("justone calls=%d itemId=%v", fixture.justoneCalls.Load(), fixture.itemID.Load())
+	}
+	if goods.ProductID != "3672003964410397034" || goods.Title == "" || goods.SalePrice != 59 {
+		t.Fatalf("goods = %#v", goods)
 	}
 }
 

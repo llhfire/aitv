@@ -19,8 +19,8 @@ var (
 	managedImageStageOrder  = []string{"image_generate", "image_edit"}
 	managedVideoStageOrder  = []string{"video_generate", "video_edit", "lip_sync", "motion_transfer"}
 	managedAudioStageOrder  = []string{"voice_generate"}
-	managedVideoFlashModel  = "doubao-seedance-2-5-flash"
-	managedVideoSeriesModel = "doubao-seedance-2-5"
+	managedVideoFlashModel  = creativestudio.ManagedVideoFlash
+	managedVideoSeriesModel = creativestudio.ManagedVideoStandard
 )
 
 type managedModelBuilder struct {
@@ -217,6 +217,9 @@ func (s *Server) buildManagedModelConfig(ctx context.Context) (config map[string
 	if s != nil && s.store != nil {
 		if catalog, err := s.store.ListPublishedCatalogModels(ctx); err == nil {
 			for _, entry := range catalog {
+				if entry.Capability == "text" && !entry.Verified {
+					continue
+				}
 				builder.addCatalog(entry)
 			}
 		}

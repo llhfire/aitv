@@ -103,11 +103,12 @@ export default function CreativeTaskCenterPage() {
                         busy={workspace.actionBusy}
                         showKindLabel
                         onSelectJob={(jobId) => void workspace.loadDetail(jobId).catch((e) => workspace.setNotice(errorMessageOf(e)))}
-                        onRefresh={() => void workspace.loadJobs().catch((e) => workspace.setNotice(errorMessageOf(e)))}
+                        onRefresh={() => void workspace.refreshCurrent().catch((e) => workspace.setNotice(errorMessageOf(e)))}
                         onToggleHidden={() => void workspace.toggleHidden()}
                         onRecover={(jobId) => void workspace.runJobAction(jobId, "recover")}
                         onHide={(jobId) => void workspace.runJobAction(jobId, "hide")}
                         onRestore={(jobId) => void workspace.runJobAction(jobId, "restore")}
+                        onResume={(jobId, options) => void workspace.runJobAction(jobId, "resume", options)}
                     />
                 ) : (
                     <CanvasHistoryTasks />

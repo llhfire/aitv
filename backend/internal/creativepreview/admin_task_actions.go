@@ -70,12 +70,23 @@ func (s *Server) writeAdminTaskActionError(w http.ResponseWriter, err error) {
 		previewError(w, http.StatusConflict, "budget_inflight", "任务存在正在执行的上游步骤，暂无法取消，请稍后重试")
 	case errors.Is(err, errAdminTaskInvalidState):
 		previewError(w, http.StatusConflict, "invalid_task_state", "当前任务状态不支持该操作")
+	case errors.Is(err, errAdminTaskRecoveryUncertain):
+		previewError(w, http.StatusConflict, "task_uncertain", "任务存在无法确认的上游提交，不能安全续取；请先核对上游结果，或选择取消并退积分")
+	case errors.Is(err, errAdminTaskRetrySettled):
+		previewError(w, http.StatusConflict, "retry_settled", "该任务已结算，无法直接重试；请通知用户重新发起任务")
+	case errors.Is(err, errAdminTaskQueueUnavailable):
+		previewError(w, http.StatusServiceUnavailable, "task_queue_unavailable", "任务队列暂不可用，请稍后重试")
 	default:
 		writeAdminDomainError(w, err)
 	}
 }
 
-var errAdminTaskInvalidState = errors.New("admin_task_invalid_state")
+var (
+	errAdminTaskInvalidState      = errors.New("admin_task_invalid_state")
+	errAdminTaskRecoveryUncertain = errors.New("admin_task_recovery_uncertain")
+	errAdminTaskRetrySettled      = errors.New("admin_task_retry_settled")
+	errAdminTaskQueueUnavailable  = errors.New("admin_task_queue_unavailable")
+)
 
 func (s *Server) adminTaskAuditError(ctx context.Context, actorID, targetID, action, detail string) error {
 	if err := writeAdminAudit(ctx, s, actorID, targetID, action, detail); err != nil {
@@ -205,15 +216,14 @@ func (s *Server) adminOneclickTaskAction(ctx context.Context, actorID, id, actio
 		return creativestudio.ErrNotFound
 	}
 	now := time.Now().UTC()
-	auditID, err := randomHex()
-	if err != nil {
-		return err
-	}
 	detail := reason
 	if detail == "" {
 		detail = action
 	}
 	if action == "recover" {
+		if s.oneclickQueue == nil {
+			return errAdminTaskQueueUnavailable
+		}
 		var job oneclick.Job
 		if err := db.WithContext(ctx).Where("id = ?", id).Take(&job).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -221,7 +231,26 @@ func (s *Server) adminOneclickTaskAction(ctx context.Context, actorID, id, actio
 			}
 			return err
 		}
-		return errAdminTaskInvalidState
+		if job.Status != "needs_attention" {
+			return errAdminTaskInvalidState
+		}
+		if err := s.oneclickQueue.RetryKnownResults(ctx, job.Owner, job.ID); err != nil {
+			switch {
+			case errors.Is(err, oneclick.ErrNotFound):
+				return creativestudio.ErrNotFound
+			case errors.Is(err, oneclick.ErrInvalid):
+				return creativestudio.ErrInvalid
+			case errors.Is(err, oneclick.ErrConflict), errors.Is(err, oneclick.ErrSubmissionUncertain):
+				return errAdminTaskRecoveryUncertain
+			default:
+				return err
+			}
+		}
+		return s.adminTaskAuditError(ctx, actorID, job.ID, "admin_task_recover", detail)
+	}
+	auditID, err := randomHex()
+	if err != nil {
+		return err
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var job oneclick.Job
@@ -231,13 +260,18 @@ func (s *Server) adminOneclickTaskAction(ctx context.Context, actorID, id, actio
 			}
 			return err
 		}
-		if action == "cancel" {
-			if job.Status != "queued" && job.Status != "running" {
+		switch action {
+		case "cancel":
+			if job.Status != "queued" && job.Status != "running" && job.Status != "needs_attention" && job.Status != "failed" {
 				return errAdminTaskInvalidState
 			}
 			var quotes []oneclick.BudgetQuote
 			if err := tx.Where("job_id = ? AND status = ?", job.ID, "reserved").Find(&quotes).Error; err != nil {
 				return err
+			}
+			// Failed jobs can only be cancelled to settle a leftover reserved quote.
+			if job.Status == "failed" && len(quotes) == 0 {
+				return errAdminTaskInvalidState
 			}
 			type refundPlan struct {
 				quote  oneclick.BudgetQuote
@@ -253,7 +287,12 @@ func (s *Server) adminOneclickTaskAction(ctx context.Context, actorID, id, actio
 				for _, line := range lines {
 					switch line.Status {
 					case "inflight":
-						return errAdminTaskBudgetInflight
+						// Terminal jobs may be force-refunded only after the operator
+						// confirms the uncertain upstream step; active jobs stay guarded.
+						if job.Status != "needs_attention" && job.Status != "failed" {
+							return errAdminTaskBudgetInflight
+						}
+						refund += line.Price
 					case "pending", "refunded":
 						refund += line.Price
 					case "committed":
@@ -301,7 +340,7 @@ func (s *Server) adminOneclickTaskAction(ctx context.Context, actorID, id, actio
 				errorMessage = "管理员取消任务"
 			}
 			res := tx.Model(&oneclick.Job{}).
-				Where("id = ? AND status IN ?", job.ID, []string{"queued", "running"}).
+				Where("id = ? AND status = ?", job.ID, job.Status).
 				Updates(map[string]any{
 					"status": "cancelled", "error": errorMessage, "lease_token": "", "lease_until": nil, "updated_at": now,
 				})
@@ -319,24 +358,34 @@ func (s *Server) adminOneclickTaskAction(ctx context.Context, actorID, id, actio
 				ID: auditID, ActorID: actorID, TargetID: job.ID, Action: "admin_task_cancel",
 				Detail: auditDetail, CreatedAt: now,
 			}).Error
+		case "retry":
+			if job.Status != "failed" && job.Status != "cancelled" {
+				return errAdminTaskInvalidState
+			}
+			var quote oneclick.BudgetQuote
+			if err := tx.Where("job_id = ? AND owner = ? AND status = ?", job.ID, job.Owner, "reserved").Take(&quote).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return errAdminTaskRetrySettled
+				}
+				return err
+			}
+			res := tx.Model(&oneclick.Job{}).
+				Where("id = ? AND status IN ?", job.ID, []string{"failed", "cancelled"}).
+				Updates(map[string]any{
+					"status": "queued", "error": "", "lease_token": "", "lease_until": nil, "updated_at": now,
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return errAdminTaskInvalidState
+			}
+			return tx.Create(&creativestudio.Audit{
+				ID: auditID, ActorID: actorID, TargetID: job.ID, Action: "admin_task_retry",
+				Detail: detail, CreatedAt: now,
+			}).Error
+		default:
+			return creativestudio.ErrInvalid
 		}
-		if job.Status != "failed" && job.Status != "needs_attention" && job.Status != "cancelled" {
-			return errAdminTaskInvalidState
-		}
-		res := tx.Model(&oneclick.Job{}).
-			Where("id = ? AND status IN ?", job.ID, []string{"failed", "needs_attention", "cancelled"}).
-			Updates(map[string]any{
-				"status": "queued", "error": "", "lease_token": "", "lease_until": nil, "updated_at": now,
-			})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			return errAdminTaskInvalidState
-		}
-		return tx.Create(&creativestudio.Audit{
-			ID: auditID, ActorID: actorID, TargetID: job.ID, Action: "admin_task_retry",
-			Detail: detail, CreatedAt: now,
-		}).Error
 	})
 }

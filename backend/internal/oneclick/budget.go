@@ -30,6 +30,10 @@ type BudgetQuote struct {
 	ExpiresAt time.Time `gorm:"not null" json:"expiresAt"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"-"`
+
+	// Only the initial quote has the already planned, padded provider ranges.
+	// Reading a stored quote must not probe media or run the planner again.
+	EditSegments []EditHitSpan `gorm:"-" json:"-"`
 }
 
 func (BudgetQuote) TableName() string { return "creative_oneclick_budget_quotes" }
@@ -50,6 +54,9 @@ func (BudgetLine) TableName() string { return "creative_oneclick_budget_lines" }
 type BudgetService struct {
 	queue  *Queue
 	assets AssetGuard
+	// EditPlanner optionally enables hit-based edit planning. When nil the
+	// legacy whole-video (or time-sliced) edit plan is used.
+	EditPlanner EditHitPlanner
 }
 
 // Constructor and methods are deliberately unexported: no route may expose
@@ -61,7 +68,7 @@ func newBudgetService(q *Queue, assets AssetGuard) (*BudgetService, error) {
 	if err := q.db.AutoMigrate(&BudgetQuote{}, &BudgetLine{}); err != nil {
 		return nil, err
 	}
-	return &BudgetService{q, assets}, nil
+	return &BudgetService{queue: q, assets: assets}, nil
 }
 
 // NewBudgetService initializes budget tables in the isolated application DB.
@@ -80,9 +87,9 @@ func (s *BudgetService) Confirm(ctx context.Context, owner, id string) (*Job, er
 
 type plannedLine struct{ name, stage string }
 
-// plannedSteps is a conservative upper bound. Every line corresponds to a
-// named executor stage; optional voice stages depend on the submitted input.
-func plannedSteps(kind string, raw json.RawMessage) ([]plannedLine, error) {
+// plannedStepsFor maps the submitted input to named executor stages. editDuration
+// is the server-probed duration of an original video (0 when not applicable).
+func plannedStepsFor(kind string, raw json.RawMessage, editDuration float64) ([]plannedLine, error) {
 	var in struct {
 		Plan struct {
 			ProductImagePrompt string `json:"productImagePrompt"`
@@ -106,6 +113,7 @@ func plannedSteps(kind string, raw json.RawMessage) ([]plannedLine, error) {
 		PromptOverride  string        `json:"promptOverride"`
 		ProductNote     string        `json:"productNote"`
 		ExtraNote       string        `json:"extraNote"`
+		AudioRefs       []string      `json:"audioRefs"`
 		Script          DramaScript   `json:"script"`
 		Existing        DramaExisting `json:"existing"`
 		Operation       string        `json:"operation"`
@@ -169,8 +177,19 @@ func plannedSteps(kind string, raw json.RawMessage) ([]plannedLine, error) {
 			if in.AvatarRef != "" {
 				images++
 			}
-			if videos < 1 || videos > 5 || images > 4 || in.NewVoice || strings.TrimSpace(in.ProductNote+in.ExtraNote) == "" || len(in.ProductNote)+len(in.ExtraNote) > 12000 || (in.Duration != -1 && (in.Duration < 4 || in.Duration > 30)) || !validReferenceRatio(in.Ratio) {
+			if videos < 1 || videos > 5 || images > 4 || in.NewVoice || strings.TrimSpace(in.ProductNote+in.ExtraNote) == "" || len(in.ProductNote)+len(in.ExtraNote) > 12000 || (in.Duration != -1 && (in.Duration < 4 || in.Duration > maxLongVideoSec)) || !validReferenceRatio(in.Ratio) {
 				return nil, ErrInvalid
+			}
+			if isLongVideoDuration(in.Duration) {
+				segments := splitVideoSegments(in.Duration)
+				for i, duration := range segments {
+					if duration < segmentMinSec || duration > segmentMaxSec {
+						return nil, ErrInvalid
+					}
+					add(fmt.Sprintf("reference-new-%02d", i+1), "video_generate")
+				}
+				add("reference-merge", "local_compose")
+				break
 			}
 			add("reference-new", "video_generate")
 			break
@@ -178,17 +197,25 @@ func plannedSteps(kind string, raw json.RawMessage) ([]plannedLine, error) {
 		if in.ReferenceMode != "" && in.ReferenceMode != "edit" || len(in.ReferenceVideos) != 0 {
 			return nil, ErrInvalid
 		}
-		if in.ReferenceVideo == "" || (in.AvatarRef == "" && len(in.ProductRefs) == 0 && !in.NewVoice) {
+		imageCount := len(in.ProductRefs)
+		if in.AvatarRef != "" {
+			imageCount++
+		}
+		if in.ReferenceVideo == "" || imageCount > 4 || len(in.AudioRefs) > 4 || !ValidEditPrompt(in.ProductNote, in.ExtraNote) {
 			return nil, ErrInvalid
 		}
-		if in.AvatarRef != "" || len(in.ProductRefs) > 0 {
-			count := len(in.ProductRefs)
-			if in.AvatarRef != "" {
-				count++
+		if editDuration > float64(maxLongVideoSec)+editDurationEpsilon || math.IsNaN(editDuration) || math.IsInf(editDuration, 0) {
+			return nil, ErrInvalid
+		}
+		if segments := splitEditVideoSegments(int(math.Round(editDuration))); len(segments) > 1 {
+			for i, duration := range segments {
+				if duration < segmentMinSec || duration > segmentMaxSec {
+					return nil, ErrInvalid
+				}
+				add(fmt.Sprintf("reference-edit-%02d", i+1), "video_edit")
 			}
-			if count > 4 || strings.TrimSpace(in.ProductNote+in.ExtraNote) == "" || len(in.ProductNote)+1+len(in.ExtraNote) > 12000 {
-				return nil, ErrInvalid
-			}
+			add("reference-merge", "local_compose")
+		} else {
 			add("reference-edit", "video_edit")
 		}
 		if in.NewVoice {
@@ -244,6 +271,25 @@ func (s *BudgetService) quote(ctx context.Context, owner, kind string, input jso
 	if json.Unmarshal(input, &raw) != nil || raw == nil || json.Unmarshal(input, &untrusted) != nil || hasClientModelConfig(untrusted) {
 		return nil, nil, ErrInvalid
 	}
+	for field := range raw {
+		if strings.EqualFold(field, "_replicaShots") || strings.EqualFold(field, "_replicaParent") {
+			return nil, nil, ErrInvalid
+		}
+	}
+	if _, ok := raw["replicaTrial"]; ok {
+		if kind != "ad-reference" {
+			return nil, nil, ErrInvalid
+		}
+		var trialErr error
+		raw, trialErr = s.trialInput(ctx, owner, input)
+		if trialErr != nil {
+			return nil, nil, trialErr
+		}
+	} else if kind == "ad-reference" {
+		if err := defaultReplicaIntent(input, raw); err != nil {
+			return nil, nil, err
+		}
+	}
 	canonical, err := json.Marshal(raw)
 	if err != nil {
 		return nil, nil, ErrInvalid
@@ -255,36 +301,34 @@ func (s *BudgetService) quote(ctx context.Context, owner, kind string, input jso
 	if kind == "voice-only" && len(refs) != 0 {
 		return nil, nil, ErrInvalid
 	}
-	plan, err := plannedSteps(kind, canonical)
+	plan, err := resolveVideoPlan(ctx, owner, kind, canonical, s.assets, s.EditPlanner)
 	if err != nil {
 		return nil, nil, err
 	}
+	// The transaction, quote check and worker all consume the same frozen
+	// frame windows. No model re-analysis is needed after quoting.
+	if plan.Mode == "replica" {
+		raw["_replicaShots"], err = json.Marshal(plan.ReplicaShots)
+		if err != nil {
+			return nil, nil, err
+		}
+		canonical, err = json.Marshal(raw)
+		if err != nil || len(canonical) > 1<<20 {
+			return nil, nil, ErrInvalid
+		}
+	}
 	now := s.queue.now()
 	quote := BudgetQuote{ID: uuid.NewString(), Owner: owner, Kind: kind, Input: string(canonical), Status: "offered", CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(15 * time.Minute)}
-	lines := make([]BudgetLine, 0, len(plan))
+	lines := make([]BudgetLine, 0, len(plan.Lines))
 	err = s.queue.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var account creativestudio.Account
 		if err := tx.Where("id = ? AND disabled = ?", owner, false).Take(&account).Error; err != nil {
 			return ErrInvalid
 		}
-		for _, p := range plan {
-			var price creativestudio.StagePrice
-			if err := tx.Where("stage = ?", p.stage).Take(&price).Error; err != nil {
-				return ErrInvalid
-			}
-			if price.Amount < 0 || price.Amount > maxBudget || price.Version < 1 || quote.Total > maxBudget-price.Amount {
-				return ErrInvalid
-			}
-			line := BudgetLine{QuoteID: quote.ID, Name: p.name, Stage: p.stage, Price: price.Amount, PriceVersion: price.Version, Status: "pending"}
-			if p.stage != "local_compose" {
-				var model creativestudio.StageModel
-				if err := tx.Where("stage = ? AND verified = ?", p.stage, true).Take(&model).Error; err != nil || model.Version < 1 || model.Model == "" || model.Endpoint == "" || model.EncryptedKey == "" {
-					return ErrInvalid
-				}
-				line.Model, line.ModelVersion = model.Model, model.Version
-			}
-			quote.Total += price.Amount
-			lines = append(lines, line)
+		var buildErr error
+		lines, quote.Total, buildErr = buildBudgetLines(tx, kind, canonical, plan.Lines, quote.ID)
+		if buildErr != nil {
+			return buildErr
 		}
 		if err := tx.Create(&quote).Error; err != nil {
 			return err
@@ -294,12 +338,19 @@ func (s *BudgetService) quote(ctx context.Context, owner, kind string, input jso
 	if err != nil {
 		return nil, nil, err
 	}
+	if plan.Mode == "edit" {
+		quote.EditSegments = plan.EditSegments
+	}
 	return &quote, lines, nil
 }
 
 // confirm debits, creates the task and consumes the offered quote atomically.
 // Repeating the same owner's confirmation returns the original task.
 func (s *BudgetService) confirm(ctx context.Context, owner, id string) (*Job, error) {
+	return s.confirmWithLimit(ctx, owner, id, nil)
+}
+
+func (s *BudgetService) confirmWithLimit(ctx context.Context, owner, id string, limit *int64) (*Job, error) {
 	if s == nil || !identity.MatchString(owner) || !identity.MatchString(id) {
 		return nil, ErrInvalid
 	}
@@ -309,6 +360,9 @@ func (s *BudgetService) confirm(ctx context.Context, owner, id string) (*Job, er
 		if err := tx.Where("id = ? AND owner = ?", id, owner).Take(&quote).Error; err != nil {
 			return ErrNotFound
 		}
+		if err := quote.checkReplicaLimit(limit); err != nil {
+			return err
+		}
 		if quote.Status == "reserved" || quote.Status == "settled" {
 			var err error
 			job, err = (&Queue{db: tx, now: s.queue.now}).Get(ctx, owner, quote.JobID)
@@ -316,6 +370,9 @@ func (s *BudgetService) confirm(ctx context.Context, owner, id string) (*Job, er
 		}
 		if quote.Status != "offered" || !s.queue.now().Before(quote.ExpiresAt) {
 			return ErrConflict
+		}
+		if err := checkActiveJobLimit(tx, owner, ""); err != nil {
+			return err
 		}
 		var lines []BudgetLine
 		if err := tx.Where("quote_id = ?", id).Find(&lines).Error; err != nil {
@@ -333,7 +390,7 @@ func (s *BudgetService) confirm(ctx context.Context, owner, id string) (*Job, er
 				return ErrConflict
 			}
 		}
-		changed := tx.Model(&BudgetQuote{}).Where("id = ? AND owner = ? AND status = ?", id, owner, "offered").Updates(map[string]any{"status": "reserving", "updated_at": s.queue.now()})
+		changed := tx.Model(&BudgetQuote{}).Where("id = ? AND owner = ? AND status = ? AND total = ?", id, owner, "offered", quote.Total).Updates(map[string]any{"status": "reserving", "updated_at": s.queue.now()})
 		if changed.Error != nil {
 			return changed.Error
 		}

@@ -33,7 +33,7 @@ func TestCanvasProjectExportUsesSameTransactionAndReusesArchive(t *testing.T) {
 	var first *model.Resource
 	for i := 0; i < 2; i++ {
 		err = db.Transaction(func(tx *gorm.DB) error {
-			resource, err := svc.BindDomain(tx).(operations.CanvasProjectExporter).ExportCanvasProjectArchive(context.Background(), "owner", "stable-export", doc)
+			resource, err := svc.BindDomain(tx).(operations.CanvasProjectExporter).ExportCanvasProjectArchive(context.Background(), "owner", "stable-export", operations.ProjectArchive(doc))
 			if err != nil {
 				return err
 			}
@@ -81,7 +81,7 @@ func TestCanvasProjectExportUsesSameTransactionAndReusesArchive(t *testing.T) {
 	}
 	// The document's reference does not confer ownership of another user's media.
 	err = db.Transaction(func(tx *gorm.DB) error {
-		_, err := svc.BindDomain(tx).(operations.CanvasProjectExporter).ExportCanvasProjectArchive(context.Background(), "foreign", "foreign-export", doc)
+		_, err := svc.BindDomain(tx).(operations.CanvasProjectExporter).ExportCanvasProjectArchive(context.Background(), "foreign", "foreign-export", operations.ProjectArchive(doc))
 		return err
 	})
 	if err == nil {

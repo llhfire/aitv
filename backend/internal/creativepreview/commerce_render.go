@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -84,33 +83,10 @@ func findCommerceHookCandidate(project commerce.CommerceProject, id string) (com
 	return commerce.SlotAssetCandidate{}, commerce.StoryboardShot{}, false
 }
 
-func commerceEDLItemOutputDuration(item commerce.EDLItem, fallbackMs int64) int64 {
-	if fallbackMs <= 0 {
-		fallbackMs = 3000
-	}
-	if strings.EqualFold(strings.TrimSpace(item.Kind), "image_clip") {
-		if item.EndMs > 0 {
-			return item.EndMs
-		}
-		return fallbackMs
-	}
-	speed := item.Speed
-	if math.IsNaN(speed) || math.IsInf(speed, 0) || speed <= 0 {
-		speed = 1
-	}
-	if item.EndMs > item.StartMs && item.StartMs >= 0 {
-		duration := int64(math.Round(float64(item.EndMs-item.StartMs) / speed))
-		if duration > 0 {
-			return duration
-		}
-	}
-	return fallbackMs
-}
-
 // applyCommerceHookToEDL swaps the opening hook visual for a generated
 // candidate while keeping the rest of the edit decision list intact.
 func applyCommerceHookToEDL(baseEDL commerce.CommerceEDL, candidate commerce.SlotAssetCandidate, shot commerce.StoryboardShot) commerce.CommerceEDL {
-	edl := commerceCloneEDL(baseEDL)
+	edl := normalizeCommerceEDL(baseEDL, false)
 	isImage := strings.EqualFold(strings.TrimSpace(candidate.MediaKind), "image")
 	kind := "ai_clip"
 	if isImage {
@@ -129,13 +105,7 @@ func applyCommerceHookToEDL(baseEDL commerce.CommerceEDL, candidate commerce.Slo
 	}
 	if hookIndex >= 0 {
 		item := &edl.Items[hookIndex]
-		outputDuration := commerceEDLItemOutputDuration(*item, fallbackDuration)
-		item.Kind = kind
-		item.SourceResourceID = strings.TrimSpace(candidate.ResourceID)
-		item.StartMs = 0
-		item.EndMs = outputDuration
-		item.Speed = 1
-		item.Enabled = true
+		item.ReplaceVisual(kind, strings.TrimSpace(candidate.ResourceID), fallbackDuration)
 		if strings.TrimSpace(item.PipResourceID) == "" && strings.TrimSpace(shot.ProductImageResourceID) != "" {
 			item.PipResourceID = strings.TrimSpace(shot.ProductImageResourceID)
 			if strings.TrimSpace(item.PipPosition) == "" {
@@ -160,13 +130,18 @@ func applyCommerceHookToEDL(baseEDL commerce.CommerceEDL, candidate commerce.Slo
 			hookItem.PipResourceID = pipID
 			hookItem.PipPosition = "top_right"
 		}
-		edl.Items = append([]commerce.EDLItem{hookItem}, edl.Items...)
-		for index := range edl.Subtitles {
-			edl.Subtitles[index].StartMs += fallbackDuration
-			edl.Subtitles[index].EndMs += fallbackDuration
+		if edl.HasSourceSubtitles() {
+			hookItem.UseSpokenCaption()
+		} else {
+			for index := range edl.Subtitles {
+				edl.Subtitles[index].StartMs += fallbackDuration
+				edl.Subtitles[index].EndMs += fallbackDuration
+			}
 		}
+		edl.Items = append([]commerce.EDLItem{hookItem}, edl.Items...)
 	}
 	edl.UpdatedAt = time.Now().UTC()
+	edl.RebuildSubtitles()
 	return edl
 }
 
@@ -197,7 +172,7 @@ func (s *Server) commerceRender(w http.ResponseWriter, r *http.Request, owner, p
 		previewError(w, http.StatusBadRequest, "too_many_variants", "批量换钩子最多同时渲染 5 个版本")
 		return
 	}
-	baseEDL := commerceCloneEDL(project.EDL)
+	baseEDL := normalizeCommerceEDL(project.EDL, false)
 	if len(baseEDL.Items) == 0 {
 		previewError(w, http.StatusBadRequest, "edl_empty", "请先生成并确认剪辑脚本（EDL）后再渲染")
 		return
@@ -389,44 +364,26 @@ func (s *Server) renderCommerceVariant(ctx context.Context, objects taskObjectSt
 		if mediaErr != nil {
 			return nil, mediaErr
 		}
-		speed := item.Speed
-		if math.IsNaN(speed) || math.IsInf(speed, 0) || speed == 0 {
-			speed = 1
-		}
-		if speed < 0.5 || speed > 2 {
+		// Validate the submitted speed before normalizing stills to fixed holds.
+		if _, err := mediatools.NormalizeAutoEditSpeed(item.Speed); err != nil {
 			return nil, &commerceRenderError{
 				status:  http.StatusBadRequest,
 				reason:  "invalid_edl",
 				message: clipLabel + "速度仅支持 0.5–2.0 倍",
 			}
 		}
+		window := item.SourceWindow()
 		clip := mediatools.AutoEditClip{
 			Kind:        autoKind,
 			SourcePath:  sourcePath,
-			Speed:       speed,
+			Speed:       window.Rate,
 			OverlayText: strings.TrimSpace(item.OverlayText),
 		}
-		if autoKind == "image_clip" {
-			durationMs := item.EndMs
-			if durationMs <= 0 {
-				durationMs = 3000
-			}
-			clip.EndMs = durationMs
-		} else {
-			startMs := item.StartMs
-			if startMs < 0 {
-				startMs = 0
-			}
-			if item.EndMs > 0 && item.EndMs <= startMs {
-				return nil, &commerceRenderError{
-					status:  http.StatusBadRequest,
-					reason:  "invalid_edl",
-					message: clipLabel + "结束时间必须晚于开始时间",
-				}
-			}
-			clip.StartMs = startMs
-			clip.EndMs = item.EndMs
+		if window.Out > 0 && window.Out <= window.In {
+			return nil, &commerceRenderError{status: http.StatusBadRequest, reason: "invalid_edl", message: clipLabel + "结束时间必须晚于开始时间"}
 		}
+		clip.StartMs, clip.EndMs = window.In, window.Out
+		clip.SourceSubtitles = item.SourceSubtitles
 		if pipID := strings.TrimSpace(item.PipResourceID); pipID != "" {
 			pipPath, pipErr := cache.localPath(ctx, pipID, []string{"image", "video"}, clipLabel+"的画中画")
 			if pipErr != nil {
@@ -444,19 +401,9 @@ func (s *Server) renderCommerceVariant(ctx context.Context, objects taskObjectSt
 			message: "当前剪辑脚本没有可渲染的成片片段",
 		}
 	}
-	subtitles := make([]mediatools.AutoEditSubtitle, 0, len(edl.Subtitles))
-	for _, subtitle := range edl.Subtitles {
-		text := strings.TrimSpace(subtitle.Text)
-		if text == "" || subtitle.EndMs <= subtitle.StartMs {
-			continue
-		}
-		startMs := subtitle.StartMs
-		if startMs < 0 {
-			startMs = 0
-		}
-		subtitles = append(subtitles, mediatools.AutoEditSubtitle{
-			StartMs: startMs, EndMs: subtitle.EndMs, Text: text, Highlight: subtitle.Highlight,
-		})
+	subtitles := edl.Subtitles
+	if edl.HasSourceSubtitles() {
+		subtitles = nil // Reproject only after probing actual media boundaries.
 	}
 	plan := mediatools.AutoEditPlan{
 		Width: width, Height: height, FPS: fps,

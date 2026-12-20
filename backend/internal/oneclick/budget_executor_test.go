@@ -9,12 +9,17 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/creativestudio"
+	"infinite-canvas/backend/internal/protocol"
 )
 
 type frozenFixtureModels struct{}
 
 func (frozenFixtureModels) Resolve(_ context.Context, stage string) (ResolvedModel, error) {
-	return ResolvedModel{Stage: stage, Model: "fixture-model", Version: 1}, nil
+	model := ResolvedModel{Stage: stage, Model: "fixture-model", Version: 1}
+	if stage == "video_edit" {
+		model.VideoProtocol = protocol.Sub2APIVideoProtocol
+	}
+	return model, nil
 }
 
 func TestBudgetExecutorSettlementAndUnknown(t *testing.T) {

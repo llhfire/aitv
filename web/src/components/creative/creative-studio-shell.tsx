@@ -12,6 +12,7 @@ export function CreativeStudioShell({
     notice,
     onDismissNotice,
     headerActions,
+    listHref,
     stepsBar,
     left,
     right,
@@ -23,6 +24,7 @@ export function CreativeStudioShell({
     notice?: string;
     onDismissNotice?: () => void;
     headerActions?: ReactNode;
+    listHref?: string;
     stepsBar?: ReactNode;
     left: ReactNode;
     right: ReactNode;
@@ -34,6 +36,14 @@ export function CreativeStudioShell({
                 description={description}
                 actions={
                     <div className="flex flex-wrap items-center gap-2">
+                        {listHref ? (
+                            <Link
+                                to={listHref}
+                                className="inline-flex items-center rounded-lg border border-border bg-surface px-3 py-1.5 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover"
+                            >
+                                返回任务列表
+                            </Link>
+                        ) : null}
                         {headerActions}
                         <Link
                             to="/tasks"
@@ -48,7 +58,7 @@ export function CreativeStudioShell({
             <div className="mt-4 space-y-4">
                 {!loading && !serviceReady ? (
                     <Callout tone="warning" title="当前制作服务暂未就绪">
-                        运营后台尚未完成该制作流程所需的模型或阶段价格配置，暂时无法提交报价。你可以先编辑草稿或联系运营人员。
+                        制作队列可能尚未启动，或运营后台尚未完成该制作流程所需的模型与阶段价格配置，暂时无法提交报价。页面会自动重新检查；你也可以先编辑草稿、稍后刷新或联系运营人员。
                     </Callout>
                 ) : null}
 

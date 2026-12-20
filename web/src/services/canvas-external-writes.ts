@@ -1,4 +1,4 @@
-import { apiBaseURL, apiClient, http } from "@/services/api/request";
+import { apiBaseURL, apiClient, creativeWorkspaceHeaders, http } from "@/services/api/request";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { isDesktopStreamingAvailable, subscribeDesktopBootSnapshot } from "@/services/workspace-startup-state";
 
@@ -297,7 +297,7 @@ function openCanvasEventsStream(
     const desktopToken = apiClient.defaults.headers.common["X-Desktop-Token"];
     const hasDesktopToken = typeof desktopToken === "string" && desktopToken.trim().length > 0;
 
-    if (window.location.protocol === "http:" && !hasDesktopToken && typeof EventSource !== "undefined") {
+    if (window.location.protocol === "http:" && !hasDesktopToken && !creativeWorkspaceHeaders()["X-Creative-Workspace-Id"] && typeof EventSource !== "undefined") {
         const source = new EventSource(`${apiBaseURL.replace(/\/+$/u, "")}/canvas-projects/${encodeURIComponent(projectId)}/events`, { withCredentials: true });
         const handleOpen = () => options?.onConnectionChange?.(true);
         const handleError = () => {
@@ -370,6 +370,15 @@ function openCanvasEventsStream(
             Accept: "text/event-stream",
             "X-Canvas-Stream-Client": canvasStreamClientId,
         };
+        const workspaceHeaders = creativeWorkspaceHeaders();
+        if (workspaceHeaders["X-Creative-Workspace-Id"]) {
+            const target = new URL(url, window.location.href);
+            if (target.origin !== window.location.origin || !target.pathname.startsWith("/api/")) {
+                options?.onConnectionChange?.(false);
+                return;
+            }
+            Object.assign(headers, workspaceHeaders);
+        }
         if (typeof currentToken === "string" && currentToken.trim().length > 0) {
             headers["X-Desktop-Token"] = currentToken;
         }
@@ -385,7 +394,7 @@ function openCanvasEventsStream(
                 if (response.body) void response.body.cancel().catch(() => undefined);
                 return;
             }
-            if (response.status === 401 || response.status === 403) {
+            if (response.status === 401 || response.status === 403 || response.status === 409) {
                 if (response.body) void response.body.cancel().catch(() => undefined);
                 options?.onConnectionChange?.(false);
                 recordCanvasSseDisconnect(projectId, "sse_auth_rejected", response.status);

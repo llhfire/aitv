@@ -1,18 +1,21 @@
 # syntax=docker/dockerfile:1.7
 
-# Production API image: Go 1.26 server (with PostgreSQL driver compiled in
-# through cmd/server -> internal/database/pgdriver) plus the Node agent-host.
+# Production creative-saas API image:
+# - Go 1.26 creative-preview server (accounts, admin, commerce, one-click,
+#   creative tools, canvas tasks and PostgreSQL driver compiled in)
+# - Built Vite frontend served through -canvas-dist
+# - Node 24 agent-host runtime for the built-in canvas assistant
 #
 # Build from the repository root:
-#   docker build -f deploy/Dockerfile.api -t beeftv-api:latest .
+#   docker build -f deploy/Dockerfile.api -t beeftv-creative-api:latest .
 
-FROM alpine:3.22 AS protocol-package-build
+FROM oven/bun:1.4.2-alpine AS web-build
 
-RUN apk add --no-cache nodejs zip
-
-WORKDIR /src
-COPY plugin-packages ./plugin-packages
-RUN ./plugin-packages/build-packages.sh
+WORKDIR /src/web
+COPY web/package.json web/bun.lock ./
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
+COPY web ./
+RUN bun run build
 
 FROM golang:1.26-alpine AS api-build
 
@@ -36,7 +39,7 @@ ARG BUILD_TIME=unknown
 RUN --mount=type=cache,target=/root/.cache/go-build set -eu; \
     version="${BUILD_VERSION:-$(tr -d '\r\n' </src/VERSION)}"; \
     ldflags="-s -w -X infinite-canvas/backend/internal/buildinfo.Version=${version} -X infinite-canvas/backend/internal/buildinfo.Commit=${BUILD_COMMIT} -X infinite-canvas/backend/internal/buildinfo.BuildTime=${BUILD_TIME}"; \
-    CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/server ./cmd/server
+    CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/creative-preview ./cmd/creative-preview
 
 # Package the agent-host runtime without relying on host Node/Bun installations.
 FROM oven/bun:1.4.2-alpine AS agent-host-build
@@ -56,26 +59,37 @@ RUN apk add --no-cache ca-certificates tzdata wget ffmpeg fontconfig \
 
 WORKDIR /app
 ENV GIN_MODE=release \
-    CANVAS_BACKEND_ADDR=:8080 \
-    CANVAS_BACKEND_DATA_DIR=/data \
-    NODE_ENV=production
+    NODE_ENV=production \
+    CANVAS_FFMPEG_PATH=/usr/bin/ffmpeg \
+    CANVAS_FFPROBE_PATH=/usr/bin/ffprobe
 
-RUN mkdir -p /data /app /app/plugin-packages \
-    && chown -R app:app /data /app
+# Prepare the designated data root. Docker copies this marker and directory
+# layout into a fresh named volume; an existing external volume must already
+# carry the .creative-preview-only marker.
+RUN mkdir -p /app/web-dist /app/agent-host /app/run \
+        /data/canvas /data/model-keys /data/agent-host-data \
+        /data/compose-temp /data/media-import-temp \
+    && printf 'creative-preview-v1\n' > /data/.creative-preview-only \
+    && chmod 0700 /app/run /data/canvas /data/model-keys /data/agent-host-data \
+        /data/compose-temp /data/media-import-temp \
+    && chmod 0600 /data/.creative-preview-only \
+    && chown -R app:app /app /data
 
-COPY --from=api-build /out/server /usr/local/bin/infinite-canvas-backend
-COPY --from=protocol-package-build /src/plugin-packages /app/plugin-packages
-COPY --from=agent-host-build /src/agent-host /usr/local/bin/agent-host
+COPY --from=api-build /out/creative-preview /usr/local/bin/creative-preview
+COPY --from=web-build /src/web/dist /app/web-dist
+COPY --from=agent-host-build /src/agent-host /app/agent-host
+COPY deploy/creative-preview-entrypoint.sh /usr/local/bin/creative-preview-entrypoint
 
 # agent-host resolves its runtime node binary relative to its install directory.
-RUN mkdir -p /usr/local/bin/agent-host/runtime/bin \
-    && ln -s "$(command -v node)" /usr/local/bin/agent-host/runtime/bin/node \
-    && chown -R app:app /usr/local/bin/agent-host
+RUN mkdir -p /app/agent-host/runtime/bin \
+    && ln -s "$(command -v node)" /app/agent-host/runtime/bin/node \
+    && chmod 0755 /usr/local/bin/creative-preview-entrypoint \
+    && chown -R app:app /app/agent-host
 
 USER app
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=5 \
     CMD wget -qO- http://127.0.0.1:8080/api/health/ready >/dev/null || exit 1
 
-CMD ["infinite-canvas-backend"]
+ENTRYPOINT ["/usr/local/bin/creative-preview-entrypoint"]

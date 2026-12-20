@@ -70,7 +70,7 @@ export function ScriptBreakdownAndASRPanel({
     const [breakdownResult, setBreakdownResult] = useState<CreativeScriptBreakdownResult | null>(null);
     const asrBlocked = capabilities?.asrConfigured === false;
     const asrModelLabel = formatCreativeASRModelLabel(capabilities?.asrModel);
-    const visionBlocked = capabilities?.visionConfigured === false;
+    const visionBlocked = capabilities?.scriptBreakdownConfigured === false;
     const framesByResourceId = new Map((breakdownResult?.frames ?? []).map((frame) => [frame.resourceId, frame]));
 
     async function handleTranscribe() {
@@ -122,6 +122,11 @@ export function ScriptBreakdownAndASRPanel({
             {visionBlocked ? (
                 <Callout tone="warning" title="当前环境未配置视觉理解模型">
                     「AI 爆款剧本拆解」暂不可用，仍可提取文案与 SRT 字幕。
+                </Callout>
+            ) : null}
+            {!visionBlocked && capabilities?.visionConfigured === false ? (
+                <Callout tone="info" title="剧本拆解将尝试使用通用文本模型">
+                    尚未配置并验证视觉阶段；通用文本模型需要支持图片输入，才能完成画面分析。
                 </Callout>
             ) : null}
 

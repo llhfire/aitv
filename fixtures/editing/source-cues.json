@@ -1,0 +1,21 @@
+{
+  "items": [
+    {"id":"cover","sourceResourceId":"image","kind":"image_clip","endMs":1000,"enabled":true,"speed":2},
+    {"id":"a","kind":"live_clip","sourceResourceId":"A","startMs":2000,"endMs":5000,"speed":2,"enabled":true,
+      "sourceSubtitles":[
+        {"startMs":4000,"endMs":5500,"text":"后","highlight":true},
+        {"startMs":1000,"endMs":3000,"text":"前","highlight":false},
+        {"startMs":5000,"endMs":7000,"text":"边界","highlight":false}
+      ]},
+    {"id":"off","sourceResourceId":"A","kind":"live_clip","startMs":0,"endMs":700,"enabled":false,
+      "sourceSubtitles":[{"startMs":0,"endMs":700,"text":"停用","highlight":false}]},
+    {"id":"b","kind":"live_clip","sourceResourceId":"B","startMs":0,"endMs":1000,"speed":0.5,"enabled":true,
+      "sourceSubtitles":[{"startMs":0,"endMs":1000,"text":"另一段","highlight":false}]}
+  ],
+  "subtitles":[{"startMs":0,"endMs":1,"text":"过期缓存","highlight":false}],
+  "expected":[
+    {"startMs":1000,"endMs":1500,"text":"前","highlight":false},
+    {"startMs":2000,"endMs":2500,"text":"后","highlight":true},
+    {"startMs":2500,"endMs":4500,"text":"另一段","highlight":false}
+  ]
+}

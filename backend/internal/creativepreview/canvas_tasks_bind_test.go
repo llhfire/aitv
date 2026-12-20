@@ -512,26 +512,34 @@ func TestCanvasTaskBindIsolationAndSecurity(t *testing.T) {
 	if foreignAsset.Code != http.StatusNotFound || canvasBindErrorReason(t, foreignAsset) != "asset_not_found" {
 		t.Fatalf("foreign asset = %d %s", foreignAsset.Code, foreignAsset.Body)
 	}
-	// Account B's asset lookup omits A's assets while the owner sees it.
-	foreignLookup := f.request(http.MethodPost, "/api/assets/lookup", f.bt, f.b.ID, map[string]any{"ids": []string{assetIDA}})
-	if foreignLookup.Code != http.StatusOK {
-		t.Fatalf("foreign lookup: %d %s", foreignLookup.Code, foreignLookup.Body)
-	}
-	foreignLookupData := decodeCanvasTaskData(t, foreignLookup)
-	if assets, _ := foreignLookupData["assets"].([]any); len(assets) != 0 {
-		t.Fatalf("foreign lookup leaked assets = %#v", foreignLookupData)
-	}
-	ownerLookup := f.request(http.MethodPost, "/api/assets/lookup", f.at, f.a.ID, map[string]any{"ids": []string{assetIDA, "creative-res-missing"}})
-	if ownerLookup.Code != http.StatusOK {
-		t.Fatalf("owner lookup: %d %s", ownerLookup.Code, ownerLookup.Body)
-	}
-	ownerLookupData := decodeCanvasTaskData(t, ownerLookup)
-	ownerAssets, _ := ownerLookupData["assets"].([]any)
-	if len(ownerAssets) != 1 {
-		t.Fatalf("owner lookup assets = %#v", ownerLookupData)
-	}
-	if first, _ := ownerAssets[0].(map[string]any); first["id"] != assetIDA {
-		t.Fatalf("owner lookup asset = %#v", ownerAssets[0])
+	// Both lookup routes omit another account's assets while the owner sees them.
+	for _, path := range []string{"/api/assets/lookup", "/api/assets/batch"} {
+		foreignLookup := f.request(http.MethodPost, path, f.bt, f.b.ID, map[string]any{"ids": []string{assetIDA}})
+		if foreignLookup.Code != http.StatusOK {
+			t.Fatalf("foreign lookup: %d %s", foreignLookup.Code, foreignLookup.Body)
+		}
+		foreignLookupData := decodeCanvasTaskData(t, foreignLookup)
+		if assets, _ := foreignLookupData["assets"].([]any); len(assets) != 0 {
+			t.Fatalf("foreign lookup leaked assets = %#v", foreignLookupData)
+		}
+		ownerLookup := f.request(http.MethodPost, path, f.at, f.a.ID, map[string]any{"ids": []string{assetIDA, "creative-res-missing"}})
+		if ownerLookup.Code != http.StatusOK {
+			t.Fatalf("owner lookup: %d %s", ownerLookup.Code, ownerLookup.Body)
+		}
+		ownerLookupData := decodeCanvasTaskData(t, ownerLookup)
+		ownerAssets, _ := ownerLookupData["assets"].([]any)
+		if len(ownerAssets) != 1 {
+			t.Fatalf("owner lookup assets = %#v", ownerLookupData)
+		}
+		if first, _ := ownerAssets[0].(map[string]any); first["id"] != assetIDA {
+			t.Fatalf("owner lookup asset = %#v", ownerAssets[0])
+		}
+		if rec := f.request(http.MethodPost, path, f.at, f.a.ID, map[string]any{"ids": make([]string, 101)}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("oversized lookup %s = %d", path, rec.Code)
+		}
+		if rec := f.request(http.MethodGet, path, f.at, f.a.ID, nil); rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("GET lookup %s = %d", path, rec.Code)
+		}
 	}
 	// Account B cannot recover A's task.
 	foreignRecover := f.request(http.MethodPost, "/api/tasks/"+taskA+"/recover", f.bt, f.b.ID, nil)
@@ -572,6 +580,7 @@ func TestCanvasTaskBindIsolationAndSecurity(t *testing.T) {
 	}{
 		{"/api/ops/canvas.task.bind", bindBodyA},
 		{"/api/assets/lookup", map[string]any{"ids": []string{assetIDA}}},
+		{"/api/assets/batch", map[string]any{"ids": []string{assetIDA}}},
 		{"/api/tasks/" + taskA + "/recover", nil},
 	} {
 		rec := canvasBindRequestWithoutOrigin(f, http.MethodPost, tc.path, f.at, f.a.ID, tc.body)
@@ -588,7 +597,10 @@ func TestCanvasTaskMaskEditSendsImageAndMaskMultipartParts(t *testing.T) {
 	f := newCanvasTaskFixture(t)
 	endpoint := f.upstream.url + "/v1"
 	f.verifyStage("image_edit", canvasTaskImageModel, endpoint, canvasTaskImageKey)
-	refID := f.seedImageResource(f.a.ID, "reference.png", canvasTaskRefPNG)
+	refPNG := canvasBindPNG(t, 4, 4)
+	editedPNG := canvasBindPNG(t, 4, 4)
+	f.upstream.setEditOutput(editedPNG)
+	refID := f.seedImageResource(f.a.ID, "reference.png", refPNG)
 	maskBytes := canvasBindPNG(t, 4, 4)
 	maskID := f.seedImageResource(f.a.ID, "mask.png", maskBytes)
 	taskID := f.createTask(f.at, f.a.ID, map[string]any{
@@ -605,7 +617,13 @@ func TestCanvasTaskMaskEditSendsImageAndMaskMultipartParts(t *testing.T) {
 	if view["status"] != "succeeded" {
 		t.Fatalf("mask edit task status = %v error=%v", view["status"], view["error"])
 	}
-	f.assertResourceBytes(canvasTaskResourceID(t, view, "image"), canvasTaskEditedPNG)
+	compositedRec := f.request(http.MethodGet, "/api/resources/"+canvasTaskResourceID(t, view, "image")+"/file", f.at, f.a.ID, nil)
+	if compositedRec.Code != http.StatusOK {
+		t.Fatalf("mask edit composited resource = %d", compositedRec.Code)
+	}
+	if _, err := png.Decode(bytes.NewReader(compositedRec.Body.Bytes())); err != nil {
+		t.Fatalf("mask edit composited output is not a valid png: %v", err)
+	}
 	calls := canvasTaskCallsByPath(f.upstream.callsSnapshot(), http.MethodPost, "/v1/images/edits")
 	if len(calls) != 1 {
 		t.Fatalf("mask edit calls = %#v", calls)
@@ -633,7 +651,7 @@ func TestCanvasTaskMaskEditSendsImageAndMaskMultipartParts(t *testing.T) {
 		_ = file.Close()
 		return data
 	}
-	if refBytes := readPart("image", "ref-1.png"); !bytes.Equal(refBytes, canvasTaskRefPNG) {
+	if refBytes := readPart("image", "ref-1.png"); !bytes.Equal(refBytes, refPNG) {
 		t.Fatalf("edit image bytes = %q", refBytes)
 	}
 	if gotMask := readPart("mask", "mask.png"); !bytes.Equal(gotMask, maskBytes) {

@@ -11,6 +11,7 @@
         --icon-button-solid-fill: var(--foreground);
         --icon-button-solid-ink: var(--background);
         --icon-button-fg: var(--icon-button-ink);
+        color: var(--icon-button-fg);
 
         --icon-button-xs: calc(var(--spacing) * 6);
         --icon-button-sm: calc(var(--spacing) * 7);
@@ -21,12 +22,4 @@
         /* Unlike the other glyph sizes, lg stays 18px across root font sizes. */
         --icon-button-glyph-lg: 18px;
     }
-}
-
-/* Unlayered antd/dist/reset.css sets `button { color: inherit }`, which beats
-   layered `color` utilities on `<button>`. Setting `color` on `.root` unlayered
-   restores IconButton foreground ownership while letting layered
-   `[--icon-button-fg:...]` utilities and `twMerge` manage variant/state colors. */
-.root {
-    color: var(--icon-button-fg);
 }

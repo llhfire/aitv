@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Brush, Eraser, LoaderCircle, RotateCcw, Settings2, WandSparkles, X } from "lucide-react";
 
 import { ImageSettingsPanel } from "@/components/image-settings-panel";
@@ -43,6 +43,7 @@ export function CanvasImageMaskEditor({ imageDimensions, scale, config, onCancel
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [generationConfig, setGenerationConfig] = useState<AiConfig>(() => initialMaskEditConfig(config, useCreationPreferencesStore.getState().preferences.maskEditModel));
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const statusId = useId();
     const theme = canvasThemes[useActiveTheme()];
     const compatibilityError = modelCompatibilityError(generationConfig, generationConfig.model, editRequirements);
     const selectedImage = modelCapabilityConfigFor(generationConfig, generationConfig.model).image;
@@ -110,7 +111,8 @@ export function CanvasImageMaskEditor({ imageDimensions, scale, config, onCancel
         if (isSubmitting) return;
         setIsSubmitting(true);
         try {
-            await onConfirm({ prompt: nextPrompt, maskDataUrl: buildEditMask(canvas), generationConfig: { model: generationConfig.model, imageModel: generationConfig.imageModel, size: generationConfig.size, quality: generationConfig.quality, count: generationConfig.count, transparentBackground: generationConfig.transparentBackground, outputFormat: generationConfig.outputFormat, imageControls: generationConfig.imageControls } });
+            const accepted = await onConfirm({ prompt: nextPrompt, maskDataUrl: buildEditMask(canvas), generationConfig: { model: generationConfig.model, imageModel: generationConfig.imageModel, size: generationConfig.size, quality: generationConfig.quality, count: generationConfig.count, transparentBackground: generationConfig.transparentBackground, outputFormat: generationConfig.outputFormat, imageControls: generationConfig.imageControls } });
+            if (accepted === false) setError("局部修改未能提交，请检查图片和模型配置后重试");
         } catch (err) {
             setError(err instanceof Error && err.message.trim() ? err.message : "局部重绘提交失败，请重试");
         } finally { setIsSubmitting(false); }
@@ -135,7 +137,7 @@ export function CanvasImageMaskEditor({ imageDimensions, scale, config, onCancel
         <div data-canvas-live-scale data-canvas-no-zoom="true" className="absolute left-1/2 top-[calc(100%+14px)] flex w-[min(640px,92vw)] items-center gap-1.5 rounded-2xl border p-1.5 shadow-2xl backdrop-blur-xl" style={{ ...barStyle, transform: screenTransform, transformOrigin: "center top" }}>
             <div className="relative min-w-0 flex-1">
                 <input aria-label="局部重绘要求" type="text" value={prompt} placeholder="描述选中区域需要如何修改…" onChange={(event) => { setPrompt(event.target.value); setError(""); }} onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Enter") void submit(); }} className="block h-9 w-full rounded-xl border px-3 text-sm outline-none placeholder:opacity-50" style={{ background: theme.toolbar.itemHover, borderColor: theme.node.stroke, color: theme.node.text }} />
-                {error || compatibilityError || capabilityNotice ? <div role="status" className="absolute left-1 top-[calc(100%+8px)] whitespace-nowrap rounded-lg border px-2 py-1 text-xs font-medium shadow-lg" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.accent.danger }}>{error || compatibilityError || capabilityNotice}</div> : null}
+                {error || compatibilityError || capabilityNotice ? <div id={statusId} role="status" className="absolute left-1 top-[calc(100%+8px)] max-w-[min(22rem,80vw)] whitespace-normal rounded-lg border px-2 py-1 text-xs font-medium shadow-lg" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.accent.danger }}>{error || compatibilityError || capabilityNotice}</div> : null}
             </div>
             <div
                 className="w-[min(10rem,34vw)] min-w-0 shrink-0"
@@ -152,7 +154,7 @@ export function CanvasImageMaskEditor({ imageDimensions, scale, config, onCancel
                     {fixedOutputs ? <div className="text-xs" style={{ color: theme.node.muted }}>每次生成 {fixedOutputs} 张</div> : null}
                 </div> : null}
             </div>
-            <button type="button" aria-label={isSubmitting ? "正在修改" : "AI 修改"} title={isSubmitting ? "正在修改" : "AI 修改"} disabled={isSubmitting || Boolean(compatibilityError)} onClick={() => void submit()} className={`grid size-9 place-items-center rounded-xl transition hover:opacity-90 disabled:opacity-60 ${isSubmitting ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"}`} style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}>{isSubmitting ? <LoaderCircle className="size-4 animate-spin" /> : <WandSparkles className="size-4" />}</button>
+            <button type="button" aria-label={isSubmitting ? "正在修改" : "AI 修改"} aria-describedby={error || compatibilityError || capabilityNotice ? statusId : undefined} title={isSubmitting ? "正在修改" : "AI 修改"} disabled={isSubmitting} onClick={() => void submit()} className="grid size-9 place-items-center rounded-xl transition hover:opacity-90 disabled:cursor-wait disabled:opacity-60" style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}>{isSubmitting ? <LoaderCircle className="size-4 animate-spin" /> : <WandSparkles className="size-4" />}</button>
         </div>
     </div>;
 }

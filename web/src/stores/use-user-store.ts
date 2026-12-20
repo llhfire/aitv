@@ -9,7 +9,7 @@ export type LocalUser = {
     identityProvider?: string;
     identityId?: string;
     identityUsername?: string;
-    role: "admin" | "user";
+    role: "admin" | "user" | "promoter";
     status: "active" | "disabled";
     lastLoginAt?: string;
     createdAt?: string;

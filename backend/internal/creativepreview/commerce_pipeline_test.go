@@ -315,9 +315,20 @@ func TestCommerceAnalyzeRawAndSaveEDL(t *testing.T) {
 		t.Fatalf("analyze edl items = %d: %#v", len(items), edl["items"])
 	}
 	firstItem, _ := items[0].(map[string]any)
-	if firstItem["shotId"] != "shot-1" || firstItem["sourceResourceId"] != rawID || firstItem["kind"] != "live_clip" ||
+	if firstItem["shotId"] != "shot-1" || firstItem["kind"] != "ai_clip" ||
 		firstItem["enabled"] != true || firstItem["id"] == "" {
 		t.Fatalf("analyze edl first item = %#v", firstItem)
+	}
+	liveRawMatched := false
+	for _, rawItem := range items {
+		item, _ := rawItem.(map[string]any)
+		if item["kind"] == "live_clip" && item["sourceResourceId"] == rawID {
+			liveRawMatched = true
+			break
+		}
+	}
+	if !liveRawMatched {
+		t.Fatalf("analyze edl missing live item matched to raw video: %#v", items)
 	}
 	for _, key := range []string{"id", "shotId", "section", "kind", "sourceResourceId", "startMs", "endMs", "speed", "enabled", "spokenText", "overlayText", "pipResourceId", "pipPosition"} {
 		if _, ok := firstItem[key]; !ok {
@@ -369,6 +380,33 @@ func TestCommerceAnalyzeRawAndSaveEDL(t *testing.T) {
 	savedItem, _ := savedItems[0].(map[string]any)
 	if savedItem["spokenText"] != "改后口播" || savedItem["overlayText"] != "改后花字" {
 		t.Fatalf("saved edl item = %#v", savedItem)
+	}
+	// The flattened track is a cache when captions are bound to a take.
+	// Exercise the HTTP write and a fresh read from the project store.
+	item := savedEDL["items"].([]map[string]any)[0]
+	item["speed"] = 2
+	item["sourceSubtitles"] = []map[string]any{{"startMs": 200, "endMs": 900, "text": "跟随片段"}}
+	for _, enabled := range []bool{true, false, true} {
+		item["enabled"] = enabled
+		rec := f.request(http.MethodPut, "/api/commerce/projects/"+projectID+"/edl", f.at, f.a.ID, map[string]any{"edl": savedEDL})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("save source cues: %d %s", rec.Code, rec.Body)
+		}
+		project := decodeCanvasTaskData(t, f.request(http.MethodGet, "/api/commerce/projects/"+projectID, f.at, f.a.ID, nil))
+		track := project["edl"].(map[string]any)["subtitles"].([]any)
+		if !enabled {
+			if len(track) != 0 {
+				t.Fatalf("disabled captions: %v", track)
+			}
+			continue
+		}
+		if len(track) != 1 {
+			t.Fatalf("captions: %v", track)
+		}
+		cue := track[0].(map[string]any)
+		if cue["startMs"] != float64(100) || cue["endMs"] != float64(400) || cue["text"] != "跟随片段" {
+			t.Fatalf("stale output track: %v", track)
+		}
 	}
 	foreignEDL := f.request(http.MethodPut, "/api/commerce/projects/"+projectID+"/edl", f.bt, f.b.ID, map[string]any{"edl": savedEDL})
 	if foreignEDL.Code != http.StatusNotFound {

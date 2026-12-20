@@ -18,18 +18,6 @@ type HiddenJob struct {
 
 func (HiddenJob) TableName() string { return "creative_oneclick_hidden_jobs" }
 
-func (q *Queue) Hidden(ctx context.Context, owner string, limit int) ([]Job, error) {
-	if !identity.MatchString(owner) {
-		return nil, ErrInvalid
-	}
-	if limit <= 0 || limit > 100 {
-		limit = 100
-	}
-	var jobs []Job
-	err := q.db.WithContext(ctx).Where("owner = ? AND EXISTS (SELECT 1 FROM creative_oneclick_hidden_jobs h WHERE h.job_id = creative_oneclick_jobs.id AND h.owner = creative_oneclick_jobs.owner)", owner).Order("created_at DESC, id DESC").Limit(limit).Find(&jobs).Error
-	return jobs, err
-}
-
 // SetHidden only accepts terminal jobs. Work with an uncertain upstream result
 // remains visible so it can be reconciled safely.
 func (q *Queue) SetHidden(ctx context.Context, owner, id string, hidden bool) error {

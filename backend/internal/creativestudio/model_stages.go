@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 	"infinite-canvas/backend/internal/localcrypto"
 	"infinite-canvas/backend/internal/outbound"
+	"infinite-canvas/backend/internal/protocol"
 )
 
 type StageDefinition struct{ ID, Label, Kind, DefaultModel string }
@@ -25,7 +26,7 @@ var stageDefinitions = []StageDefinition{
 	{"drama_draft", "短剧初稿", "text", ""}, {"drama_review", "短剧审稿", "text", ""}, {"drama_rewrite", "短剧修订", "text", ""},
 	{"skit_draft", "小剧场创意", "text", ""}, {"skit_review", "小剧场复核", "text", ""}, {"general_text", "其他文字生成", "text", ""},
 	{"vision", "图片识别", "vision", ""}, {"image_generate", "文生图", "image", ""}, {"image_edit", "参考图编辑", "image", ""},
-	{"video_generate", "视频生成", "video", "doubao-seedance-2-5-flash"}, {"voice_generate", "语音生成", "audio", ""},
+	{"video_generate", "视频生成", "video", ManagedVideoStandard}, {"voice_generate", "语音生成", "audio", ""},
 	{"voice_transcribe", "语音转写", "audio", ""},
 	{"video_edit", "视频编辑", "video", ""}, {"lip_sync", "口型同步", "video", ""}, {"motion_transfer", "动作迁移", "video", ""},
 }
@@ -43,14 +44,16 @@ func validStage(stage string) bool {
 var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$`)
 
 type StageModel struct {
-	Stage        string `gorm:"primaryKey;size:40"`
-	Model        string `gorm:"not null;size:160"`
-	Endpoint     string `gorm:"not null;size:512"`
-	EncryptedKey string `gorm:"not null;type:text" json:"-"`
-	Version      int64  `gorm:"not null"`
-	Verified     bool   `gorm:"not null"`
-	UpdatedBy    string `gorm:"not null;size:64"`
-	UpdatedAt    time.Time
+	Stage               string `gorm:"primaryKey;size:40"`
+	Model               string `gorm:"not null;size:160"`
+	Endpoint            string `gorm:"not null;size:512"`
+	EncryptedKey        string `gorm:"not null;type:text" json:"-"`
+	Version             int64  `gorm:"not null"`
+	Verified            bool   `gorm:"not null"`
+	TaskTypeConstraints bool   `gorm:"not null;default:false" json:"-"`
+	VideoProtocol       string `gorm:"not null;size:40;default:''" json:"-"`
+	UpdatedBy           string `gorm:"not null;size:64"`
+	UpdatedAt           time.Time
 }
 
 func (StageModel) TableName() string { return "creative_stage_models" }
@@ -58,15 +61,32 @@ func (StageModel) TableName() string { return "creative_stage_models" }
 type StageSummary struct {
 	Stage, Label, Kind, DefaultModel, Model, Endpoint string
 	Version                                           int64
-	Verified, HasKey                                  bool
+	Verified, HasKey, TaskTypeConstraints             bool
+	VideoProtocol                                     string
 }
-type StageInput struct{ Stage, Model, Endpoint, Key string }
+type StageInput struct {
+	Stage, Model, Endpoint, Key string
+	TaskTypeConstraints         *bool
+	VideoProtocol               *string
+}
 type RuntimeModel struct {
-	Stage    string
-	Model    string
-	Endpoint string `json:"-"`
-	Secret   string `json:"-"`
-	Version  int64
+	Stage               string
+	Model               string
+	Endpoint            string `json:"-"`
+	Secret              string `json:"-"`
+	Version             int64
+	TaskTypeConstraints bool   `json:"-"`
+	VideoProtocol       string `json:"-"`
+}
+
+func validVideoProtocolForStage(stage, videoProtocol string) bool {
+	if videoProtocol == "" {
+		return true
+	}
+	if videoProtocol != protocol.Sub2APIVideoProtocol {
+		return false
+	}
+	return stage == "video_generate" || stage == "video_edit"
 }
 
 var ErrModelUnverified = errors.New("model_unverified")
@@ -159,6 +179,21 @@ func normalizeModelEndpoint(raw string) (string, error) {
 	u.Host = strings.ToLower(u.Host)
 	return u.String(), nil
 }
+
+// promoteSub2APIEndpoint maps only an already-validated bare site root to the
+// Sub2API generation prefix. Custom reverse-proxy paths stay untouched.
+func promoteSub2APIEndpoint(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return endpoint
+	}
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/api/v3"
+		return u.String()
+	}
+	return endpoint
+}
+
 func validSecret(secret string) bool {
 	return len(secret) > 0 && len(secret) <= 4096 && strings.TrimSpace(secret) == secret && !strings.ContainsAny(secret, "\r\n\x00")
 }
@@ -178,7 +213,7 @@ func (s *Store) ListStageModels(ctx context.Context, actor string) ([]StageSumma
 	result := make([]StageSummary, 0, len(stageDefinitions))
 	for _, d := range stageDefinitions {
 		r := by[d.ID]
-		result = append(result, StageSummary{Stage: d.ID, Label: d.Label, Kind: d.Kind, DefaultModel: d.DefaultModel, Model: r.Model, Endpoint: r.Endpoint, Version: r.Version, Verified: r.Verified, HasKey: r.EncryptedKey != ""})
+		result = append(result, StageSummary{Stage: d.ID, Label: d.Label, Kind: d.Kind, DefaultModel: d.DefaultModel, Model: r.Model, Endpoint: r.Endpoint, Version: r.Version, Verified: r.Verified, HasKey: r.EncryptedKey != "", TaskTypeConstraints: r.TaskTypeConstraints, VideoProtocol: r.VideoProtocol})
 	}
 	return result, nil
 }
@@ -187,11 +222,14 @@ func (s *Store) ListStageModels(ctx context.Context, actor string) ([]StageSumma
 // reused only for the exact same endpoint, avoiding credential forwarding to a
 // newly entered host. Audit entries never contain the key or ciphertext.
 func (s *Store) SaveStageModel(ctx context.Context, actor, keyDir string, in StageInput) error {
-	endpoint, err := normalizeModelEndpoint(in.Endpoint)
+	baseEndpoint, err := normalizeModelEndpoint(in.Endpoint)
 	if err != nil || !validStage(in.Stage) || !modelName.MatchString(in.Model) {
 		return ErrInvalid
 	}
 	if in.Key != "" && !validSecret(in.Key) {
+		return ErrInvalid
+	}
+	if in.VideoProtocol != nil && !validVideoProtocolForStage(in.Stage, *in.VideoProtocol) {
 		return ErrInvalid
 	}
 	auditID, err := randomID(16)
@@ -207,18 +245,44 @@ func (s *Store) SaveStageModel(ctx context.Context, actor, keyDir string, in Sta
 		if lookup != nil && !errors.Is(lookup, gorm.ErrRecordNotFound) {
 			return lookup
 		}
+		exists := lookup == nil
+		oldSub2API := exists && old.VideoProtocol == protocol.Sub2APIVideoProtocol && validVideoProtocolForStage(in.Stage, old.VideoProtocol)
+		sameBinding := false
+		if exists && old.Model == in.Model {
+			if oldSub2API {
+				sameBinding = promoteSub2APIEndpoint(baseEndpoint) == promoteSub2APIEndpoint(old.Endpoint)
+			} else {
+				sameBinding = baseEndpoint == old.Endpoint
+			}
+		}
+		videoProtocol := ""
+		if in.VideoProtocol != nil {
+			videoProtocol = *in.VideoProtocol
+		} else if sameBinding && validVideoProtocolForStage(in.Stage, old.VideoProtocol) {
+			videoProtocol = old.VideoProtocol
+		}
+		endpoint := baseEndpoint
+		if videoProtocol == protocol.Sub2APIVideoProtocol {
+			endpoint = promoteSub2APIEndpoint(baseEndpoint)
+		}
 		ciphertext := old.EncryptedKey
 		if in.Key != "" {
 			ciphertext, err = localcrypto.Encrypt(keyDir, in.Key)
 			if err != nil {
 				return err
 			}
-		} else if ciphertext == "" || old.Endpoint != endpoint {
+		} else if ciphertext == "" || (old.Endpoint != endpoint && !sameBinding) {
 			return ErrInvalid
 		}
-		next := StageModel{Stage: in.Stage, Model: in.Model, Endpoint: endpoint, EncryptedKey: ciphertext, Version: old.Version + 1, Verified: false, UpdatedBy: actor, UpdatedAt: s.now()}
-		if lookup == nil {
-			result := tx.Model(&StageModel{}).Where("stage = ? AND version = ?", in.Stage, old.Version).Select("model", "endpoint", "encrypted_key", "version", "verified", "updated_by", "updated_at").Updates(&next)
+		constraints := false
+		if in.TaskTypeConstraints != nil {
+			constraints = *in.TaskTypeConstraints
+		} else if sameBinding {
+			constraints = old.TaskTypeConstraints
+		}
+		next := StageModel{Stage: in.Stage, Model: in.Model, Endpoint: endpoint, EncryptedKey: ciphertext, Version: old.Version + 1, Verified: false, TaskTypeConstraints: constraints, VideoProtocol: videoProtocol, UpdatedBy: actor, UpdatedAt: s.now()}
+		if exists {
+			result := tx.Model(&StageModel{}).Where("stage = ? AND version = ?", in.Stage, old.Version).Select("model", "endpoint", "encrypted_key", "version", "verified", "task_type_constraints", "video_protocol", "updated_by", "updated_at").Updates(&next)
 			if result.Error != nil {
 				return result.Error
 			}
@@ -289,7 +353,7 @@ func (s *Store) ResolveStageModel(ctx context.Context, keyDir, stage string) (Ru
 	if err != nil {
 		return RuntimeModel{}, err
 	}
-	return RuntimeModel{Stage: row.Stage, Model: row.Model, Endpoint: row.Endpoint, Secret: secret, Version: row.Version}, nil
+	return RuntimeModel{Stage: row.Stage, Model: row.Model, Endpoint: row.Endpoint, Secret: secret, Version: row.Version, TaskTypeConstraints: row.TaskTypeConstraints, VideoProtocol: row.VideoProtocol}, nil
 }
 
 // HTTPModelVerifier uses the OpenAI-compatible model catalogue, never submits a
@@ -326,12 +390,17 @@ func fetchModelCatalog(ctx context.Context, endpoint, secret string) ([]string, 
 	}
 	loopback := allowLoopbackModels() && isLoopbackModelEndpoint(u)
 	basePath := u.Path
-	u.Path = path.Join("/", basePath, "models")
-	urls := []string{u.String()}
-	// Some OpenAI-compatible image gateways expose generation under /api/v3
-	// while their catalogue lives under /v1 on the very same origin.
+	var urls []string
+	// Gateways exposing generation under /api/v3 keep their practical model
+	// catalogue under /v1/models on the same origin. Existing generic bindings
+	// that expose /api/v3/models remain supported as a 404 fallback.
 	if basePath == "/api/v3" {
 		u.Path = "/v1/models"
+		urls = append(urls, u.String())
+		u.Path = path.Join("/", basePath, "models")
+		urls = append(urls, u.String())
+	} else {
+		u.Path = path.Join("/", basePath, "models")
 		urls = append(urls, u.String())
 	}
 	var client *http.Client

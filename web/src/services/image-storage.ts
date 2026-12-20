@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 import { LocalImageUnavailableError } from "@/lib/local-image-unavailable";
-import { readImageMeta } from "@/lib/image-utils";
+import { dataUrlToBlob, readImageMeta } from "@/lib/image-utils";
 import { IMAGE_FILES_STORE_NAME, localForageInstance } from "@/lib/localforage-storage";
 import { bumpMediaReferenceEpoch, withMediaKeyLock } from "@/lib/media-gc-epoch";
 import { isLocalRuntimeMode } from "@/lib/runtime-mode";
@@ -54,6 +54,9 @@ export async function uploadImage(input: string | Blob, onProgress?: (uploadedBy
     }
     const blob = typeof input === "string"
         ? await (async () => {
+              if (/^data:[^;,]+;base64,/i.test(input)) {
+                  return dataUrlToBlob(input);
+              }
               const inputResourceKey = ownedResourceStorageKey(undefined, input);
               if (resourceIdFromStorageKey(inputResourceKey)) {
                   const resourceBlob = await getCachedResourceBlob(inputResourceKey);

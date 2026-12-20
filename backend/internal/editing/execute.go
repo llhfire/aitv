@@ -328,7 +328,7 @@ func (r *Renderer) materialize(ctx context.Context, plan *Plan) (string, map[str
 			return "", nil, nil, fmt.Errorf("无法读取时间线引用的媒体，可能已被删除")
 		}
 		var body io.Reader = reader
-		ext := extensionForMIME(mimeType)
+		ext := ExtensionForMIME(mimeType)
 		if ext == "" {
 			var headBuf [512]byte
 			n, readErr := io.ReadFull(reader, headBuf[:])
@@ -387,14 +387,14 @@ func planSourceKinds(plan *Plan) map[string]string {
 }
 
 func materializedSourceExtension(mimeType string, head []byte, planKind string) string {
-	if ext := extensionForMIME(mimeType); ext != "" {
+	if ext := ExtensionForMIME(mimeType); ext != "" {
 		return ext
 	}
 	if ext := sniffMediaExtension(head, planKind); ext != "" {
 		return ext
 	}
 	if len(head) > 0 {
-		if ext := extensionForMIME(http.DetectContentType(head)); ext != "" {
+		if ext := ExtensionForMIME(http.DetectContentType(head)); ext != "" {
 			return ext
 		}
 	}
@@ -404,7 +404,7 @@ func materializedSourceExtension(mimeType string, head []byte, planKind string) 
 	return ".bin"
 }
 
-func extensionForMIME(raw string) string {
+func ExtensionForMIME(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
@@ -424,13 +424,21 @@ func extensionForMIME(raw string) string {
 		return ".webp"
 	case "image/gif":
 		return ".gif"
+	case "image/avif", "image/bmp", "image/tiff", "image/heic", "image/heif":
+		return "." + strings.TrimPrefix(mediaType, "image/")
+	case "video/mpeg":
+		return ".mpeg"
+	case "video/mp2t":
+		return ".ts"
+	case "video/ogg":
+		return ".ogv"
 	case "video/mp4":
 		return ".mp4"
 	case "video/quicktime":
 		return ".mov"
 	case "video/x-m4v", "video/m4v":
 		return ".m4v"
-	case "video/webm":
+	case "video/webm", "audio/webm":
 		return ".webm"
 	case "video/x-matroska", "video/matroska":
 		return ".mkv"

@@ -7,16 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"image/draw"
 	"image/jpeg"
 	"image/png"
 	localasset "infinite-canvas/backend/internal/asset"
+	"infinite-canvas/backend/internal/imagemask"
 	"infinite-canvas/backend/internal/model"
 	"strings"
 	"time"
 
-	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
 
@@ -160,33 +159,14 @@ func compositeLocalMaskResult(ctx context.Context, config *Config, source, mask 
 		return nil, err
 	}
 	result["images"] = images
-	srcBounds, maskBounds := source.Bounds(), mask.Bounds()
-	width, height := srcBounds.Dx(), srcBounds.Dy()
-	targetRect := image.Rect(0, 0, width, height)
 	for _, item := range images {
 		generated, err := localMaskImage(ctx, config, Media{DataURL: item["dataUrl"], StorageKey: item["storageKey"]})
 		if err != nil {
 			return nil, fmt.Errorf("读取局部重绘结果失败：%w", err)
 		}
-		resized := image.NewNRGBA(targetRect)
-		xdraw.CatmullRom.Scale(resized, resized.Bounds(), generated, generated.Bounds(), draw.Src, nil)
-		composited := image.NewNRGBA(targetRect)
-		draw.Draw(composited, composited.Bounds(), source, srcBounds.Min, draw.Src)
-		for y := 0; y < height; y++ {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			for x := 0; x < width; x++ {
-				_, _, _, alpha := mask.At(maskBounds.Min.X+x, maskBounds.Min.Y+y).RGBA()
-				if alpha == 65535 {
-					continue
-				}
-				a, b := composited.NRGBAAt(x, y), resized.NRGBAAt(x, y)
-				blend := func(original, edited uint8) uint8 {
-					return uint8((uint32(original)*alpha + uint32(edited)*(65535-alpha) + 32767) / 65535)
-				}
-				composited.SetNRGBA(x, y, color.NRGBA{R: blend(a.R, b.R), G: blend(a.G, b.G), B: blend(a.B, b.B), A: blend(a.A, b.A)})
-			}
+		composited, err := imagemask.Composite(ctx, source, mask, generated)
+		if err != nil {
+			return nil, err
 		}
 		dataURL, err := localMaskPNG(composited)
 		if err != nil {

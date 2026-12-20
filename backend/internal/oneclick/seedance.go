@@ -6,25 +6,165 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"infinite-canvas/backend/internal/creativestudio"
 	"infinite-canvas/backend/internal/outbound"
+	"infinite-canvas/backend/internal/protocol"
 )
 
 const maxVideoBytes int64 = 512 << 20
 
-var safeUpstreamCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+var safeUpstreamCode = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
 
-type upstreamFailure struct{ code string }
+type upstreamFailure struct {
+	code string
+	// sync reports that the provider returned a final failure synchronously
+	// without an external task identifier to reconcile later.
+	sync bool
+}
 
 func (e *upstreamFailure) Error() string { return "upstream task failed; reconciliation required" }
 func (e *upstreamFailure) Unwrap() error { return ErrSubmissionUncertain }
+
+// submissionUncertainError keeps the uncertain outcome and carries only the
+// numeric HTTP status and a fixed, server-owned diagnostic detail. Response
+// bodies, URLs, credentials and provider text are never retained.
+type submissionUncertainError struct {
+	status int
+	detail string
+}
+
+func (e *submissionUncertainError) Error() string { return "submission result uncertain" }
+func (e *submissionUncertainError) Unwrap() error { return ErrSubmissionUncertain }
+
+func safeTransportUncertain(err error) error {
+	detail := "上游连接中断"
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		detail = "上游请求超时"
+	case errors.Is(err, context.Canceled):
+		detail = "任务执行已中断"
+	case errors.As(err, &netErr) && netErr.Timeout():
+		detail = "上游请求超时"
+	}
+	return &submissionUncertainError{detail: detail}
+}
+
+// editErrorInfo counts entries in a synchronous edit "errors" field and keeps
+// only the first safe machine code. Raw provider text never escapes.
+func editErrorInfo(raw json.RawMessage) (int, string) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, ""
+	}
+	extract := func(item json.RawMessage) string {
+		var text string
+		if json.Unmarshal(item, &text) == nil {
+			return sanitizedUpstreamCode(text)
+		}
+		var obj struct {
+			Code  string `json:"code"`
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(item, &obj) == nil {
+			if code := sanitizedUpstreamCode(obj.Code); code != "" {
+				return code
+			}
+			return sanitizedUpstreamCode(obj.Error)
+		}
+		return ""
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(trimmed, &items) == nil {
+		code := ""
+		for _, item := range items {
+			if code == "" {
+				code = extract(item)
+			}
+		}
+		return len(items), code
+	}
+	return 1, extract(trimmed)
+}
+
+// definiteFailureError carries a sanitized user-facing reason while remaining
+// classifiable as a confirmed, non-billable failure.
+type definiteFailureError struct{ message string }
+
+func (e *definiteFailureError) Error() string { return e.message }
+func (e *definiteFailureError) Unwrap() error { return ErrDefiniteFailure }
+
+var (
+	upstreamURLLike       = regexp.MustCompile(`(?i)https?://\S+`)
+	upstreamSecretLike    = regexp.MustCompile(`(?i)(?:bearer\s+\S+|(?:sk|pk|ak|as)-[A-Za-z0-9_-]{6,})`)
+	upstreamRequestIDLike = regexp.MustCompile(`(?i)\b(?:req|request|trace|task)[_-]?[a-z0-9]{6,}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+)
+
+// sanitizedUpstreamMessage keeps only a short error message from a JSON error
+// response, removing URLs, credentials and request identifiers before it can
+// reach a job record or the UI.
+func sanitizedUpstreamMessage(raw []byte) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &payload) != nil {
+		return ""
+	}
+	candidate := ""
+	if errRaw, ok := payload["error"]; ok {
+		var text string
+		if json.Unmarshal(errRaw, &text) == nil {
+			candidate = strings.TrimSpace(text)
+		} else {
+			var obj struct {
+				Message string `json:"message"`
+				Code    string `json:"code"`
+			}
+			if json.Unmarshal(errRaw, &obj) == nil {
+				candidate = strings.TrimSpace(obj.Message)
+				if candidate == "" {
+					candidate = strings.TrimSpace(obj.Code)
+				}
+			}
+		}
+	}
+	if candidate == "" {
+		for _, key := range []string{"message", "msg", "detail", "error_description"} {
+			var text string
+			if rawText, ok := payload[key]; ok && json.Unmarshal(rawText, &text) == nil {
+				candidate = strings.TrimSpace(text)
+				if candidate != "" {
+					break
+				}
+			}
+		}
+	}
+	if candidate == "" {
+		return ""
+	}
+	candidate = upstreamURLLike.ReplaceAllString(candidate, "[链接]")
+	candidate = upstreamSecretLike.ReplaceAllString(candidate, "[已隐藏]")
+	candidate = upstreamRequestIDLike.ReplaceAllString(candidate, "[请求编号]")
+	candidate = strings.Join(strings.Fields(candidate), " ")
+	if len([]rune(candidate)) > 240 {
+		candidate = string([]rune(candidate)[:240]) + "…"
+	}
+	return candidate
+}
 
 func sanitizedUpstreamCode(raw string) string {
 	if !safeUpstreamCode.MatchString(raw) {
@@ -80,25 +220,32 @@ func (s *Seedance) endpoint(ctx context.Context, r StageRequest, suffix string) 
 	return target, nil
 }
 func (s *Seedance) Submit(ctx context.Context, r StageRequest) (string, error) {
+	if r.Model.Stage == "video_edit" {
+		return s.submitEdit(ctx, r)
+	}
+	return s.submitAsync(ctx, r)
+}
+
+func (s *Seedance) submitAsync(ctx context.Context, r StageRequest) (string, error) {
 	target, err := s.endpoint(ctx, r, "")
 	if err != nil {
 		return "", err
 	}
-	edit := r.Model.Stage == "video_edit"
 	var referenceInput struct {
 		ReferenceMode   string   `json:"referenceMode"`
 		ReferenceVideo  string   `json:"referenceVideo"`
 		ReferenceVideos []string `json:"referenceVideos"`
-		AvatarRef       string   `json:"avatarRef"`
-		ProductRefs     []string `json:"productRefs"`
 	}
 	_ = json.Unmarshal(r.Input, &referenceInput)
-	reference := r.Kind == "ad-reference" && referenceInput.ReferenceMode == "reference" && r.Model.Stage == "video_generate"
+	reference := r.Kind == "ad-reference" && (referenceInput.ReferenceMode == "reference" || referenceInput.ReferenceMode == "replica") && r.Model.Stage == "video_generate"
 	videoCount := len(referenceInput.ReferenceVideos)
 	if referenceInput.ReferenceVideo != "" {
 		videoCount++
 	}
-	if reference && (r.Model.Model != "doubao-seedance-2-5-flash" || videoCount < 1 || videoCount > 5 || len(r.References) < videoCount || len(r.References) > videoCount+4 || (r.Duration != -1 && (r.Duration < 4 || r.Duration > 30)) || !validReferenceRatio(r.Ratio)) {
+	if referenceInput.ReferenceMode == "replica" && (!reference || !validReplicaRefs(r) || videoCount != 1 || r.Duration < 4) {
+		return "", ErrDefiniteFailure
+	}
+	if reference && (!s.SupportsInput(r.Model.Stage, r.Model.Model, r.Input) || videoCount < 1 || videoCount > 5 || len(r.References) < videoCount || len(r.References) > videoCount+4 || (r.Duration != -1 && (r.Duration < 4 || r.Duration > 30)) || !validReferenceRatio(r.Ratio)) {
 		return "", ErrDefiniteFailure
 	}
 	if reference {
@@ -114,51 +261,36 @@ func (s *Seedance) Submit(ctx context.Context, r StageRequest) (string, error) {
 			}
 		}
 	}
-	// Only the documented Seedance 2.5 models accept the edit-specific
-	// arguments. An arbitrary operator-selected model must not silently receive
-	// a payload intended for a different upstream protocol.
-	if edit && (r.Kind != "ad-reference" || (r.Model.Model != "doubao-seedance-2-5" && r.Model.Model != "doubao-seedance-2-5-flash") || len(r.References) < 2 || len(r.References) > 5) {
+	sub2api := r.Model.VideoProtocol == protocol.Sub2APIVideoProtocol
+	if len(r.Prompt) > 12000 || len(r.References) > 9 || (!reference && len(r.Prompt) == 0) || (reference && strings.TrimSpace(r.Prompt) == "") {
 		return "", ErrDefiniteFailure
 	}
-	if edit {
-		validator, ok := s.assets.(interface {
-			ValidateEditSource(context.Context, string, string) error
-		})
-		if !ok || validator.ValidateEditSource(ctx, r.Owner, r.References[0]) != nil {
+	if !reference && !sub2api {
+		if r.Duration < 4 || r.Duration > 15 {
 			return "", ErrDefiniteFailure
 		}
-	}
-	if len(r.Prompt) > 12000 || len(r.References) > 9 || (!edit && !reference && (len(r.Prompt) == 0 || r.Duration < 4 || r.Duration > 15)) || (reference && strings.TrimSpace(r.Prompt) == "") {
-		return "", ErrDefiniteFailure
 	}
 	prompt := r.Prompt
-	if edit {
-		var input struct {
-			AvatarRef   string   `json:"avatarRef"`
-			ProductRefs []string `json:"productRefs"`
-		}
-		if json.Unmarshal(r.Input, &input) != nil {
+	firstFrame := !reference && len(r.References) == 1 && r.Kind == "marketing-studio"
+	shape := classifySub2APIVideo(r.Kind, r.Step, r.Model.Stage, r.Input, len(r.References))
+	if !shape.reference {
+		shape.videoCount = 0
+		shape.imageCount = len(r.References)
+	}
+	sub2apiOpts := protocol.Sub2APIVideoOptions{
+		Mode:          shape.mode,
+		ImageCount:    shape.imageCount,
+		VideoCount:    shape.videoCount,
+		AudioCount:    shape.audioCount,
+		Duration:      r.Duration,
+		Ratio:         r.Ratio,
+		Resolution:    r.Resolution,
+		GenerateAudio: sub2APIGenerateAudio(),
+	}
+	if sub2api {
+		if err := validateSub2APIVideoOptions(sub2apiOpts); err != nil {
 			return "", ErrDefiniteFailure
 		}
-		var instructions []string
-		for i, ref := range r.References[1:] {
-			if ref == input.AvatarRef && ref != "" {
-				instructions = append(instructions, fmt.Sprintf("将视频中的出镜人替换为参考图片%d的人物，保留原动作和表情。", i+1))
-				continue
-			}
-			found := false
-			for _, product := range input.ProductRefs {
-				if ref == product && ref != "" {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return "", ErrDefiniteFailure
-			}
-			instructions = append(instructions, fmt.Sprintf("将视频中的产品替换为参考图片%d中的产品，忠实保留其外观与包装文字。", i+1))
-		}
-		prompt = "编辑参考视频。保留原视频场景、构图、镜头运动、节奏和自然声音。" + strings.Join(instructions, "") + "\n" + prompt
 	}
 	content := []any{map[string]any{"type": "text", "text": prompt}}
 	for i, id := range r.References {
@@ -167,7 +299,7 @@ func (s *Seedance) Submit(ctx context.Context, r StageRequest) (string, error) {
 		}
 		var link string
 		var err error
-		if (edit && i == 0) || (reference && i < videoCount) {
+		if reference && i < videoCount {
 			videos, ok := s.assets.(interface {
 				ReferenceVideoURL(context.Context, string, string) (string, error)
 			})
@@ -179,33 +311,48 @@ func (s *Seedance) Submit(ctx context.Context, r StageRequest) (string, error) {
 			link, err = s.assets.ReferenceURL(ctx, r.Owner, id)
 		}
 		if err != nil || s.validate(ctx, link) != nil {
-			return "", ErrDefiniteFailure
+			return "", &definiteFailureError{message: "参考素材链接不可用或未通过安全校验，请联系运营人员检查素材存储与出站网络配置"}
 		}
-		if (edit && i == 0) || (reference && i < videoCount) {
+		if reference && i < videoCount {
 			content = append(content, map[string]any{"type": "video_url", "video_url": map[string]string{"url": link}, "role": "reference_video"})
 			continue
 		}
 		role := "reference_image"
-		if len(r.References) == 1 && r.Kind == "marketing-studio" {
+		if firstFrame {
 			role = "first_frame"
 		}
 		content = append(content, map[string]any{"type": "image_url", "image_url": map[string]string{"url": link}, "role": role})
 	}
-	data := map[string]any{"model": r.Model.Model, "content": content, "watermark": false, "duration": r.Duration, "generate_audio": true}
-	if reference {
-		data["omni_reference_task_type"] = "reference"
-		data["ratio"] = r.Ratio
-		data["resolution"] = "720p"
-	} else if edit {
-		data["duration"] = -1
-		data["ratio"] = "adaptive"
-		data["resolution"] = "720p"
-		data["omni_reference_task_type"] = "edit"
-	} else if r.Ratio != "" && r.Ratio != "adaptive" {
-		if r.Ratio != "9:16" && r.Ratio != "16:9" && r.Ratio != "1:1" {
+	data := map[string]any{"model": r.Model.Model, "content": content}
+	if sub2api {
+		if err := protocol.ApplySub2APIVideoOptions(data, sub2apiOpts); err != nil {
 			return "", ErrDefiniteFailure
 		}
-		data["ratio"] = r.Ratio
+	} else {
+		data["watermark"] = false
+		data["duration"] = r.Duration
+		data["generate_audio"] = true
+		if reference {
+			data["omni_reference_task_type"] = "reference"
+			data["ratio"] = r.Ratio
+			data["resolution"] = "720p"
+		} else if firstFrame && r.Model.TaskTypeConstraints {
+			lockAdaptiveRatio, forceAutoDuration := protocol.ResolveVideoTaskTypeConstraints("", false, true)
+			if lockAdaptiveRatio {
+				data["ratio"] = "adaptive"
+			}
+			if forceAutoDuration {
+				data["duration"] = -1
+			}
+		} else if r.Ratio != "" && r.Ratio != "adaptive" {
+			if r.Ratio != "9:16" && r.Ratio != "16:9" && r.Ratio != "1:1" {
+				return "", ErrDefiniteFailure
+			}
+			data["ratio"] = r.Ratio
+		}
+		if r.Kind == "drama-studio" && r.Model.Stage == "video_generate" && len(r.References) > 0 && r.Model.TaskTypeConstraints {
+			data["omni_reference_task_type"] = "reference"
+		}
 	}
 	body, err := json.Marshal(data)
 	if err != nil {
@@ -231,7 +378,7 @@ func (s *Seedance) Submit(ctx context.Context, r StageRequest) (string, error) {
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return "", ErrSubmissionUncertain
+		return "", &submissionUncertainError{status: response.StatusCode}
 	}
 	var result struct {
 		ID string `json:"id"`
@@ -241,6 +388,46 @@ func (s *Seedance) Submit(ctx context.Context, r StageRequest) (string, error) {
 	}
 	return result.ID, nil
 }
+
+func sub2APIRetryDelay(response *http.Response, fallback time.Duration) time.Duration {
+	if response != nil {
+		raw := strings.TrimSpace(response.Header.Get("Retry-After"))
+		if raw != "" {
+			if seconds, err := strconv.Atoi(raw); err == nil && seconds >= 0 {
+				if seconds > 300 {
+					seconds = 300
+				}
+				return time.Duration(seconds) * time.Second
+			}
+			if when, err := http.ParseTime(raw); err == nil {
+				delay := time.Until(when)
+				if delay < 0 {
+					delay = 0
+				}
+				if delay > 5*time.Minute {
+					delay = 5 * time.Minute
+				}
+				return delay
+			}
+		}
+	}
+	return fallback
+}
+
+func waitForPoll(ctx context.Context, delay time.Duration) bool {
+	if delay < 0 {
+		delay = 0
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 func (s *Seedance) Await(ctx context.Context, r StageRequest, externalID string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Minute)
 	defer cancel()
@@ -251,18 +438,56 @@ func (s *Seedance) Await(ctx context.Context, r StageRequest, externalID string)
 	if err != nil {
 		return "", ErrSubmissionUncertain
 	}
+	sub2api := r.Model.VideoProtocol == protocol.Sub2APIVideoProtocol
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-		if err != nil {
-			return "", ErrSubmissionUncertain
-		}
-		req.Header.Set("Authorization", "Bearer "+r.Model.Secret)
-		response, err := s.modelHTTP.Do(req)
-		if err != nil {
-			return "", ErrSubmissionUncertain
+		var response *http.Response
+		if sub2api {
+			retries := 0
+			for {
+				req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+				if reqErr != nil {
+					return "", ErrSubmissionUncertain
+				}
+				req.Header.Set("Authorization", "Bearer "+r.Model.Secret)
+				response, err = s.modelHTTP.Do(req)
+				if err != nil {
+					if retries >= maxSub2APIGetRetries {
+						return "", ErrSubmissionUncertain
+					}
+					retries++
+					if !waitForPoll(ctx, s.poll) {
+						return "", ErrSubmissionUncertain
+					}
+					continue
+				}
+				if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
+					delay := sub2APIRetryDelay(response, s.poll)
+					response.Body.Close()
+					if retries >= maxSub2APIGetRetries {
+						return "", ErrSubmissionUncertain
+					}
+					retries++
+					if !waitForPoll(ctx, delay) {
+						return "", ErrSubmissionUncertain
+					}
+					continue
+				}
+				break
+			}
+		} else {
+			req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+			if reqErr != nil {
+				return "", ErrSubmissionUncertain
+			}
+			req.Header.Set("Authorization", "Bearer "+r.Model.Secret)
+			response, err = s.modelHTTP.Do(req)
+			if err != nil {
+				return "", ErrSubmissionUncertain
+			}
 		}
 		var result struct {
-			Status string `json:"status"`
+			Status string          `json:"status"`
+			Errors json.RawMessage `json:"errors"`
 			Error  struct {
 				Code string `json:"code"`
 			} `json:"error"`
@@ -271,39 +496,52 @@ func (s *Seedance) Await(ctx context.Context, r StageRequest, externalID string)
 			} `json:"content"`
 		}
 		decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result)
+		statusCode := response.StatusCode
+		delay := s.poll
+		if sub2api {
+			delay = sub2APIRetryDelay(response, s.poll)
+		}
 		response.Body.Close()
-		if response.StatusCode != 200 || decodeErr != nil {
+		if statusCode != 200 || decodeErr != nil {
 			return "", ErrSubmissionUncertain
 		}
 		switch result.Status {
 		case "succeeded":
+			if r.Model.Stage == "video_edit" {
+				if count, code := editErrorInfo(result.Errors); count != 0 {
+					detail := "上游返回错误"
+					if code != "" {
+						detail += "：" + code
+					}
+					return "", &submissionUncertainError{detail: detail}
+				}
+				if strings.TrimSpace(result.Content.VideoURL) == "" {
+					return "", &submissionUncertainError{detail: "上游未返回成片地址"}
+				}
+			}
 			return s.save(ctx, r, result.Content.VideoURL)
-		case "failed", "cancelled", "canceled":
+		case "failed", "expired", "cancelled", "canceled":
 			return "", &upstreamFailure{code: sanitizedUpstreamCode(result.Error.Code)}
 		case "queued", "running", "processing", "pending":
 		default:
 			return "", ErrSubmissionUncertain
 		}
-		timer := time.NewTimer(s.poll)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !waitForPoll(ctx, delay) {
 			return "", ErrSubmissionUncertain
-		case <-timer.C:
 		}
 	}
 }
 func (s *Seedance) save(ctx context.Context, r StageRequest, raw string) (string, error) {
 	if err := s.validate(ctx, raw); err != nil {
-		return "", ErrSubmissionUncertain
+		return "", &submissionUncertainError{detail: "成片链接未通过安全校验"}
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "https" || parsed.User != nil {
-		return "", ErrSubmissionUncertain
+		return "", &submissionUncertainError{detail: "成片链接无效"}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
-		return "", ErrSubmissionUncertain
+		return "", &submissionUncertainError{detail: "成片下载请求无效"}
 	}
 	// The model service may return a short-lived CDN short link. Validate every
 	// redirect independently, while never forwarding credentials or a referrer.
@@ -319,15 +557,60 @@ func (s *Seedance) save(ctx context.Context, r StageRequest, raw string) (string
 	}
 	response, err := mediaClient.Do(req)
 	if err != nil {
-		return "", ErrSubmissionUncertain
+		detail := "成片下载连接中断"
+		if errors.Is(err, context.DeadlineExceeded) {
+			detail = "成片下载超时"
+		} else {
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				detail = "成片下载超时"
+			}
+		}
+		return "", &submissionUncertainError{detail: detail}
 	}
 	defer response.Body.Close()
-	if response.StatusCode != 200 || response.ContentLength <= 0 || response.ContentLength > maxVideoBytes {
-		return "", ErrSubmissionUncertain
+	if response.StatusCode != 200 {
+		return "", &submissionUncertainError{detail: fmt.Sprintf("成片下载失败，HTTP %d", response.StatusCode)}
 	}
-	id, err := s.assets.SaveVideo(ctx, r.Owner, r.IdempotencyKey, response.ContentLength, io.LimitReader(response.Body, response.ContentLength+1))
+	if response.ContentLength > maxVideoBytes {
+		return "", &submissionUncertainError{detail: "成片超过大小限制"}
+	}
+	size := response.ContentLength
+	body := io.Reader(response.Body)
+	var temp *os.File
+	if size <= 0 {
+		// CDN short links may be chunked and omit Content-Length. Spool to a
+		// bounded temporary file so the exact size can be saved like any other result.
+		file, createErr := os.CreateTemp("", "beef-edit-video-*.mp4")
+		if createErr != nil {
+			return "", &submissionUncertainError{detail: "成片缓存创建失败"}
+		}
+		temp = file
+		defer func() {
+			temp.Close()
+			os.Remove(temp.Name())
+		}()
+		written, copyErr := io.Copy(temp, io.LimitReader(response.Body, maxVideoBytes+1))
+		if copyErr != nil {
+			return "", &submissionUncertainError{detail: "成片下载中断"}
+		}
+		if written > maxVideoBytes {
+			return "", &submissionUncertainError{detail: "成片超过大小限制"}
+		}
+		if written < 12 {
+			return "", &submissionUncertainError{detail: "成片内容不完整"}
+		}
+		if _, seekErr := temp.Seek(0, io.SeekStart); seekErr != nil {
+			return "", &submissionUncertainError{detail: "成片缓存读取失败"}
+		}
+		size = written
+		body = temp
+	} else {
+		body = io.LimitReader(response.Body, size+1)
+	}
+	id, err := s.assets.SaveVideo(ctx, r.Owner, r.IdempotencyKey, size, body)
 	if err != nil || !identity.MatchString(id) {
-		return "", ErrSubmissionUncertain
+		return "", &submissionUncertainError{detail: "成片保存失败"}
 	}
 	return id, nil
 }
@@ -347,5 +630,8 @@ func (s *Seedance) SupportsInput(stage, name string, input json.RawMessage) bool
 	if json.Unmarshal(input, &v) != nil {
 		return false
 	}
-	return v.ReferenceMode != "reference" || (stage == "video_generate" && name == "doubao-seedance-2-5-flash")
+	if v.ReferenceMode == "replica" {
+		return validReplicaModel(stage, name)
+	}
+	return v.ReferenceMode != "reference" || stage == "video_generate" && (validReplicaModel(stage, name) || name == creativestudio.ManagedVideoFlash)
 }

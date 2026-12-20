@@ -128,6 +128,19 @@ func TestExtractKeyframesIntervalAndSceneFallback(t *testing.T) {
 	}
 }
 
+func TestExtractKeyframesPreservesSparseCuts(t *testing.T) {
+	video := synthesizeTestVideo(t, "color=black:s=320x180:r=10:d=4,drawbox=w=iw:h=ih:color=white:t=fill:enable='between(t,1,2.99)'")
+	frames, err := ExtractKeyframes(context.Background(), video, t.TempDir(), KeyframeOptions{
+		Mode: "scene", MaxFrames: 8, SceneThreshold: 0.2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(frames) != 2 || frames[0].TimeMs != 1000 || frames[1].TimeMs != 3000 {
+		t.Fatalf("expected only the two scene changes at 1 s and 3 s, got %+v", frames)
+	}
+}
+
 func TestNormalizeKeyframeOptionsClampsRanges(t *testing.T) {
 	opts, err := normalizeKeyframeOptions(KeyframeOptions{
 		Mode:            "scene",

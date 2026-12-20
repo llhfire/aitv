@@ -4,6 +4,7 @@ import {
     BarChart3,
     Building2,
     Cpu,
+    Megaphone,
     ScrollText,
     ShieldCheck,
     Tags,
@@ -28,6 +29,7 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     { to: "/admin/users", label: "用户管理", icon: Users },
     { to: "/admin/orgs", label: "企业与邀请码", icon: Building2 },
     { to: "/admin/pricing", label: "定价管理", icon: Tags },
+    { to: "/admin/promotions", label: "推广归属分配", icon: Megaphone },
     { to: "/admin/tasks", label: "任务监控", icon: Activity },
     { to: "/admin/models", label: "模型配置", icon: Cpu },
     { to: "/admin/audits", label: "审计日志", icon: ScrollText },
@@ -60,7 +62,6 @@ export function AdminConsoleShell({ isAdmin }: { isAdmin: boolean }) {
                     </span>
                     <div className="min-w-0">
                         <p className="truncate text-[var(--fs-heading)] font-semibold leading-6 text-foreground">运营管理后台</p>
-                        <p className="truncate text-[var(--fs-caption)] leading-[18px] text-muted-foreground">BeefTV 运营控制台</p>
                     </div>
                 </div>
                 <nav aria-label="运营后台主导航" className="flex min-h-0 flex-1 flex-col gap-1 px-2 py-3">

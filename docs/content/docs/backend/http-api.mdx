@@ -16,11 +16,69 @@ title: 本地 HTTP API
 
 素材详情可用 `GET /api/materials/tags/{id}` 查询标签，向同一地址提交 `add` 或 `remove` 操作；`POST /api/materials/lineage/{id}` 以已有素材标识关联新版本。相关操作仅限资源所有者，并校验工作区绑定、同源及素材类型。
 
+隔离预览中的 `POST /api/assets/batch` 和 `POST /api/assets/lookup` 接收最多 100 个素材 ID，仅返回当前账号已就绪的生成素材；请求需通过工作区绑定和同源校验。
+
+画布实时更新通过 `GET /api/canvas-projects/{id}/events` 推送，连接需要有效会话和当前工作区绑定，且只能订阅所属画布。连接中断时客户端使用定时刷新兜底。
+
+画布时间线通过 `POST /api/timeline/renders` 提交成片导出。请求包含画布 ID（`projectId`）、当前时间线草稿（`timeline`）、输出选项（`options`）和可选的 `clientOperationId`。服务端校验会话、同源、工作区及画布归属，将画布节点和草稿中直接加入的素材解析为当前账号拥有的资源，随后创建 `timeline_render` 任务。重复提交同一操作编号可取回原任务。
+
+通过 `GET /api/tasks/{id}` 查询进度，或通过 `POST /api/tasks/{id}/cancel` 取消。任务成功后，从 `resultJson` 读取 `resourceId`，使用 `GET /api/resources/{resourceId}/file?download=1` 下载 MP4。服务端需要 FFmpeg 和 ffprobe，成片保存到当前账号的素材库。
+
+创意工作台通过 `POST /api/timeline/archives` 提交原始素材包任务。使用与成片相同的会话、来源及工作区校验，请求包含 `projectId`、`timeline` 和可选的 `clientOperationId`。响应返回 `timeline_archive` 任务，`estimatedBytes` 表示去重后的原文件总大小。查询、取消和重试沿用 `/api/tasks/{id}`、`/cancel` 和 `/retry`。失败时不会提供残缺 ZIP。
+
+成功后通过 `GET /api/tasks/{id}/archive` 下载，支持 HEAD 和 Range。下载按登录会话校验任务归属，其他账号不可读取。临时 ZIP 在打包完成 30 分钟后清理，过期返回 HTTP 410。任务结果包括 `fileName`、`size`、`mediaCount` 和 `expiresAt`。服务端按资源标识从 TOS 逐个读取原文件，打包不调用模型或转码工具。
+
+内置助手和外部 MCP 的 `canvas.project.export` 支持 `format: "timeline_media"`，可选传入时间线草稿 `timeline`。省略草稿时使用指定版本的已保存时间线。创意工作台返回任务编号和下载路径，本地工作区返回素材包资源。默认格式 `project` 仍导出可编辑工程。
+
 `GET /api/creative-history/tasks?page=1&pageSize=50` 按当前账号分页返回已核验归属的画布历史任务安全摘要。历史条目仅供查看，不会重新执行；原始任务详情加密归档，原始数据也保留在只读迁移源中。可通过当前账号素材 ID 和画布 ID 将一键制作视频交接到已有画布，画布保存仍执行归属检查与并发保护。
 
 `GET /api/creative-history/tasks/{id}/detail` 读取当前账号的历史错误和日志；服务端返回经过安全过滤的内容，不返回日志载荷、密文或上游标识。无法确定归属的源日志不会关联到账号。
 
-参考广告的 `referenceMode` 可选 `edit`（编辑原片）或 `reference`（参考视频生成新片），未提供时沿用编辑原片行为。新片模式在 `referenceVideos` 中指定 1–5 个所属账号的视频素材 ID，可附最多 4 张图片素材，`duration` 是 4–30 的整数秒或 `-1`（由模型决定），`ratio` 指定新片画幅。`productNote` 描述要参考的内容和新片要求。服务端验证素材归属及视频文件，按一个视频生成步骤报价，并为模型请求生成短期素材地址；调用方不能直接指定模型或上游地址。
+参考广告的 `referenceMode` 可选 `replica`（原片复刻）、`edit`（编辑原片）或 `reference`（参考视频生成新片），未提供时沿用编辑原片行为。新片模式在 `referenceVideos` 中指定 1–5 个所属账号的视频素材 ID，可附最多 4 张图片素材，`duration` 是 4–180 的整数秒或 `-1`（由模型决定），`ratio` 指定新片画幅。`productNote` 描述要参考的内容和新片要求。服务端验证素材归属及视频文件，按一个视频生成步骤报价，并为模型请求生成短期素材地址；调用方不能直接指定模型或上游地址。新片时长超过 30 秒时按每段不超过 15 秒均分为整秒分段（最多 12 段，如 31 秒分为 11/10/10），报价与执行步骤为 `reference-new-01..NN`（`video_generate`）加 `reference-merge`（`local_compose`）；单段新片仍为单个 `reference-new` 步骤。
+
+**原片复刻（C 方案）**
+
+在 `ad-reference` 的报价输入中传入 `referenceMode: "replica"`、一条 `referenceVideo` 和只有一张商品图的 `productRefs`，可用 `productNote`、`extraNote` 指定替换及保留范围。首次整片报价省略或留空 `productNote` 时，服务端会补上按新图替换主推商品包装的默认要求，保留用户补充限制。分析、报价和执行共用这份要求，试制和已有报价继续沿用原指令。补全后两栏合计不超过 10000 个 UTF-8 字节，商品图不超过 16 MiB。原片为 4 至 180 秒。保留原声和画幅，不接受额外配音、遮罩和客户端自定时间线。
+
+当整片新报价顶层返回 `supportsReplicaLimit: true`，且用户明确填写本次上限时，可以调用 `POST /api/oneclick/jobs/quotes/{id}/confirm-limited`，正文仅含非负整数 `maxCredits`。服务端在预留积分的事务内再次核对报价。零上限只允许零报价，超限返回 409，格式错误或试制返回 400。未获授权或报价超过上限时只展示报价，手动确认仍使用原 `/confirm`。提交结果未知时只核对原报价，禁止自动改走手动确认接口或创建新报价。
+
+报价与详情顶层的 `replicaShots` 按每秒 30 帧记录原片的半开区间 `[startFrame,endFrame)`。服务端在首次报价时锁定计划，确认、恢复和返工均使用同一版本。每个生成镜头有从 1 起算的 `index`。最多 12 个生成镜头。按已验证的后台阶段及其单次价格报价，`seconds` 表示送模秒数。
+
+| kind | 执行方式 |
+| --- | --- |
+| `pass` | 保留原片，不创建此段的生成步骤。 |
+| `still` | 最多 3 帧的短切，或通过全段静止检测的镜头。只生成并复核同场景图，由服务端按原时长保持。 |
+| `video` | 参考生成须全部同场景图合格，试制的编辑模式直接使用原镜头和商品图。每次 4 至 30 秒，过短时静止补尾，回填仅使用有效帧。 |
+
+`vision` 负责原片分析、镜头观察及参考图和视频复核。`general_text` 根据逐镜观察提炼约束，`image_edit` 编辑原片底图，`video_generate` 使用标准版参考视频能力，`local_compose` 按原时间线合成。生成淘汰或复核无法确认时，任务保留候选和 `reference-review-NN` 记录，停止正式合成。复核拒绝重复判定字段、多候选和明确截断的回答。后续批次失败会阻断通过，保留本次已验证批次的脱敏问题。明显字幕位移有程序检测，字幕字形、商品细节和口型仍依赖抽帧复核，不能据此断定逐帧同步。
+
+新建复刻可选 `replicaEnhanced: true`。报价时分析可见人物的口播证据。目标商品与清晰说话人同帧出现且有唇形变化证据时，动态镜头优先使用标准版视频编辑，按报价制作两张同场景关键帧并复核。证据不足时保留视频参考。参考生成按有效长度选择 2 张关键帧，超过 6 秒选择 3 张。每镜独立观察和提炼约束，额外图片按顺序使用 `-k02`、`-k03` 后缀。所有生成的关键帧均需复核。增强模式默认尝试分离居中的白字黑边字幕。竖屏视频宽度至少 480 像素且未检出黑边字幕时，也会检查整镜连续出现的浅投影小白字，仅在至少三句符合基线稳定和字形切换条件时分离。文字识别仅供核对，回填使用原字形与原时序。不能可靠识别的画面可能保留原字幕，复杂纹理仍需人工确认。
+
+从已有复刻任务试制时，报价输入只传 `referenceMode` 和 `replicaTrial`。来源由当前账号的 `sourceJobId` 或 `sourceQuoteId` 二选一指定。后者只允许未过期、未确认且已冻结镜头范围的整片复刻报价。试制另行报价，确认时只预留试制费用，不会确认原单。`replicaTrial` 还需包含 1 至 3 个互不重复的动态镜头 `shots`，每项包含原镜头 `index`、`mode`、`keyframes`、局部要求 `note` 和独立字幕开关 `captions`。参考生成使用 `reference` 和 2 或 3 张，直接视频编辑使用 `edit` 和 0 张。原片、商品图与镜头范围取自原任务，试制仅以当前镜头要求和可见包装为依据。试制计划按原片顺序重新编号，用 `sourceIndex` 标出原编号。其他区间保留原片。试制任务不能再作为试制来源。
+
+增强复刻对 4 至 12 秒的短片按每秒约 4 帧抽样，最多 48 帧。每个连续镜头分别推算商品入画与离画时刻，未采到的镜头保留原片。抽样边界是估计值。增强复刻会在常规切点之外检测较弱的画面变化，仅补入远离片段边缘和相邻变化的独立切点，以免把连续晃动拆成多个短镜头。
+
+增强动态镜头在有效时间内抽取原片关键帧，以持握或相对位置标记各件展示商品。交叉与遮挡后沿用同一编号，切镜后重新计数。`product_tracks` 历史记录给出原片时间、编号和所在区域。跟踪以关键帧为限。用户指定的内袋也可独立跟踪。商品图用于核对目标外观，容器开合、接触和出料方向以原片为准。图片和视频的全景对照与原分辨率商品局部对照都须通过。全景核对构图、人物、口型和字幕，局部按商品编号检查商标、印刷和颜色。商品图在对照栏中被缩小时，额外提供一张共用的高分辨率参考图（长边不超过 1600 像素）。遇到触边商品会补看完整画面。缺少目标证据时保留待核状态。人工确认图片不豁免视频检查。
+
+原始视频仍用 `resourceId` 表示，成功回填后另有 `captionedResourceId`，复核和合成使用回填版。视频复核失败仍保留两版供核对。
+
+详情的 `replicaAssets` 提供同场景图和视频的 `step`、`resourceId`、`versions`。失败后可用 `POST /api/oneclick/jobs/:id/resume` 提交 `{maxCredits}` 补跑缺失步骤。局部重做另传 `replicaStep` 与 `expectedResourceId`，采用历史版本时再传 `version`。当前候选缺失时仅可用空的 `expectedResourceId` 选择同镜头历史版本。分别使用服务端的 `resume.total`、`redoTotal`、`restoreTotal` 确认本次费用，包含下游缺失步骤。金额或当前素材变化会拒绝请求。更换图会使依赖该图的动态视频重新生成。取回已提交结果仍走 `/recover`。
+
+用户逐张核对并明确接受全部参考图后，可在补跑请求中同时传 `approvedImages` 与 `maxCredits`。前者按生成镜头编号和镜内关键帧顺序列出所有当前图片的素材 ID，包含定帧，跳过保留原片的段落。服务端校验归属、镜头、版本和可用状态，将 `image_approved` 写入该任务历史。此操作不能同时更换版本或重做镜头，已结算积分与本次补跑之和不能超过首次报价。人工确认仅对该版本的参考图生效，重新出图仍需复核，视频始终独立复核。
+
+编辑原片模式要求 `referenceVideo`（所属账号的 1 个视频素材）、明确编辑指令（`productNote` 与 `extraNote` 合并后非空），可选 `avatarRef`/`productRefs`（合计最多 4 张参考图片）与 `audioRefs`（最多 4 段参考音频）；`newVoice` 等旧配音步骤仅在显式提供时继续计价。服务端会探测原视频真实时长、画幅比例与每段参考音频真实时长：原片需为 4–180 秒且比例属于 16:9、9:16、1:1、4:3、3:4、21:9；命中片段编辑支持非整秒原片，送模片段按整秒扩展，超出原片的片尾补帧仅用作模型上下文；参考图片单张不超过 20 MiB（PNG/JPEG/WebP），参考音频单段不超过 10 MiB 且合计不超过 15 秒。编辑仅支持已绑定 `video_protocol=sub2api` 且模型为 Seedance 2.5 系列的 `video_edit` 阶段。
+
+首次报价会先用已配置并验证的 `vision` 阶段视觉模型（OpenAI 兼容 `chat/completions`）对原片约每秒抽帧识别命中编辑目标的时间范围，命中区间按整秒向上取整，并在本地用 FFmpeg 检测镜头切换点（每秒 30 帧的帧号）后一并缓存到 `creative_edit_hit_plans`（`spans` 与 `shot_cuts`）；未命中任何目标画面时报价直接失败并返回「原视频中未识别到符合编辑需求的目标画面」。命中片段不足 4 秒时会向相邻片段扩展，重叠或相邻命中会合并。切分以画面镜头为依据：命中区间内的真实镜头切点作为分段边界，一镜到底的连续镜头保持完整（最多 30 秒，即编辑模型单次输入上限），单个连续镜头超过 30 秒时均分为不超过 30 秒的整秒段；多个短镜头片段会按切点合并为 4–30 秒的有效段，无法按镜头切点合法分组时回退为均衡整秒切分，最多 12 段（超过时回退为命中总范围均衡切分）。整秒原片整片命中且只需一段时保持单个 `reference-edit` 步骤；否则报价与执行步骤为 `reference-edit-01..NN`（`video_edit`）加 `reference-merge`（`local_compose`），相邻输入整秒范围可重叠，送模前将窗口外首尾替换为本段首尾定帧、内部间隙填黑、非命中音频静音，输出以互不重叠的帧区间贴回原片，保留未命中画面和原片音轨，总时长对齐到原片最近一帧。每段独立计费，已完成段在重试或补跑时不重复扣费；显式 `newVoice` 时再追加 `reference-script` / `reference-voice` / `reference-lipsync`。
+
+可选 `editMask` 为所属账号的全长黑白遮罩视频 ID。白色区域允许替换，黑色区域保留原片。可同时提供 `editCorrection` 校正视频 ID。两者均需与原片在每秒 30 帧的时间线上等长并对齐，仅用于服务端局部合成，不作为生成模型参考素材。未提供遮罩时仅保护未命中时段，命中画面由模型编辑。
+
+合并前由 `vision` 对照片段内保留范围的首尾帧和中间抽帧，逐段检查构图、可见口型、字幕、商品与非目标区域。历史记录中的 `reference-review-NN` 使用段内相对时间。发现问题且提供了校正视频时，只取其遮罩内的画面再审一次。未通过或无法完成复核时，保留生成片段并停止合成，不自动重发视频生成。视觉抽查不验证音轨，合成时独立从原片取声，原始 AAC 直接复用。
+
+复核失败后，若仅剩 0 积分的 `reference-merge`，可向同一任务的 `POST /api/oneclick/jobs/:id/resume` 同时提交新的 `editMask` 和 `editCorrection` 素材 ID。服务器核验归属、时长、任务阶段及费用，保留原报价和已完成的生成步骤，直接在遮罩内使用新校正画面，逐段复核通过后合成。空请求体按常规补跑规则处理。
+
+编辑原片首次创建报价时，`POST /api/oneclick/jobs/quotes` 在 `quote`、`lines` 旁返回可选的 `editSegments` 数组。每项 `{ startSec, endSec }` 是经过短镜头扩展与分组后实际送去编辑的原片秒数区间，包含起点、不含终点。每批最多同时编辑 3 段。读取已有报价不重新分析素材，也不返回这个临时字段。
+
+编辑步骤通过同源异步任务接口 `POST /contents/generations/tasks` 提交：`model`、`omni_reference_task_type=edit`、`duration=-1`、`ratio=adaptive`、`resolution=720p`、`content` 数组（文本项；唯一原视频 `video_url` `reference_video`，可选 `image_url` `reference_image` / `audio_url` `reference_audio`）以及服务端派生的 `Idempotency-Key`。提交后保存上游任务 ID 作为步骤外部标识，轮询 `GET /contents/generations/tasks/{id}`，仅当 `status=succeeded`、`errors` 为空且 `content.video_url` 非空时下载并保存成片（支持分块传输的成片响应）；`failed`/`expired`/`cancelled` 按上游失败记录安全错误码，`queued`/`running` 继续轮询，网络异常、5xx 或响应异常进入结果待核对并保留预算预留，HTTP 4xx（408、429 除外）作为可退款明确失败并保留洗敏后的上游拒绝原因。恢复时按已有上游任务 ID 继续轮询而不重复提交付费请求；任务错误只显示服务端安全分类、安全状态码或错误码，不保存或展示上游正文、URL 与密钥。同一原视频最多成功编辑一次，需要继续修改应重新生成或另选原片。
 
 两种参考广告模式均向已配置的视频模型发送临时 TOS 地址。素材引用查询覆盖当前画布、已记录的画布历史和项目素材关联；达到查询上限或遇到无法解析的文档时返回错误，不将部分结果当作完整结果。运营只读数据页限制管理员访问。
 
@@ -42,6 +100,218 @@ Seedream 单次任务的实际输出数可以多于提交时的画布目标数�
 后不会被后台恢复重新创建；原节点已删除或已关联新任务时也不会覆盖它。
 
 Wails 和浏览器开发模式共用同一套 `127.0.0.1` HTTP 合同。路由由 `backend/internal/handler/api.go` 统一注册，权威 OpenAPI 文件为 `backend/internal/handler/openapi.yaml`。
+
+## 创意工作台完整 HTTP API 合同（账号 / 工具箱 / 达人带货 / 运营后台）
+
+独立创意工作台（`backend/cmd/creative-preview/` 与 `backend/internal/creativepreview/`、`backend/internal/creativestudio/`）在本地单用户桌面合同之外提供多账号与运营后台接口，响应统一使用 `{ code, data, msg, reason }` 信封：成功时 `code = 0`、`data` 为业务数据；失败时 HTTP 状态码与业务 `code` 均为真实失败，`reason` 为机器可读原因（如 `unauthenticated`、`forbidden`、`invalid_params`、`not_found`、`conflict`、`workspace_session_changed`、`origin_forbidden`、`rate_limited`），`msg` 为脱敏后的可读说明，不回显内部地址、密钥或上游请求号。数据表结构见 [后端数据库](/docs/backend/backend-database)。
+
+### 同源、租户隔离与鉴权边界
+
+- **健康探针**：`GET /api/health/live` 返回 `{ status: "ok" }`；`GET /api/health/ready` 额外携带 `checks.database` 并 ping 数据库，就绪返回 `200`，数据库不可用返回 `503`（`data.status = "unhealthy"`）。两者无需登录、不校验 `Host`，供容器编排探活使用。
+
+- **会话 Cookie**：登录或注册成功后签发 `creative_session` Cookie（`HttpOnly`、`SameSite=Strict`，HTTPS 来源下带 `Secure`，有效期 12 小时 / `MaxAge=43200`），服务端仅保存令牌哈希。
+- **工作区绑定**：除公开注册配置、登录/登出、静态资源与文件流读取外，绝大多数创意接口要求请求头 `X-Creative-Workspace-Id` 等于当前登录账号 ID，否则返回 HTTP `409 workspace_session_changed`。所有读路径仅返回当前账号（owner）所有数据，写路径使用归属校验与乐观版本控制。
+- **写请求同源校验**：`POST` / `PUT` / `DELETE` 等写请求必须携带与站点一致的 `Origin`，且拒绝 `Sec-Fetch-Site: cross-site`，否则返回 HTTP `403 origin_forbidden`。
+- **身份伪造防护**：创意工作台不信任浏览器传入的 `Authorization` 或 `X-Beeftv-*` 身份头，账号身份只从会话 Cookie 解析；跨站读取、未知路由在进入本地画布路由前被拒绝。
+- **请求体约束**：管理后台 JSON 请求体上限 1 MiB，拒绝未知字段与尾随 JSON（非 JSON `Content-Type` 返回 `415 unsupported_media_type`，格式错误返回 `400 invalid_json` / `invalid_input`）；画布任务请求体上限 16 MiB；工具箱请求体上限 1 MiB。
+- **运营后台鉴权**：`/api/admin/*` 在通用校验之外要求当前账号 `role = "admin"`，否则返回 HTTP `403 forbidden`；无会话返回 `401 unauthenticated`。旧 `/api/creative-operations/*` 仍保留管理员鉴权与工作区绑定；前端 `/operations` 路由已重定向至 `/admin`。
+
+### 公开认证与注册
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/auth/config` | 返回 `{ registrationMode, defaultBonusCredits, enterpriseApplicationEnabled, loginMethods }`，注册模式为 `invite_only`（默认）、`open` 或 `admin_only`；`loginMethods` 当前仅 `password = true`，`phoneSms` 与 `wechat` 为 `false`（客户端据此展示不可用占位，不伪造入口）；无需登录 |
+| `POST /api/auth/enterprise-applications` | 公开提交企业入驻申请，请求 `{ companyName, contactName, contactPhone, contactEmail, note }`；无需登录，校验来源与限流；成功返回 `{ id, companyName, status, createdAt }`（`status = pending`）；`409 org_name_taken`（公司已有企业空间）、`409 application_exists`（已有待审核申请）、`400 invalid_input` |
+| `POST /form/enterprise-application` | 无脚本回退表单（`application/x-www-form-urlencoded` + CSRF Cookie），提交规则与 JSON 接口一致，完成后重定向回登录页并带提示 |
+| `POST /api/auth/register` | 请求 `{ accountType, username, password, inviteCode, companyName, displayName }`；`accountType` 为 `personal` 或 `enterprise`（企业账号需 `companyName`）。成功后设置 `creative_session` Cookie 并返回 `{ userId, id, username, accountType, role, credits, orgId? }` |
+| `POST /creative-auth/login` | 请求 `{ username, secret }`；成功后设置会话 Cookie 并返回 `{ user }`；失败 `401 invalid_credentials`，按来源 IP 限流 `429 rate_limited` |
+| `GET /creative-auth/me` | 返回当前登录账号 `{ user }`；未登录 `401 unauthenticated` |
+| `POST /creative-auth/logout` | 同源写请求；吊销当前会话并清除 Cookie，返回 `{ ok: true }` |
+| 旧兼容接口 | `GET /creative-admin/accounts`、`POST /creative-admin/accounts`、`POST /creative-admin/credits` 仍以管理员鉴权保留 |
+
+注册接口对来源 IP 按滑动窗口限流（10 分钟 30 次，超限 `429 rate_limited`），且仅信任回环或私网反向代理传来的 `X-Forwarded-For`。注册失败映射：`403 registration_closed`（注册未开放）、`400 invite_code_invalid`（邀请码无效/过期/用尽）、`409 org_name_taken`（公司名归一化后重复）、`409 username_taken`（用户名占用）、`409 org_seat_limit`（企业席位已满）、`400 invalid_input`、`409 conflict`、`500 registration_failed`；成功注册会按组织席位上限建立组织成员关系，并在注册赠送积分或邀请码赠送积分大于 0 时写入 `creative_ledger` 流水。
+
+### 创意工作区基础接口
+
+- `GET /api/workspace/bootstrap`：返回当前登录账号身份、工作区信息、托管模型目录 `logicalModels` 与能力开关（`contractVersion: 1`、`profile: "web"`、`creativePreview: true`）。
+- `POST /api/workspace/logout`：同源且校验工作区绑定后清除 `creative_session` 并返回 `{ ok: true }`。
+- 素材库：`GET /api/resources?page=N` 每页最多 60 项并返回 `hasNext`；`GET /api/resources/:id`、`GET /api/resources/:id/thumbnail`、`GET /api/resources/:id/file`（原生媒体元素可直接读取，仍按会话归属校验）；`GET/POST /api/materials/tags/:id` 查询或增删标签；`GET/POST /api/materials/lineage/:id` 查询素材版本引用链或关联新版本作为版本记录。
+- 画布任务：`POST /api/tasks`（创建，支持 `clientOperationId` 幂等）、`GET /api/tasks`（分页列表）、`GET /api/tasks/by-operation/:operationId`、`GET /api/tasks/:id`、`GET /api/tasks/:id/logs`、`GET /api/tasks/:id/text-deltas`、`GET /api/tasks/:id/text-events`（SSE，支持按事件自增 `id` 与 `Last-Event-ID` / `?after=` 续传）、`POST /api/tasks/:id/cancel`、`POST /api/tasks/:id/retry`、`POST /api/tasks/:id/recover`。重启后带 `external_task_id` 的未完成任务可恢复查取而不重复提交上游。
+- 只读历史与归档：`GET /api/creative-history/tasks?page=&pageSize=` 分页返回当前账号历史任务安全摘要；`GET /api/creative-history/tasks/:id/detail` 返回经过安全过滤的原始错误与日志（加密明细，不返回日志载荷或密文）；`GET /api/creative-legacy` 返回旧作品投影。
+- 画布与助手：`/api/canvas-projects/*`、`/api/canvas-folders/*`、`/api/ops/canvas.document.commit`、`/api/ops/canvas.document.patch`、`/api/ops/canvas.task.bind` 以及白名单内的 `/api/assistant/*`、`/api/ops/*` 路由，均先通过会话、工作区绑定与同源校验；未开放给创意预览的付费直连、本机脚本等操作返回 `403 creative_preview_generation_disabled`。
+- 积分流水：`GET /api/credits/ledger?page=&pageSize=` 仅返回当前会话账号自己的流水（`page` 默认 1，`pageSize` 默认 20、上限 100），结果 `{ entries, total, page, pageSize, balance }`，每条含 `id`、`delta`、`balanceAfter`、`reason`、`createdAt`；不接受目标账号参数，非 `GET`/`HEAD` 返回 `405 method_not_allowed`。
+
+### 推广员工作台（`/api/promoter/*`）
+
+仅 `role = "promoter"` 的已启用账号可访问，身份只取会话 Cookie；非推广员返回 `403 forbidden`，仅支持 `GET` / `HEAD`（其他方法 `405 method_not_allowed`），不提供跨推广员的查询参数。
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/promoter/assignments` | 返回当前推广员被分配的商品 `{ assignments, total }`；每项含 `id`、`promoterUserId`、`productId`、`productTitle`、`shortTitle`、`category`、`shopName`、`coverUrl`、`salePrice`、`note`、`assignedBy` 及当前推广员自己的关联 `relatedProjectCount`、`relatedVideoCount`（按本人 `commerce_projects` 的 `product_id` 与 `outputs` 统计） |
+| `GET /api/promoter/stats` | 返回 `{ assignedProductCount, relatedProjectCount, relatedVideoCount, leadCount, orderCount, gmvFen, attributionStatus }`；电商线索/成交归因尚未接入，`leadCount`、`orderCount`、`gmvFen` 当前为 0 且 `attributionStatus = "pending_integration"` |
+
+### 一键创作（`/api/oneclick/jobs*`）
+
+所有一键任务走「报价 → 确认 → 队列执行」流程，禁止跳过报价直接提交：
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/oneclick/jobs/capabilities` | 返回 `{ available: { kind: boolean } }`，kinds 为 `marketing-studio`、`drama-studio`、`ad-skit`、`ad-reference`、`voice-only` |
+| `POST /api/oneclick/jobs/quotes` | 请求 `{ kind, input }`，生成分步报价（`creative_oneclick_budget_quotes` / `lines`），返回报价与明细；同一账号同一输入键幂等 |
+| `GET /api/oneclick/jobs/quotes/:id` | 查询当前账号的报价 `{ quote, lines }` |
+| `POST /api/oneclick/jobs/quotes/:id/confirm` | 确认报价、预留积分并创建任务，返回 `{ job }`；重复确认返回同一任务。直接 `POST /api/oneclick/jobs` 返回 `409` 要求先确认报价；同一账号 `queued`/`running` 任务数达到上限时返回 `429` 与 `Retry-After: 30`，不扣积分也不创建任务（默认上限 5，可用环境变量 `CREATIVE_MAX_ACTIVE_ONECLICK_JOBS` 配置 1–100；无效值回退默认值） |
+| `GET /api/oneclick/jobs`、`GET /api/oneclick/jobs/hidden` | 返回当前账号任务列表或已隐藏的终态任务。支持查询参数 `kind`、`status`（`queued` / `running` / `completed` / `failed` / `needs_attention`）、`q`（按服务端写入的标题/摘要模糊搜索，转义 `%` 与 `_`）、`archived`、`page`、`pageSize`（默认 12、上限 100）。带分页参数时返回 `{ jobs, total, page, pageSize, hasNext }`，未传参数保持前 100 条 `{ jobs }` 兼容行为；任务项 `JobView` 附带 `title`、`summary`、`mode`、`durationSec`、`ratio`、`creditTotal`（已提交步骤实际占用积分）与 `coverResourceId`，不返回原始 `input` |
+| `GET /api/oneclick/jobs/:id`、`GET /api/oneclick/jobs/:id/history` | 查询任务详情与追加式历史事件。详情返回 `job`（`JobView`）、`result`、`inputSummary`（可安全展示的文字参数摘要，不含素材 ID 与密钥）以及 `resume`（仅 `failed` 的 `ad-reference` 任务计算：`available`、`total`、待补跑 `lines`）；历史接口返回 `{ events, steps }`；跨账号返回 `404` |
+| `POST /api/oneclick/jobs/:id/recover` | 仅恢复可核对上游任务标识的步骤（`RetryKnownResults`），返回 `202 { status: "queued" }`；结果不确定时拒绝 |
+| `POST /api/oneclick/jobs/:id/resume` | 仅对明确失败（`failed`）且所有计划步骤均为 `ready` 或 `failed` 的 `ad-reference` 任务补跑未完成步骤：服务端重算计划，跳过已完成分段，只对缺失步骤重新报价并预留积分（新报价与账本 `budget-retry-debit:<quoteID>`），删除失败步骤后把同一任务重新入队，返回 `202 { job }`。需要同源校验与可用的阶段模型/价格；已有 `reserved` 报价或存在提交结果未知的步骤返回 `409`，账号活跃任务达到上限返回 `429` 与 `Retry-After: 30`（不预留积分），积分不足返回 `402`，条件变化/参数校验失败返回 `400`，服务不可用返回 `503` |
+| `POST /api/oneclick/jobs/:id/hide`、`POST /api/oneclick/jobs/:id/restore` | 隐藏/恢复当前账号的终态任务列表显示（`{ hidden: boolean }`）；不删除结果、历史或积分记录；运行中或待核任务不可隐藏（`409`） |
+
+### 创作工具箱（`/api/creative-tools/*`）
+
+需登录与工作区绑定；写请求校验 `Origin`；媒体处理任务全局并发上限 2，超限返回 `429 tool_busy`。`GET /api/creative-tools/capabilities` 返回 `{ ffmpeg, asrConfigured, asrModel, asrSource, visionConfigured, scriptBreakdownConfigured }`。`visionConfigured` 只表示视觉阶段已配置且通过目录验证。`scriptBreakdownConfigured` 表示剧本拆解可找到视觉或备用通用文本模型，实际拆解仍要求模型支持图片输入。
+
+| 端点 | 请求与结果 |
+| --- | --- |
+| `POST /api/creative-tools/keyframes` | 请求 `{ resourceId, mode, maxFrames, threshold, intervalSeconds }`；`mode` 为 `scene`（默认）或 `interval`。返回 `{ source: { width, height, durationMs }, frames: [{ index, resourceId, url, storageKey, width, height, bytes }] }` |
+| `POST /api/creative-tools/reframe` | 请求 `{ resourceId, ratio, fit }`；`ratio` ∈ `9:16` / `16:9` / `1:1` / `3:4` / `4:3`；`fit` ∈ `pad_blur` / `crop`（默认） / `pad_black`。返回 `{ resourceId, url, storageKey, width, height, durationMs, bytes }` |
+| `POST /api/creative-tools/transcribe` | 请求 `{ resourceId, language }`；优先使用阶段绑定 `voice_transcribe` 模型，回退环境配置。返回 `{ text, language, durationSeconds, srt, segments }` |
+| `POST /api/creative-tools/reference-prompt` | 请求 `{ referenceVideo, productRefs, productNote, extraNote }`，原片和最多 4 张参考图须属于当前账号，两栏合并后非空且不超过 12000 字节。依次使用已验证的 `vision` 和 `general_text` 分析画面并生成建议。返回 `{ productNote, extraNote }`，不创建报价或视频任务。 |
+| `POST /api/creative-tools/script-breakdown` | 请求 `{ resourceId, style, maxFrames }`（最多 12 帧，默认 6）；优先视觉阶段模型，回退通用文本。返回 `{ title, summary, hook, characters, scenes, transcript, frames }` |
+
+错误原因：`404 resource_not_found`（素材不存在或无权访问）、`400 invalid_media`（媒体类型不符）、`408 request_cancelled`（取消或超时）、`503 tool_unavailable`（FFmpeg 工具不可用）、`503 asr_not_configured` / `vision_not_configured`（模型未配置）、`400 invalid_params`、`429 tool_busy`。
+
+### 达人带货（`/api/commerce/*`，18 个端点）
+
+需登录、工作区绑定与写请求同源校验；项目按 owner 隔离，所有成功操作返回项目 DTO（或列表/能力对象）。能力探测 `GET /api/commerce/capabilities` 返回 `{ tikhubConfigured, justoneConfigured, asrConfigured, asrModel, ffmpeg, visionConfigured, videoModelConfigured, imageModelConfigured }`。这里的 `visionConfigured` 只检查视觉阶段，通用文本模型不能替代参考广告原片编辑所需的视觉阶段。
+
+| 序号 | 方法与路径 | 请求 / 说明 |
+| --- | --- | --- |
+| 1 | `GET /api/commerce/capabilities` | 外部集成、ASR、FFmpeg 与模型能力探测 |
+| 2 | `GET /api/commerce/projects` | 当前账号项目列表 `{ projects }` |
+| 3 | `POST /api/commerce/projects` | `{ title }`，标题不超过 200 字 |
+| 4 | `GET /api/commerce/projects/:id` | 项目 DTO |
+| 5 | `PUT /api/commerce/projects/:id` | 局部更新字段白名单：`title`、`status`、`shareText`、`goods`、`productId`、`feishuUrl`、`briefText`、`profile`、`scriptPlan`、`selectedVersionId`、`storyboard`、`rawVideoIds`、`edl`；显式 `null` 清空 |
+| 6 | `DELETE /api/commerce/projects/:id` | 返回 `{ deleted: true }` |
+| 7 | `POST /api/commerce/projects/:id/parse-goods` | 接收 `{ shareText }`，优先读取 24 小时商品缓存，未命中时按下方规则查询。解析成功后尝试导入商品图片，并将分享文案、商品 ID、详情和已导入的图片资源 ID 保存到项目。重新打开直接读取项目记录，不受查询缓存过期影响 |
+| 8 | `POST /api/commerce/projects/:id/fetch-feishu` | `{ url }`；抓取公开飞书文档正文写入 `briefText`；错误 `400 invalid_feishu_url`、`422 feishu_auth_required`、`502 feishu_fetch_failed`、`504 feishu_fetch_timeout` |
+| 9 | `POST /api/commerce/projects/:id/generate-plan` | `{ extraRequirements }`；AI 生成 `briefDigest` 商品 Brief 提炼、文档摘要 `summary`、一段式口播稿 `oralScript`、5 条发布文案 `publishCopies`、必带/可选话题 `topics`、拍摄准备与合规提示，以及 3 套自适应差异化方向脚本（美妆护肤默认机制/养肤/遮瑕，其他类目按商品属性生成）；每套脚本含 `oralScript`、`shots`（段落 `section`、槽位类型 `slotType`、`aiStyle`/`aiPrompt`、证书位置 `certificateNote`）、时间轴槽位 `videoSlots` 与 AI 元素植入 `aiInsertions`；项目需已有商品信息，或已保存非空 `briefText`、`profile.productName`、`profile.coreSellingPoints` 中任一项。资料缺失时返回 `400 goods_required`，仅提供补充要求无效，文本模型未配置 `503 model_not_configured`，超时 `504 plan_generation_timeout`，失败 `502 plan_generation_failed` |
+| 10 | `POST /api/commerce/projects/:id/select-version` | `{ versionId }`；选定脚本版本并生成分镜；不存在 `404 version_not_found` |
+| 11 | `PUT /api/commerce/projects/:id/storyboard` | `{ storyboard: []StoryboardShot }`；保存分镜（四段式镜头、槽位类型、AI 钩子建议、候选素材与选中素材） |
+| 12 | `POST /api/commerce/projects/:id/suggest-hooks` | `{ shotId }`；生成 AI 风格化钩子候选；无分镜 `400 storyboard_missing`，镜头不存在 `404 shot_not_found`，超时 `504 hook_generation_timeout`，失败 `502 hook_generation_failed` |
+| 13 | `POST /api/commerce/projects/:id/generate-slot` | `{ shotId, style, label, mediaKind, prompt, durationSec }`；`mediaKind` 仅支持 `image` / `video`；提交槽位生成任务并记录候选状态 |
+| 14 | `POST /api/commerce/projects/:id/sync-slots` | `{}`；同步未完成槽位任务状态与产出资源到分镜候选 |
+| 15 | `POST /api/commerce/projects/:id/analyze-raw` | `{ rawVideoIds }`；对最多 20 条当前账号视频素材执行 VAD 去气口与 ASR 对齐，生成 EDL 并保存；无分镜 `400 storyboard_missing`，素材不存在 `404 resource_not_found`（带具体序号），非视频 `400 invalid_media`，对齐失败 `502 alignment_failed` |
+| 16 | `PUT /api/commerce/projects/:id/edl` | `{ edl }`；保存剪辑决策表（`aspectRatio`、`targetFps`、`removedSegments`、`items`、`subtitles`） |
+| 17 | `POST /api/commerce/projects/:id/render` | `{ hookCandidateIds, variantLabel }`；一键或批量换钩子成片，最多同时 5 个钩子变体（超限 `400 too_many_variants`）；EDL 为空 `400 edl_empty`，钩子不存在 `400 hook_candidate_not_found`，钩子未生成完成 `400 hook_candidate_not_ready`。渲染成功后成片记录追加到项目 `outputs` |
+| 18 | `POST` / `DELETE /api/commerce/projects/:id/share` | 生成或撤销项目只读分享令牌并返回项目 DTO（含 `shareToken`）；写操作保持登录、工作区绑定与同源校验 |
+
+**抖音商品查询规则**
+
+- 商品 ID、商品链接、能从跳转地址提取商品 ID 的商城短链只需配置 JustOneAPI（`justoneConfigured`）。短链可包含在分享文案中。
+- 仅视频、笔记及明确跳转到这两类内容的短链需要额外配置 TikHub（`tikhubConfigured`），先读取挂车商品 ID，再查 JustOneAPI。
+- 无法识别输入返回 `400 invalid_share_text`。识别出短链但无法确定跳转目标时返回 `400 goods_resolve_failed`，请重新分享或输入商品 ID。视频未挂载商品返回 `404 goods_not_found`。
+- 缺少所需凭据返回 `503 external_config_missing`。其他失败包括 `408 request_cancelled`、`429 goods_rate_limited`、`503 goods_auth_failed`、`503 goods_quota_exhausted`、`502 goods_fetch_failed` 和 `504 goods_fetch_timeout`。详情查询超时后应先核对调用记录，避免重复计费。
+
+项目不存在或不属于当前账号统一返回 `404 not_found`；参数无效 `400 invalid_params`；存储失败 `500 commerce_store_failed`。
+
+只读分享：`GET /api/commerce/share/:token` 无需登录，按有效分享令牌返回脱敏后的公开方案 DTO（令牌无效或已撤销 `404 share_not_found`）；`GET /s/commerce/:token` 返回独立只读分享页，静态资源 `/commerce-share.js` 与 `/commerce-share.css` 由后端直接提供（禁用缓存与 `nosniff`/`no-referrer` 响应头）。
+
+### 独立运营管理后台（`/api/admin/*`）
+
+除特别说明外均要求有效管理员会话、`X-Creative-Workspace-Id` 绑定与写请求同源校验；分页参数为 `page`（默认 1）与 `pageSize`（默认 20，上限 200），非法分页返回 `400 invalid_input`。
+
+#### 用户管理（8 个）
+
+| 方法与路径 | 请求 / 说明 |
+| --- | --- |
+| `GET /api/admin/users` | 查询 `query`、`role`（`user` / `promoter` / `admin`）、`accountType`、`status`、`orgId`、`page`、`pageSize`；返回 `{ users, total, page }` |
+| `POST /api/admin/users` | `{ username, password, role, accountType, displayName, companyName, orgId, initialCredits }`；`role` 支持 `user` / `promoter` / `admin`；创建个人/企业账号并可选记录初始积分流水，返回账号项（同时附带 `account` 字段） |
+| `GET /api/admin/users/:id` | 返回 `{ account, organizations, activeSessionCount, recentLedger }` |
+| `POST /api/admin/users/:id/status` | `{ disabled, reason }`；禁用/解禁账号并记录原因；禁用后会话失效 |
+| `POST /api/admin/users/:id/reset-password` | `{ password }`；重置密码、标记下次登录须改密并吊销全部既有会话，返回 `{ reset: true }` |
+| `POST /api/admin/users/:id/kick` | `{}`；吊销该账号全部会话，返回 `{ kicked: <会话数> }` |
+| `POST /api/admin/users/:id/credits` | `{ delta, reason, operationId }`；人工调账，`operationId` 为幂等键，返回更新后的账号项 |
+| `POST /api/admin/users/:id/role` | `{ role }`；设置账号平台角色（`user` / `promoter` / `admin`），不允许修改当前管理员自己的角色；角色下次请求立即生效，返回 `{ account, user }` |
+
+#### 企业与邀请码及注册策略（11 个）
+
+| 方法与路径 | 请求 / 说明 |
+| --- | --- |
+| `GET /api/admin/orgs` | 查询 `query`、`status`、`page`、`pageSize`；返回 `{ orgs, total, page }` |
+| `PUT /api/admin/orgs/:id` | `{ name?, status?, seatLimit?, discountBps?, concurrencyLimit?, contactName? }`；返回更新后的组织（含 `memberCount`、`ownerUsername`） |
+| `POST /api/admin/orgs/:id/credits` | `{ delta, reason, operationId }`；组织共享积分池调账，返回组织 |
+| `GET /api/admin/orgs/:id/members` | 返回 `{ members }` |
+| `POST /api/admin/orgs/:id/members` | `{ userId, orgRole, monthlyQuota? }`；`orgRole` 为 `org_owner` / `org_manager` / `org_member`；席位上限受 `seatLimit` 约束 |
+| `PUT /api/admin/orgs/:id/members/:userId` | `{ orgRole?, monthlyQuota?, status? }`；返回成员项 |
+| `GET /api/admin/invites` | 分页返回 `{ invites, total, page }` |
+| `POST /api/admin/invites` | `{ kind, orgId?, maxUses?, count?, bonusCredits?, expiresInDays?, note? }`；`kind` 为 `any` / `personal` / `enterprise` / `org_member`，`count` 批量生成 1–50 个；返回 `{ invites }` |
+| `POST /api/admin/invites/:code/status` | `{ disabled }`；启用/停用邀请码，返回邀请码项 |
+| `GET /api/admin/settings/registration` | 返回 `{ mode, defaultBonusCredits, defaultOrgSeatLimit, creditYuanRate }` |
+| `PUT /api/admin/settings/registration` | 同字段保存注册策略；`mode` 为 `invite_only` / `open` / `admin_only`，`creditYuanRate` 范围 1–100000 |
+
+#### 企业入驻申请与推广归属（5 个）
+
+| 方法与路径 | 请求 / 说明 |
+| --- | --- |
+| `GET /api/admin/enterprise-applications` | 查询 `status`（`pending` / `approved` / `rejected`）、`query`、`page`、`pageSize`；返回 `{ applications, total, page }` |
+| `POST /api/admin/enterprise-applications/:id/review` | `{ decision, note }`；`decision` 为 `approve` 或 `reject`，仅处理 `pending` 申请（否则 `409`）。通过时事务内创建 `active` 企业组织与该组织的 `org_member` 邀请码（`maxUses = seatLimit`），返回 `{ application, organization?, inviteCode? }`；审核写审计日志 `enterprise_application_review` |
+| `GET /api/admin/promotions/assignments` | 查询 `promoterUserId`、`query`、`page`、`pageSize`；返回 `{ assignments, total, page }`，项内含推广员名称 `promoterName` |
+| `POST /api/admin/promotions/assignments` | `{ promoterUserId, productId, productTitle, shortTitle?, category?, shopName?, coverUrl?, salePrice?, note? }`；仅可分配给已启用的 `promoter` 账号，`(promoterUserId, productId)` 唯一；重复 `409`，返回 `{ assignment }` |
+| `DELETE /api/admin/promotions/assignments/:id` | 解除推广归属并写审计 `promotion_unassign`，返回 `{ deleted: true }` |
+
+#### 多场景定价（2 个）
+
+| 方法与路径 | 请求 / 说明 |
+| --- | --- |
+| `GET /api/admin/pricing` | 返回 `{ scenarios, creditYuanRate }`，场景项含 `scenarioKey`、`category`、`label`、`stageRef`、`credits`、`costFen`、`billingUnit`、`enabled`、`version`、`grossMarginPct`、`updatedAt` |
+| `PUT /api/admin/pricing/scenario` | `{ scenarioKey, credits, costFen, billingUnit, enabled }`；`billingUnit` 为 `per_call` / `per_sec` / `per_min`；返回更新后的场景价格（含毛利率） |
+
+内置场景按四类组织：`canvas`（画布文字生成、图片理解、文生图、修图、视频生成、配音、本地合成）、`oneclick`（四大一键工坊）、`toolbox`（抽帧、改比例、字幕转写、剧本拆解）、`commerce`（选品解析、脚本策划、AI 钩子、口播对齐、成片渲染）。
+
+#### 三源任务监控与干预
+
+- `GET /api/admin/tasks`：查询 `status` ∈ `todo` / `active` / `needs_attention` / `all` / `queued` / `running` / `succeeded` / `failed` / `cancelled`（默认 `all`；`todo` 表示排队、运行或待核对），`source` ∈ `all` / `canvas` / `oneclick` / `commerce`（默认 `all`），`query`（最多 120 字），`page`，`pageSize`。返回 `{ summary: { queued, running, timedOut, failedToday, totalActive, needsAttention, attentionReservedCredits, attentionInflightCredits }, tasks, total, page }`；任务项含 `source`、`kind`、`stage`、`status`（`needs_attention` 单独表示结果待核对，不再归并为 `failed`）、`progress`、`userId`、`username`、`orgName`、`model`、`externalId`、`error`（过滤后的安全文本，最多 500 字）、`durationSec`、`timedOut`（进行中且超过 300 秒）、`canRecover`、`canCancel`、`canRetry`、`reservedCredits` / `committedCredits` / `refundableCredits` / `inflightCredits`（仅一键创作任务仍持有预留报价时非零，分别表示预留总额、已结算消耗、可直接退回、待核对步骤占用）、`createdAt`、`updatedAt`。
+- `POST /api/admin/tasks/:source/:id/:action`：`source` 为 `canvas` / `commerce` / `oneclick`，`action` 为 `recover` / `cancel` / `retry`，请求体 `{ reason? }`（最多 200 字），返回更新后的任务项。动作合法性：`canvas` / `commerce` 的 `recover` 仅限带上游任务标识的失败视频任务，`retry` 仅限失败或已取消任务，`cancel` 仅限排队或运行中任务；`oneclick` 的 `recover` 仅限 `needs_attention` 任务，复用队列的已知结果恢复校验（仅当每个步骤的上游提交都已持久化记录时重新排队，否则返回 `409 task_uncertain`，不会重复提交上游）；`oneclick` 的 `cancel` 支持排队、运行中、`needs_attention` 及仍持有预留报价的失败任务，`needs_attention` / 失败任务由管理员确认后可一并退回待核对占用，已结算（`committed`）阶段不退回，执行中的活动任务若存在上游步骤返回 `409 budget_inflight`；`oneclick` 的 `retry` 仅限仍持有预留报价的失败或已取消任务（`needs_attention` 不能直接重试，已结算任务返回 `409 retry_settled`），否则返回 `409 invalid_task_state`。取消会退还未消耗积分并写入唯一退款流水；状态冲突返回 `409 invalid_task_state`；队列未挂载返回 `503 task_queue_unavailable`。任务干预写入审计日志（`admin_task_recover` / `admin_task_cancel` / `admin_task_retry`，取消详情含实际退款积分）。
+
+#### 数据分析与 CSV 导出
+
+- `GET /api/admin/analytics?range=today|7d|30d`：返回 `{ range, kpi, dailyTrend, failureReasons, scenarioBreakdown, modelBreakdown, topConsumers }`。`kpi` 含 `totalUsers`、`newUsers`、`activeUsers`、`totalOrgs`、`activeOrgs`、`totalTasks`、`succeededTasks`、`failedTasks`、`successRatePct`、`avgDurationSec`、`creditsRecharged`、`creditsConsumed`、`estimatedRevenueFen`、`estimatedCostFen`、`grossMarginPct`；`dailyTrend` 按日返回新增用户、任务总数/成功/失败与积分消耗；`failureReasons`、`scenarioBreakdown`、`modelBreakdown` 与 `topConsumers` 分别给出失败原因计数、场景/模型分布与消费排行。
+- `GET /api/admin/analytics/export?range=today|7d|30d`：返回 `Content-Type: text/csv; charset=utf-8` 的 CSV 附件（带 UTF-8 BOM，`Content-Disposition: attachment; filename="beeftv-analytics-<range>-<YYYYMMDD>.csv"`），包含 KPI 指标行与每日趋势表；该端点不要求 `X-Creative-Workspace-Id`，但仍要求管理员会话。
+
+#### 三层模型配置中心（9 个）
+
+| 方法与路径 | 请求 / 说明 |
+| --- | --- |
+| `GET /api/admin/models-center` | 返回 `{ channels, catalog, stages, external }`。渠道项含 `id`、`name`、`protocol`、`baseUrl`、`keyPreview`、`hasKey`、`maxConcurrency`、`timeoutSec`、`enabled`、`updatedAt`；目录项含 `channelId`、`channelName`、`modelId`、`displayName`、`capability`、`enabled`、`sortOrder`、`costFen`、`priceMultiplierBps`、`creditsHint`、`tags`、`verified`；阶段项含 `stage`、`label`、`kind`、`model`、`endpoint`、`verified`、`hasKey`、`version`、`videoProtocol`（未声明为 `null`）；外部集成项含 `provider`、`label`、`defaultEndpoint`、`endpoint`、`hasKey`、`source`（`db` / `env` / `none`）。密钥只返回 `keyPreview` 或 `hasKey`，不回传明文与密文 |
+| `POST /api/admin/models-center/channels` | `{ id?, name, protocol, baseUrl, apiKey?, maxConcurrency?, timeoutSec?, enabled? }`；`protocol` 支持 `openai-compatible` / `volcengine-ark` / `bailian-compatible`；`apiKey` 加密存储 |
+| `DELETE /api/admin/models-center/channels/:id` | 返回 `{ deleted: true }` |
+| `POST /api/admin/models-center/channels/:id/probe` | `{}`；探测上游可用模型列表，返回 `{ models }`；探测失败 `400 channel_probe_failed` |
+| `POST /api/admin/models-center/catalog` | `{ id?, channelId, modelId, displayName?, capability, enabled?, sortOrder?, costFen?, priceMultiplierBps?, creditsHint?, tags?, verified? }`；`(channelId, modelId)` 联合唯一 |
+| `DELETE /api/admin/models-center/catalog/:id` | 返回 `{ deleted: true }` |
+| `POST /api/admin/models-center/stages/bind` | `{ stage, catalogModelId?, model?, endpoint?, key?, taskTypeConstraints?, videoProtocol? }`；优先按目录模型 ID 绑定，否则保存阶段模型/端点/密钥；返回阶段绑定。管理员手动绑定时可选传 `taskTypeConstraints` 显式声明模型是否支持 task_type 约束；可选传 `videoProtocol`（`string | null`，仅 `video_generate` / `video_edit` 可声明 `sub2api`，其余视频阶段或非视频阶段拒绝）声明视频协议；省略时仅当仍绑定同一模型与同一端点时保留旧声明，切换模型或端点则重置为 `false` / `null`，显式 `""` 可清除协议声明；未声明保持原协议。仅当显式声明 `videoProtocol: "sub2api"`，或省略协议且仍绑定同一模型/同一端点的已声明 `sub2api` 绑定时，才把已验证的裸站点根规范为 `/api/v3`；其余普通站点根、直连方舟/OpenAI 与目录绑定均保持实际根路径，已有自定义反代路径保持原样；阶段目录探测仅对明确为 `/api/v3` 的端点优先使用同源 `/v1/models`，404 时回退同源 `/api/v3/models`，其余路径（包括根路径的 `/models`）按实际路径探测 |
+| `POST /api/admin/models-center/stages/verify` | `{ stage }`；向上游验证阶段模型，成功后标记 `verified`；失败 `400 model_verify_failed`；返回阶段绑定 |
+| `POST /api/admin/models-center/external` | `{ provider, endpoint?, key }`；`provider` 为 `tikhub` 或 `justone`，保存加密 Token 与端点，返回外部集成项；未配置时解析凭据返回 `400 external_provider_not_configured` |
+
+#### 审计日志与运维指标
+
+- `GET /api/admin/audits`：查询 `action`、`query`（最多 120 字）、`page`、`pageSize`；返回 `{ audits, total, page }`。审计项含 `id`、`action`、`actorId`、`actorUsername`（`system` 显示为「系统」）、`targetType`（按动作归类为 `task` / `organization` / `invite` / `model_config` / `settings` / `account` / `system`）、`targetId`、`detail`、`createdAt`，按时间倒序。
+- `GET /api/operations/metrics`：要求管理员会话、工作区绑定与同源读取；返回进程内 HTTP 计数、任务计数与运行时快照，响应头带 `Cache-Control: private, no-store`；未登录 `401 unauthenticated`，非管理员 `403 forbidden`。
+- 旧运营兼容接口 `/api/creative-operations/*`：`GET models`、`GET accounts?page=`、`POST models/save`、`POST models/verify`、`POST models/price`、`POST accounts/create`、`POST accounts/grant`（`/data` 已下线），仍要求管理员会话、工作区绑定与写请求同源校验。
+
+### 前后台模型权限锁死契约（只选不配）
+
+- 前台读取 `GET /api/workspace/model-config` 与 `GET /api/web/model-config` 仅返回服务端托管的模型目录（`{ config, revision, health, source: "creative-managed" }`），目录由运营后台的渠道、模型目录与阶段绑定生成，不包含上游地址与密钥；`GET /api/workspace/bootstrap` 同样仅下发脱敏后的 `logicalModels`。
+- 对 `/api/web/model-config` 的非 `GET` / `HEAD` 写请求一律返回 HTTP `403`，`reason: "managed_models_only"`，`msg` 为「模型渠道由平台运营统一配置，前台仅支持选择已上架模型」。
+- 任意方法访问 `/api/ai/custom` 及 `/api/ai/custom/*`（旧自定义渠道转发入口）统一返回 HTTP `403 managed_models_only`；跨站请求优先返回 `403 origin_forbidden`。
+- 因此前台页面、任务请求与浏览器存储均不持有模型渠道凭据；模型能力、协议适配与凭据只存在于服务端 `creative_model_channels` / `creative_stage_models` / `creative_model_catalog` 与加密密钥目录内，任务执行由服务端按目录解析模型与渠道。
+
+### 剪辑清单与字幕时间
+
+达人项目的剪辑清单（EDL）用毫秒表示时间，包含起点、不包含终点。视频片段的 `startMs` 和 `endMs` 在原片上取材。图片从零开始，`endMs` 为展示时长。成片按启用顺序排列，视频播放时长为取材时长除以 `speed` 后四舍五入到毫秒。画中画沿用所属片段的成片区间。
+
+识别结果可写入 `items[].sourceSubtitles`，时间相对于对应原片。只要有片段绑定了原片字幕，保存和导出时就从这些字幕重建成片轨道 `subtitles`。先裁到取材区间，再按倍速换算并加上前面启用片段的总时长。停用片段保留原片字幕，重新启用时恢复。没有片段绑定字幕时，直接使用手写的成片轨道。渲染时如果取材终点超过实际片长，后续字幕按实际取材时长定位。
+
+前端使用 `lib/timeline/source-window.ts` 和 `pages/creative/commerce-edl.ts` 处理时间换算与清单组装，服务端使用 `internal/cut` 处理时间换算、`internal/mediatools` 处理媒体滤镜。两端共同验证 `fixtures/editing/source-cues.json`，各入口负责选择素材和镜头顺序。
 
 ## 合同规则
 
@@ -448,7 +718,9 @@ BeefTV 官方算力素材上传失败时恢复原上传票据，或在生成提�
 
 ## 明确不存在的端点
 
-`/auth/*`、`/admin/*`、`/payments/*`、`/wallet/*`、`/public/canvas-shares/*` 以及云存储配置端点不属于本地产品合同。
+以下端点**不属于本地单用户桌面合同**：`/auth/*`、`/admin/*`、`/payments/*`、`/wallet/*`、`/public/canvas-shares/*` 以及云存储配置端点（桌面单用户形态不提供登录、注册、多租户运营后台或支付/钱包收费接口）。
+
+注意：上述路径限制只针对本地桌面单用户模式。独立创意工作台 / SaaS 运行形态（`backend/cmd/creative-preview/`）另行挂载公开认证 `GET /api/auth/config`、`POST /api/auth/register`（及 `/creative-auth/*`）与平台运营后台 `/api/admin/*`，二者使用独立会话与租户边界，完整合同见上文章节「创意工作台完整 HTTP API 合同」（数据库表见 [后端数据库](/docs/backend/backend-database)）；本地桌面模式不暴露这些路由，且创意工作台前台不提供 `/api/ai/custom*` 自定义模型写入口（`403 managed_models_only`）。
 
 旧内置 Agent 的 `/agent/*` 端点已随该功能退场，历史运行、偏好和记忆数据仍保留在本地数据库中。通用任务接口会按产品边界拒绝 `cloud_agent`、`cloud_agent_step` 和 `agent_memory_compact`，不会把它们当作普通生成任务执行。
 

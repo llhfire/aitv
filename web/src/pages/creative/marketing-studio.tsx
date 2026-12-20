@@ -1,6 +1,7 @@
 import { Button } from "antd";
 import { Sparkles } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router";
 
 import { CreativeJobStatusPanel } from "@/components/creative/creative-job-status-panel";
 import { CreativeMediaPicker } from "@/components/creative/creative-media-picker";
@@ -15,7 +16,7 @@ import { useCreativeStudioWorkspace } from "@/components/creative/use-creative-s
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { clearStudioDraft, draftStringList, loadStudioDraft, saveStudioDraft } from "@/lib/creative-studio-draft";
 import { cn } from "@/lib/utils";
-import { errorMessageOf } from "@/services/api/creative-oneclick";
+import { errorMessageOf, type OneClickInputSummary } from "@/services/api/creative-oneclick";
 
 type FirstFrameMode = "generate" | "existing";
 
@@ -54,10 +55,14 @@ function isBlankMarketingDraft(draft: MarketingStudioDraft): boolean {
 }
 
 export default function MarketingStudioPage() {
+    const navigate = useNavigate();
+    const location = useLocation();
     const workspace = useCreativeStudioWorkspace({ filterKind: "marketing-studio" });
     const quoteFlow = useCreativeQuoteFlow({
         owner: workspace.owner,
-        onConfirmed: workspace.handleJobSubmitted,
+        onConfirmed: (job) => {
+            navigate(`/studio/marketing/${encodeURIComponent(job.id)}`);
+        },
         onNotice: workspace.setNotice,
     });
 
@@ -76,6 +81,33 @@ export default function MarketingStudioPage() {
 
     useEffect(() => {
         if (!owner) return;
+        const prefill = (location.state as { prefill?: OneClickInputSummary } | null)?.prefill;
+        if (prefill && (prefill.videoPrompt?.trim() || prefill.promptOverride?.trim() || prefill.planIdea?.trim())) {
+            setFrameMode("generate");
+            setVideoPrompt(prefill.videoPrompt?.trim() || prefill.planIdea?.trim() || "");
+            setImagePrompt(prefill.promptOverride?.trim() || "");
+            setRatio(
+                prefill.ratio && (MARKETING_RATIOS as readonly string[]).includes(prefill.ratio)
+                    ? (prefill.ratio as (typeof MARKETING_RATIOS)[number])
+                    : DEFAULT_RATIO,
+            );
+            setResolution(
+                prefill.resolution && VIDEO_RESOLUTIONS.some((item) => item.value === prefill.resolution)
+                    ? prefill.resolution
+                    : DEFAULT_RESOLUTION,
+            );
+            setDuration(
+                prefill.duration && (MARKETING_DURATIONS as readonly number[]).includes(prefill.duration)
+                    ? prefill.duration
+                    : DEFAULT_DURATION,
+            );
+            setProductRefs([]);
+            setAvatarRefs([]);
+            setExistingImages([]);
+            setHydratedOwner(owner);
+            workspace.setNotice("已填入复制任务中的文字参数，请重新选择素材后提交。");
+            return;
+        }
         const draft = loadStudioDraft<Partial<MarketingStudioDraft>>(owner, STUDIO_ID);
         if (draft) {
             setFrameMode(draft.frameMode === "existing" ? "existing" : "generate");
@@ -191,6 +223,7 @@ export default function MarketingStudioPage() {
                         清空草稿
                     </Button>
                 }
+                listHref="/studio/marketing"
                 left={
                     <form onSubmit={handleSubmit} className="space-y-5">
                         <section className="space-y-4 rounded-xl border border-border bg-surface p-5">
@@ -396,6 +429,7 @@ export default function MarketingStudioPage() {
                         onRecover={(jobId) => void workspace.runJobAction(jobId, "recover")}
                         onHide={(jobId) => void workspace.runJobAction(jobId, "hide")}
                         onRestore={(jobId) => void workspace.runJobAction(jobId, "restore")}
+                        onResume={(jobId) => void workspace.runJobAction(jobId, "resume")}
                     />
                 }
             />
