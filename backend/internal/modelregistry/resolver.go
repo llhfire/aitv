@@ -4,6 +4,7 @@ package modelregistry
 import (
 	"context"
 	"infinite-canvas/backend/internal/creativestudio"
+	"infinite-canvas/backend/internal/mediakit"
 	"infinite-canvas/backend/internal/oneclick"
 )
 
@@ -15,6 +16,13 @@ type Resolver struct {
 func (r Resolver) Resolve(ctx context.Context, stage string) (oneclick.ResolvedModel, error) {
 	if r.Store == nil {
 		return oneclick.ResolvedModel{}, creativestudio.ErrModelUnverified
+	}
+	if stage == mediakit.Stage {
+		cfg, err := r.Store.ResolveExternalConfig(ctx, r.KeyDir, stage)
+		if err != nil || cfg.Version < 1 || cfg.Token == "" {
+			return oneclick.ResolvedModel{}, creativestudio.ErrModelUnverified
+		}
+		return oneclick.ResolvedModel{Stage: stage, Model: stage, Endpoint: cfg.Endpoint, Secret: cfg.Token, Version: cfg.Version}, nil
 	}
 	model, err := r.Store.ResolveStageModel(ctx, r.KeyDir, stage)
 	if err != nil {

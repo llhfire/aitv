@@ -50,6 +50,7 @@ func setupOneClick(db *gorm.DB, accounts *creativestudio.Store, objects *tosasse
 	// This registers the protocol only. The queue still requires the operator's
 	// verified stage configuration and price; no credentials are supplied here.
 	providers["lip_sync"] = lipSync
+	providers["mediakit"] = oneclick.NewMediaTools(assets)
 	router, err := oneclick.NewProviderRouter(providers)
 	if err != nil {
 		return nil, nil, nil, err

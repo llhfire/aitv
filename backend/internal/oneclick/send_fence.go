@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"infinite-canvas/backend/internal/creativestudio"
 )
 
 // Called immediately before the provider POST, after expensive media probing
@@ -33,8 +32,7 @@ func (e *Executor) beforeModelSend(ctx context.Context, job *Job, name, stage st
 			if tx.Where("quote_id = ? AND name = ? AND stage = ? AND status = ? AND model = ? AND model_version = ?", quote.ID, name, stage, "inflight", model.Model, model.Version).Take(&line).Error != nil {
 				return ErrConflict
 			}
-			var current creativestudio.StageModel
-			if tx.Where("stage = ? AND verified = ? AND model = ? AND version = ?", stage, true, model.Model, model.Version).Take(&current).Error != nil {
+			if line.Model != model.Model || line.ModelVersion != model.Version || !currentBinding(tx, line) {
 				return ErrConflict
 			}
 		}

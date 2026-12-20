@@ -123,7 +123,7 @@ type Step struct {
 
 func isTextStage(stage string) bool {
 	switch stage {
-	case "general_text", "drama_draft", "drama_review", "drama_rewrite", "skit_draft", "skit_review":
+	case "mediakit", "general_text", "drama_draft", "drama_review", "drama_rewrite", "skit_draft", "skit_review":
 		return true
 	}
 	return false
@@ -325,7 +325,7 @@ func (e *Executor) stageSource(ctx context.Context, job *Job, name, stage, promp
 	}
 	isText := isTextStage(stage)
 	if isText {
-		if len(resourceID) > 128<<10 {
+		if stage != "mediakit" && len(resourceID) > 128<<10 {
 			return "", ErrSubmissionUncertain
 		}
 	} else {
@@ -449,6 +449,9 @@ func (e *Executor) runClaimed(ctx context.Context, job *Job) error {
 		return ErrConflict
 	}
 	job = actual
+	if job.Kind == "mediakit" {
+		return e.runMedia(ctx, job)
+	}
 	if err := e.Queue.db.AutoMigrate(&Step{}); err != nil {
 		return err
 	}

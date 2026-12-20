@@ -26,7 +26,7 @@ var ErrNotFound = errors.New("task_not_found")
 var ErrTooManyActive = errors.New("too_many_active_jobs")
 var identity = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var externalIdentity = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,256}$`)
-var validKinds = map[string]bool{"marketing-studio": true, "drama-studio": true, "ad-reference": true, "ad-skit": true, "voice-only": true}
+var validKinds = map[string]bool{"marketing-studio": true, "drama-studio": true, "ad-reference": true, "ad-skit": true, "voice-only": true, "mediakit": true}
 
 const defaultMaxActiveJobsPerOwner = 5
 
@@ -71,6 +71,7 @@ func checkActiveJobLimit(tx *gorm.DB, owner, excludeJobID string) error {
 }
 
 type Job struct {
+	ToolLabel  string     `json:"toolLabel,omitempty" gorm:"-"`
 	ID         string     `json:"id" gorm:"primaryKey;size:36"`
 	Owner      string     `json:"-" gorm:"not null;size:128;index:idx_oneclick_owner_created,priority:1;uniqueIndex:idx_oneclick_owner_key,priority:1"`
 	Key        string     `json:"-" gorm:"not null;size:64;uniqueIndex:idx_oneclick_owner_key,priority:2"`

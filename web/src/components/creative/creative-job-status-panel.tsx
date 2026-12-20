@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { Button } from "antd";
 import { Check, Copy, Download, Eye, EyeOff, RefreshCw, RotateCcw } from "lucide-react";
 import copy from "copy-to-clipboard";
@@ -122,7 +123,7 @@ export function CreativeJobStatusPanel({
                         <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-[var(--fs-body)] font-semibold text-foreground">
-                                    {ONECLICK_KIND_NAMES[detail.job.kind] || "制作任务"}
+                                    {detail.job.toolLabel || ONECLICK_KIND_NAMES[detail.job.kind] || "制作任务"}
                                 </span>
                                 <StatusBadge tone={statusTone(detail.job.status)} variant="filled">
                                     {ONECLICK_STATUS_LABELS[detail.job.status] || detail.job.status}
@@ -153,6 +154,9 @@ export function CreativeJobStatusPanel({
                         ) : null}
                     </div>
 
+                    {detail.job.kind === "mediakit" && (
+                        <Link className="text-primary underline" to={`/studio/tools?media=${encodeURIComponent(detail.result?.media?.input.action || "review")}&job=${encodeURIComponent(detail.job.id)}`}>查看视频处理进度与结果</Link>
+                    )}
                     {isActiveOneClickStatus(detail.job.status) ? (
                         <Callout tone="info" title="任务正在后台生成">
                             {isReplica ? <span role="status">已完成的镜头和复核记录将在下方更新。</span>
@@ -363,7 +367,7 @@ export function CreativeJobStatusPanel({
                                             <div className="flex flex-wrap items-center gap-2">
                                                 {showKindLabel ? (
                                                     <span className="text-[var(--fs-body)] font-medium text-foreground">
-                                                        {ONECLICK_KIND_NAMES[job.kind] || "制作任务"}
+                                                        {job.toolLabel || ONECLICK_KIND_NAMES[job.kind] || "制作任务"}
                                                     </span>
                                                 ) : null}
                                                 <StatusBadge tone={statusTone(job.status)}>

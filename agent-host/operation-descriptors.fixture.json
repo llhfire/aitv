@@ -5374,6 +5374,35 @@
     "replay": "unsafe"
   },
   {
+    "id": "media.video_plan",
+    "category": "media",
+    "summary": "创意工作台视频处理参数。空参查看目录，给 action 查看字段，再传 values 生成可导入草稿。不会读取素材、报价或提交任务。",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "仅限该动作的表单字段。数字和开关也使用字符串。"
+        }
+      }
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "model.catalog",
     "category": "generate",
     "summary": "按类型查询可用模型、参考能力与导演指引（传 model 查单模型完整配置）",

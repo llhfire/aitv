@@ -1,8 +1,6 @@
 package oneclick
 
-// This isolated accounting prototype is intentionally not connected to HTTP or
-// the worker. Production stays closed until the executor consumes these exact
-// frozen step records instead of its legacy per-step reservations.
+// The quote, reservation and executor share one frozen record per step.
 import (
 	"context"
 	"encoding/json"
@@ -14,7 +12,9 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"infinite-canvas/backend/internal/commerce"
 	"infinite-canvas/backend/internal/creativestudio"
+	"infinite-canvas/backend/internal/mediakit"
 )
 
 const maxBudget int64 = 1000000000
@@ -90,6 +90,17 @@ type plannedLine struct{ name, stage string }
 // plannedStepsFor maps the submitted input to named executor stages. editDuration
 // is the server-probed duration of an original video (0 when not applicable).
 func plannedStepsFor(kind string, raw json.RawMessage, editDuration float64) ([]plannedLine, error) {
+	if kind == mediakit.Stage {
+		_, t, err := mediakit.Parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		var plan []plannedLine
+		for _, step := range t.Steps {
+			plan = append(plan, plannedLine{step, mediakit.Stage})
+		}
+		return plan, nil
+	}
 	var in struct {
 		Plan struct {
 			ProductImagePrompt string `json:"productImagePrompt"`
@@ -294,7 +305,31 @@ func (s *BudgetService) quote(ctx context.Context, owner, kind string, input jso
 	if err != nil {
 		return nil, nil, ErrInvalid
 	}
-	refs, err := inputReferences(canonical)
+	var refs []string
+	if kind == mediakit.Stage {
+		in, _, parseErr := mediakit.Parse(canonical)
+		if parseErr != nil {
+			return nil, nil, parseErr
+		}
+		if in.Project != "" {
+			if _, err := commerce.NewStore(s.queue.db).GetProject(ctx, owner, in.Project); err != nil {
+				return nil, nil, ErrInvalid
+			}
+		}
+		if in.TranscriptJob != "" {
+			if _, err := mediaTranscript(s.queue.db.WithContext(ctx), owner, in); err != nil {
+				return nil, nil, err
+			}
+		}
+		if in.ScriptJob != "" {
+			if _, err := mediaScriptID(s.queue.db.WithContext(ctx), owner, in.ScriptJob); err != nil {
+				return nil, nil, err
+			}
+		}
+		refs = in.Resources
+	} else {
+		refs, err = inputReferences(canonical)
+	}
 	if err != nil || s.assets.VerifyOwned(ctx, owner, refs) != nil {
 		return nil, nil, ErrInvalid
 	}
@@ -385,8 +420,7 @@ func (s *BudgetService) confirmWithLimit(ctx context.Context, owner, id string, 
 			if line.Stage == "local_compose" {
 				continue
 			}
-			var model creativestudio.StageModel
-			if err := tx.Where("stage = ? AND verified = ? AND version = ? AND model = ?", line.Stage, true, line.ModelVersion, line.Model).Take(&model).Error; err != nil {
+			if !currentBinding(tx, line) {
 				return ErrConflict
 			}
 		}

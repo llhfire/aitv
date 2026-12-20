@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 	"infinite-canvas/backend/internal/creativestudio"
+	"infinite-canvas/backend/internal/mediakit"
 )
 
 // Long video policy: every source or generated duration above 30 seconds is
@@ -278,6 +279,15 @@ func buildBudgetLines(tx *gorm.DB, kind string, raw []byte, plan []plannedLine, 
 	lines := make([]BudgetLine, 0, len(plan))
 	var total int64
 	for _, p := range plan {
+		if p.stage == mediakit.Stage {
+			line, err := mediaLine(tx, quoteID, p.name)
+			if err != nil || total > maxBudget-line.Price {
+				return nil, 0, ErrInvalid
+			}
+			total += line.Price
+			lines = append(lines, line)
+			continue
+		}
 		var price creativestudio.StagePrice
 		if err := tx.Where("stage = ?", p.stage).Take(&price).Error; err != nil {
 			return nil, 0, ErrInvalid

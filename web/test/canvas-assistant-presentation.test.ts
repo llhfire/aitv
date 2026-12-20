@@ -93,6 +93,7 @@ describe("工具调用翻译成做了什么", () => {
         expect(assistantActionLabel("canvas.search")).toBe("读取画布");
         expect(assistantActionLabel("asset.list")).toBe("读取素材");
         expect(assistantActionLabel("asset.get")).toBe("读取素材");
+        expect(assistantActionLabel("media.video_plan")).toBe("准备视频处理方案");
         expect(assistantActionLabel("media.overview")).toBe("浏览素材");
         expect(assistantActionLabel("media.inspect")).toBe("查看和听取素材");
         expect(assistantActionLabel("media.check")).toBe("检查媒体文件");
@@ -320,6 +321,7 @@ describe("右侧栏位互斥", () => {
 
 describe("官方生命周期进度", () => {
     test("媒体工具显示真实进行中的工作，结束不伪造已成功", () => {
+        expect(assistantLifecycleText({ phase: "tool", toolName: "media_video_plan" })).toBe("正在准备视频处理方案。");
         expect(assistantLifecycleText({ phase: "tool", toolName: "media_overview" })).toBe("正在读取素材概要。");
         expect(assistantLifecycleText({ phase: "tool", toolName: "media_inspect" })).toBe("正在检查选定素材。");
         expect(assistantLifecycleText({ phase: "tool", toolName: "media_check" })).toBe("正在检查黑屏、音轨和文件信息。");

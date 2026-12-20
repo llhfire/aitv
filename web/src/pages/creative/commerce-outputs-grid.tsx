@@ -137,6 +137,7 @@ export function CommerceOutputsGrid({ project, edl, onFeedback }: CommerceOutput
                                     </div>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
+                                    <Link className={COMMERCE_SECONDARY_BUTTON_CLASS} to={"/studio/tools?media=review&source="+encodeURIComponent(output.resourceId)+"&project="+encodeURIComponent(project.id)}>核对成片</Link>
                                     <a
                                         href={resourceDownloadUrl(output.resourceId)}
                                         download={`${baseName}-${variantLabel}.mp4`}

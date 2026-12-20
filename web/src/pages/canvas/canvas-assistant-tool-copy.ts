@@ -47,6 +47,9 @@ export function assistantActionLabel(tool: string | undefined): string {
     }
     if (name.startsWith("mcp__")) return "调用外部工具";
     switch (name) {
+        case "media.video_plan":
+        case "media_video_plan":
+            return "准备视频处理方案";
         case "media.overview":
         case "media_overview":
             return "浏览素材";
@@ -189,6 +192,7 @@ export function assistantActionLabel(tool: string | undefined): string {
 }
 
 const ASSISTANT_TOOL_ACTIVITY: Record<string, [string, string]> = {
+    media_video_plan: ["正在准备视频处理方案。", "已准备视频处理方案"],
     media_overview: ["正在读取素材概要。", "已读取素材概要"],
     media_inspect: ["正在检查选定素材。", "已读取选定素材"],
     media_check: ["正在检查黑屏、音轨和文件信息。", "已检查媒体文件信息"],

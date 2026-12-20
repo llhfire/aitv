@@ -47,7 +47,7 @@ func TestExternalConfigsRequireAdminAndNeverExposeKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 || list[0].Provider != "tikhub" || list[1].Provider != "justone" {
+	if len(list) != 3 || list[2].Provider != "mediakit" || list[0].Provider != "tikhub" || list[1].Provider != "justone" {
 		t.Fatalf("unexpected provider definitions: %#v", list)
 	}
 	for _, item := range list {
@@ -169,5 +169,31 @@ func TestExternalConfigsFallbackToEnvironment(t *testing.T) {
 	}
 	if runtime.Token != "db-justone-token" || runtime.Source != "db" || runtime.Endpoint != "https://justone.example.test" {
 		t.Fatalf("db should win over env: %#v", runtime)
+	}
+}
+
+func TestMediaProcessingEndpointAndPrice(t *testing.T) {
+	store, ctx, adminID, _ := externalFixture(t)
+	dir := t.TempDir()
+	if err := store.SaveExternalConfig(ctx, adminID, dir, "mediakit", "", "mock-media-token"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveExternalConfig(ctx, adminID, dir, "mediakit", "https://service.example.test/api/v1", ""); !errors.Is(err, ErrInvalid) {
+		t.Fatal("must not forward old credential")
+	}
+	cfg, err := store.ResolveExternalConfig(ctx, dir, "mediakit")
+	if err != nil || cfg.Version != 1 || cfg.Token != "mock-media-token" || !strings.HasSuffix(cfg.Endpoint, "/api/v1") {
+		t.Fatal(err)
+	}
+	price := ScenarioPriceInput{ScenarioKey: "mediakit.video-ocr", Credits: 4}
+	saved, err := store.SaveScenarioPrice(ctx, adminID, price)
+	if err != nil || saved.Enabled {
+		t.Fatal("accidental activation", err)
+	}
+	yes := true
+	price.Enabled = &yes
+	saved, err = store.SaveScenarioPrice(ctx, adminID, price)
+	if err != nil || !saved.Enabled || saved.Version != 2 || saved.BillingUnit != "per_call" {
+		t.Fatal("enable", err)
 	}
 }

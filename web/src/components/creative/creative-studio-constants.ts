@@ -9,6 +9,7 @@ export const ONECLICK_KIND_NAMES: Record<OneClickKind, string> = {
     "ad-reference": "参考广告创作",
     "ad-skit": "搞笑带货小剧场",
     "voice-only": "生成配音",
+    mediakit: "视频处理",
 };
 
 export const ONECLICK_STATUS_LABELS: Record<string, string> = {

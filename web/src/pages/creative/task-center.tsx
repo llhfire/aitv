@@ -25,6 +25,7 @@ export default function CreativeTaskCenterPage() {
 
     const filterOptions: Array<{ value: OneClickKind | "all"; label: string }> = [
         { value: "all", label: "全部类型" },
+        { value: "mediakit", label: ONECLICK_KIND_NAMES.mediakit },
         { value: "marketing-studio", label: ONECLICK_KIND_NAMES["marketing-studio"] },
         { value: "drama-studio", label: ONECLICK_KIND_NAMES["drama-studio"] },
         { value: "ad-skit", label: ONECLICK_KIND_NAMES["ad-skit"] },
@@ -36,7 +37,7 @@ export default function CreativeTaskCenterPage() {
         <WorkspacePage>
             <PageHeader
                 title="任务中心"
-                description="统一查看四类创作任务进度、阶段耗时、成片交付与画布历史记录。"
+                description="统一查看创作任务进度、阶段耗时、成片交付与画布历史记录。"
                 actions={
                     <div className="flex flex-wrap items-center gap-2">
                         {CORE_STUDIOS.map((studio) => (
