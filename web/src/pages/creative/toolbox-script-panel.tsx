@@ -218,6 +218,9 @@ export function ScriptBreakdownAndASRPanel({
                 >
                     AI 爆款剧本拆解
                 </Button>
+                <Link to={"/studio/tools?media=adapt" + (selectedId ? "&source=" + encodeURIComponent(selectedId) : "")} className={TOOLBOX_LINK_BUTTON_CLASS}>
+                    套用到我的商品
+                </Link>
                 <span className="text-[var(--fs-caption)] text-muted-foreground">
                     {asrBlocked && visionBlocked
                         ? "当前环境暂不支持字幕提取与 AI 拆解。"

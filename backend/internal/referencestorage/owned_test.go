@@ -17,7 +17,10 @@ func TestOwnedStorageScopesKeysAndDoesNotExposeCredentials(t *testing.T) {
 	if err := os.WriteFile(path, content, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Enabled: true, Endpoint: "https://s3.example.com", PublicBaseURL: "https://cdn.example.com", Bucket: "fixture", Region: "cn-beijing", AccessKeyID: "fixture-access", SecretAccessKey: "fixture-private-secret", SignedRead: true}
+	// Signing validates both hosts. Use loopback literals so this mocked storage
+	// test never depends on DNS for nonexistent subdomains of example.com.
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	cfg := Config{Enabled: true, Endpoint: "https://127.0.0.1:9443", PublicBaseURL: "https://127.0.0.1:9444", Bucket: "fixture", Region: "cn-beijing", AccessKeyID: "fixture-access", SecretAccessKey: "fixture-private-secret", SignedRead: true}
 	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodPut {
 			data, err := io.ReadAll(r.Body)

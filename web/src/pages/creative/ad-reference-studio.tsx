@@ -1,3 +1,4 @@
+import { Link as MediaLink } from "react-router";
 import { Button } from "antd";
 import { Clapperboard, Film, Sparkles } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -145,6 +146,7 @@ export default function AdReferenceStudioPage() {
         workspace.setNotice("已清空草稿并重置表单。");
     }
 
+    const videoForPlan = (mode === "reference" ? referenceVideos : editVideo)[0];
     const serviceReady = Boolean(workspace.available["ad-reference"]);
     const busy = quoteFlow.busy || workspace.actionBusy;
     const totalImageCount = productRefs.length + avatarRefs.length;
@@ -229,6 +231,7 @@ export default function AdReferenceStudioPage() {
                 }
                 left={
                     <form onSubmit={handleSubmit} className="space-y-5">
+                        <MediaLink className="text-primary underline" to={"/studio/tools?media=adapt"+(videoForPlan ? "&source=" + encodeURIComponent(videoForPlan) : "")}>参考片转拍摄方案</MediaLink>
                         <section className="space-y-3 rounded-xl border border-border bg-surface p-5">
                             <h2 className="text-[var(--fs-body-lg)] font-semibold text-foreground">选择创作模式</h2>
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

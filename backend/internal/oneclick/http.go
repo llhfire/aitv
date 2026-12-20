@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"infinite-canvas/backend/internal/mediakit"
 	"io"
 	"net/http"
 	"net/url"
@@ -68,6 +69,10 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 			return
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/api/oneclick/jobs")
+		if path == "/media-tools" && r.Method == http.MethodGet {
+			q.mediaCatalog(w, r, available)
+			return
+		}
 		if path == "/capabilities" && r.Method == http.MethodGet {
 			result := map[string]bool{}
 			for kind := range validKinds {
@@ -82,6 +87,7 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 				http.Error(w, "任务不可用", 500)
 				return
 			}
+			labelMediaJobs(jobs)
 			writeJSON(w, map[string]any{"jobs": jobs})
 			return
 		}
@@ -91,6 +97,7 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 				http.Error(w, "已隐藏任务暂不可用", http.StatusInternalServerError)
 				return
 			}
+			labelMediaJobs(jobs)
 			writeJSON(w, map[string]any{"jobs": jobs})
 			return
 		}
@@ -136,6 +143,14 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 				return
 			}
 			writeJSON(w, map[string]any{"quote": offer, "lines": lines})
+			return
+		}
+		if strings.HasSuffix(path, "/review") && r.Method == http.MethodPost {
+			if r.Header.Get("Origin") != origin {
+				http.Error(w, "请求来源无效", http.StatusForbidden)
+				return
+			}
+			q.saveMediaReview(w, r, owner, strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/review"))
 			return
 		}
 		if strings.HasSuffix(path, "/recover") && r.Method == http.MethodPost {
@@ -251,6 +266,12 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 			}
 			quote, lines, err := budget.Quote(r.Context(), owner, input.Kind, input.Input)
 			if err != nil {
+				if input.Kind == "mediakit" {
+					if _, _, e := mediakit.Parse(input.Input); e != nil {
+						http.Error(w, e.Error(), 400)
+						return
+					}
+				}
 				http.Error(w, "无法生成报价，请检查素材、参数与模型配置", http.StatusBadRequest)
 				return
 			}
@@ -294,6 +315,13 @@ func HTTPHandler(q *Queue, auth Authenticate, assets AssetGuard, origin string, 
 			var result any
 			if job.Status == "completed" && json.Valid([]byte(job.Output)) {
 				_ = json.Unmarshal([]byte(job.Output), &result)
+			}
+			if job.Kind == mediakit.Stage {
+				result, err = q.mediaResult(r.Context(), job)
+				if err != nil {
+					http.Error(w, "视频结果读取失败", 500)
+					return
+				}
 			}
 			writeJSON(w, map[string]any{"job": job, "result": result})
 			return

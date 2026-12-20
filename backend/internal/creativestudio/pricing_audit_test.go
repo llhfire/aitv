@@ -19,7 +19,7 @@ func TestScenarioPricingAndMargin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prices) != 20 {
+	if len(prices) != 49 {
 		t.Fatalf("scenario count = %d", len(prices))
 	}
 	categoryCounts := map[string]int{}
@@ -30,7 +30,7 @@ func TestScenarioPricingAndMargin(t *testing.T) {
 			t.Fatalf("duplicate scenario key %q", price.ScenarioKey)
 		}
 		keys[price.ScenarioKey] = true
-		if price.Configured || !price.Enabled || price.Version != 0 || price.Label == "" || price.BillingUnit == "" {
+		if price.Configured || price.Enabled == strings.HasPrefix(price.ScenarioKey, "mediakit.") || price.Version != 0 || price.Label == "" || price.BillingUnit == "" {
 			t.Fatalf("unexpected default scenario: %#v", price)
 		}
 		switch price.ScenarioKey {
@@ -44,7 +44,7 @@ func TestScenarioPricingAndMargin(t *testing.T) {
 			}
 		}
 	}
-	if categoryCounts["canvas"] != 7 || categoryCounts["oneclick"] != 4 || categoryCounts["toolbox"] != 4 || categoryCounts["commerce"] != 5 {
+	if categoryCounts["canvas"] != 7 || categoryCounts["oneclick"] != 4 || categoryCounts["toolbox"] != 33 || categoryCounts["commerce"] != 5 {
 		t.Fatalf("category counts = %#v", categoryCounts)
 	}
 
@@ -52,6 +52,8 @@ func TestScenarioPricingAndMargin(t *testing.T) {
 		t.Fatalf("non-admin save scenario = %v", err)
 	}
 	for _, bad := range []ScenarioPriceInput{
+		{ScenarioKey: "mediakit.video-ocr", BillingUnit: "per_min"},
+		{ScenarioKey: "mediakit.video-ocr", StageRef: "video_generate"},
 		{ScenarioKey: "BadKey", Credits: 1},
 		{ScenarioKey: "canvas.missing", Credits: 1},
 		{ScenarioKey: "canvas.text_generate", Category: "unknown"},
@@ -168,7 +170,7 @@ func TestScenarioPricingAndMargin(t *testing.T) {
 		t.Fatalf("custom scenario: %#v %v", custom, err)
 	}
 	prices, err = store.ListScenarioPrices(ctx, adminID)
-	if err != nil || len(prices) != 21 {
+	if err != nil || len(prices) != 50 {
 		t.Fatalf("scenario list after custom: %d %v", len(prices), err)
 	}
 	for _, price := range prices {

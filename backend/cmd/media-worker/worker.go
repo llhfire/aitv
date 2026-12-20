@@ -70,6 +70,7 @@ func buildWorker(db *gorm.DB, tosConfig referencestorage.Config, workDir, keyDir
 	providers["video_edit"] = video
 	providers["voice_generate"] = voice
 	providers["lip_sync"] = lipSync
+	providers["mediakit"] = oneclick.NewMediaTools(assets)
 	router, err := oneclick.NewProviderRouter(providers)
 	if err != nil {
 		return nil, fmt.Errorf("阶段协议路由初始化失败：%s", sanitizeMessage(err.Error()))

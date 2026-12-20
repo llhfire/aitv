@@ -37,6 +37,7 @@ export function MediaDetails({ item, candidates }: { item: RemoteResource; candi
     }
     return <details className="border-t px-3 py-2" onToggle={(event) => { if (event.currentTarget.open) { setMessage(""); void refresh().catch(() => { setData(null); setMessage("素材详情读取失败，请重新展开重试。"); }); } }}>
         <summary className="cursor-pointer text-sm">标签、版本与引用</summary>
+        {item.kind==="video" && <Link className="text-primary underline" to={"/studio/tools?media=review&source="+encodeURIComponent(id)}>视频处理与核对</Link>}
         <p className="mt-2 break-all text-xs text-foreground/60">素材 ID：{id}</p>
         <p role="status" aria-live="polite" className="text-sm">{message}</p>
         <h3 className="mt-3 text-sm font-medium">标签</h3>

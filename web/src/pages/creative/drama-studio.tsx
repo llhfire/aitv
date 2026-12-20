@@ -1,3 +1,4 @@
+import { Link as MediaLink } from "react-router";
 import { Button } from "antd";
 import { CheckCircle2, Clapperboard, FileText, Image as ImageIcon, Layers, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -371,6 +372,7 @@ export default function DramaStudioPage() {
                 stepsBar={stepsBar}
                 left={
                     <div className="space-y-5">
+                        <MediaLink className="text-primary underline" to="/studio/tools?media=generate-highlights-microdrama">从剧集制作预告与解说</MediaLink>
                         {step === 1 ? (
                             <section className="space-y-4 rounded-xl border border-border bg-surface p-5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">

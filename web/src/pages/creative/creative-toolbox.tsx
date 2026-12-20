@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router";
+import { MediaToolsPanel } from "./media-tools-panel";
+import { Link, useSearchParams } from "react-router";
 
 import type { CreativeMediaResource } from "@/components/creative/creative-media-picker";
 import { PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
@@ -11,9 +12,10 @@ import { getCreativeToolsCapabilities, type CreativeToolsCapabilities } from "@/
 import { KeyframeExtractPanel, ScriptBreakdownAndASRPanel, VideoReframePanel } from "./toolbox-media-panels";
 import { PromptPlazaPanel } from "./toolbox-prompt-plaza";
 
-type ToolboxTab = "keyframes" | "reframe" | "script" | "prompts";
+type ToolboxTab = "keyframes" | "reframe" | "script" | "prompts" | "media";
 
 const TOOLBOX_TABS: Array<{ value: ToolboxTab; label: string }> = [
+    { value: "media", label: "视频处理" },
     { value: "keyframes", label: "视频抽帧" },
     { value: "reframe", label: "横转竖改比例" },
     { value: "script", label: "字幕与剧本拆解" },
@@ -21,7 +23,11 @@ const TOOLBOX_TABS: Array<{ value: ToolboxTab; label: string }> = [
 ];
 
 export default function CreativeToolboxPage() {
-    const [tab, setTab] = useState<ToolboxTab>("keyframes");
+    const [params, setParams] = useSearchParams();
+    const tab = params.has("media") ? "media" : (TOOLBOX_TABS.find((t) => t.value === params.get("tab"))?.value ?? "keyframes");
+    function setTab(value: ToolboxTab) {
+        setParams(value === "media" ? { media: "review" } : { tab: value });
+    }
     const [capabilities, setCapabilities] = useState<CreativeToolsCapabilities | null>(null);
     const [resources, setResources] = useState<CreativeMediaResource[]>([]);
     const [resourcePage, setResourcePage] = useState(1);
@@ -38,10 +44,7 @@ export default function CreativeToolboxPage() {
     useEffect(() => {
         const controller = new AbortController();
         void (async () => {
-            const [capabilitiesResult, resourcesResult] = await Promise.allSettled([
-                getCreativeToolsCapabilities(controller.signal),
-                loadResources(1, controller.signal),
-            ]);
+            const [capabilitiesResult, resourcesResult] = await Promise.allSettled([getCreativeToolsCapabilities(controller.signal), loadResources(1, controller.signal)]);
             if (controller.signal.aborted) return;
             if (capabilitiesResult.status === "fulfilled") {
                 setCapabilities(capabilitiesResult.value);
@@ -83,12 +86,9 @@ export default function CreativeToolboxPage() {
         <WorkspacePage>
             <PageHeader
                 title="创作工具箱"
-                description="视频抽帧、横转竖改比例、字幕提取与 AI 剧本拆解，以及爆款提示词广场，一站式完成二次创作前置处理。"
+                description="核对成片、拆解参考片、处理字幕与画质，或从剧集制作预告。"
                 actions={
-                    <Link
-                        to="/library"
-                        className="inline-flex items-center rounded-lg border border-border bg-surface px-3 py-1.5 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover"
-                    >
+                    <Link to="/library" className="inline-flex items-center rounded-lg border border-border bg-surface px-3 py-1.5 text-[var(--fs-caption)] font-medium text-foreground transition-colors hover:bg-surface-hover">
                         前往素材库
                     </Link>
                 }
@@ -103,13 +103,9 @@ export default function CreativeToolboxPage() {
                     </Callout>
                 ) : null}
 
-                <SegmentedControl<ToolboxTab>
-                    value={tab}
-                    onChange={setTab}
-                    ariaLabel="创作工具箱功能"
-                    options={TOOLBOX_TABS}
-                />
+                <SegmentedControl<ToolboxTab> value={tab} onChange={setTab} ariaLabel="创作工具箱功能" options={TOOLBOX_TABS} />
 
+                {tab === "media" && <MediaToolsPanel key={params.toString()} {...sharedPanelProps} />}
                 <div hidden={tab !== "keyframes"}>
                     <KeyframeExtractPanel {...sharedPanelProps} />
                 </div>

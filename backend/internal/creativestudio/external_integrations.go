@@ -3,6 +3,7 @@ package creativestudio
 import (
 	"context"
 	"errors"
+	"infinite-canvas/backend/internal/mediakit"
 	"os"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type ExternalProviderDefinition struct {
 var externalProviderDefinitions = []ExternalProviderDefinition{
 	{ID: "tikhub", Label: "TikHub（抖音视频/挂车解析）", DefaultEndpoint: "https://api.tikhub.io", EnvVar: "TIKHUB_TOKEN"},
 	{ID: "justone", Label: "JustOneAPI（抖音商品 SKU 详情）", DefaultEndpoint: "https://api.justoneapi.com", EnvVar: "JUSTONE_TOKEN"},
+	{ID: mediakit.Stage, Label: "MediaKit 视频处理", DefaultEndpoint: mediakit.Base},
 }
 
 func findExternalProvider(id string) (ExternalProviderDefinition, bool) {
@@ -160,6 +162,9 @@ func (s *Store) SaveExternalConfig(ctx context.Context, actorID, keyDir, provide
 			return lookup
 		}
 		exists := lookup == nil
+		if provider == mediakit.Stage && exists && old.Endpoint != endpoint && rawKey == "" {
+			return ErrInvalid
+		}
 		ciphertext := old.EncryptedKey
 		if rawKey != "" {
 			encrypted, err := localcrypto.Encrypt(keyDir, rawKey)

@@ -336,6 +336,7 @@ export function updateAdminRegSettings(payload: AdminRegistrationSettings, signa
 /** ---------- 定价管理 ---------- */
 
 export type AdminScenarioPrice = {
+    fixedBillingUnit?: boolean;
     scenarioKey: string;
     category: AdminScenarioCategory;
     label: string;

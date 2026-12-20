@@ -245,7 +245,7 @@ export function ExternalTab({
     return (
         <div className="flex flex-col gap-4">
             <Callout tone="info" title="外部数据接口（服务端加密 Token）">
-                达人带货的商品与视频解析依赖外部数据接口。Token 仅在服务端加密保存，前端仅展示脱敏状态；后台配置优先于环境变量兜底。
+                达人带货的商品解析与工具箱的视频处理在此配置。凭证在服务端加密保存。更改视频处理地址时需重新填写凭证，并在场景定价中按次启用工具。
             </Callout>
             <ExternalConfigCards configs={configs} setNotice={setNotice} reload={reload} />
         </div>

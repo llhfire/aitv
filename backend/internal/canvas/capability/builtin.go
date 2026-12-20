@@ -251,7 +251,7 @@ func generatedMediaSemantics(nodeType string) generatedMediaCapabilitySemantics 
 		}
 	case "video":
 		return generatedMediaCapabilitySemantics{
-			Purpose:     "生成或承载一个连续视频片段；可按实际参考素材执行文生视频、图生视频或多图生视频。",
+			Purpose:     "生成或承载一个连续视频片段；可按实际参考素材执行文生视频、图生视频或多图生视频。创意工作台的后期处理参数可用 media.video_plan 准备，需在工具箱选择素材并确认报价。",
 			GoodFor:     []string{"单镜头文生视频", "单图生视频", "多图参考视频", "已有视频或音频参与的视频生成"},
 			NotIdealFor: []string{"承载整部多镜头脚本", "用一个节点代替逐镜审查和维护", "未查询模型能力就假定支持任意参考数量"},
 			Tradeoffs:   []string{"一个节点通常对应一个可独立生成和审核的视频片段", "参考类型、数量、时长、画幅、音频和价格受当前模型目录约束"},

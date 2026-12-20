@@ -10,6 +10,12 @@ title: 本地 HTTP API
 
 一键制作先调用 `POST /api/oneclick/jobs/quotes` 生成分步报价，再调用 `POST /api/oneclick/jobs/quotes/{id}/confirm` 确认并预留预算。重复确认返回同一任务。`GET /api/oneclick/jobs/{id}` 和 `/history` 只返回当前账号的任务；`POST /api/oneclick/jobs/{id}/recover` 只恢复可以核对上游任务的步骤。提交结果未知时不自动重新创建任务。素材文件通过所属账号的 `/api/resources/{id}/file` 读取，版本与引用通过 `/api/materials/lineage/{id}` 查询。
 
+创意工作台的视频处理使用同一报价与任务接口。`GET /api/oneclick/jobs/media-tools` 返回动作目录、表单字段、步骤、已启用的积分报价以及配置和队列可用状态。`kind` 为 `mediakit`，输入包含 `action`、有序的 `resources`、字符串字段表 `values`。`project` 可用于返回原项目。定制解说的 `scriptJob` 只能引用本人已完成的剧本还原任务。成片核对的 `transcriptJob` 可引用本人同一视频已有的口播转写，报价只计画面识别。服务端验证素材归属，确认后签发短时读取链接。客户端不传上游地址或密钥。
+
+详情的 `result.media` 返回输入、已就绪的结构化步骤结果和工作区文件 ID。`POST /api/oneclick/jobs/{id}/review` 保存本人已完成的核对报告，传入 `revision`、`values` 和按问题序号记录的 `notes`。首次版本为 0，保存时返回新版本，版本冲突返回 409。`media.video_plan` 只生成可导入的表单草稿，不能提交或扣费。
+
+创意预览需挂载 `-oneclick` 并启用 `-oneclick-worker`，配置对象存储和工作进程。管理员在模型管理的外部数据接口配置 MediaKit 视频处理凭证，使用默认地址或实现相同协议的公网 HTTPS 根地址（含 `/api/v1`）。在工具箱场景定价中逐项设置积分并启用。29 项默认关闭，均按调用计价，一次调用内批量输出共用该次报价。运营应先核对上游时长、批量和分辨率成本。成片核对通常需要两项，参考片转方案沿用视频问答。更换端点须重填凭证，配置或价格变化时须重新报价。
+
 已完成或已失败的任务可用 `POST /api/oneclick/jobs/{id}/hide` 从当前账号的任务列表中隐藏，通过 `GET /api/oneclick/jobs/hidden` 查看并用 `POST /api/oneclick/jobs/{id}/restore` 恢复。隐藏只改变列表显示，不删除结果、历史或积分记录；运行中和待核对的任务不能隐藏。写请求需通过会话身份、工作区绑定与同源校验。
 
 创意工作区支持 `/studio/oneclick`、`/tasks`、`/library`、只读旧作品 `/archive` 与管理员专用的 `/operations`。`GET /api/resources?page=N` 每页返回最多 60 项当前账号素材和 `hasNext`；未传页码的已有调用保持原有行为。`GET /api/creative-legacy` 只返回当前账号的旧作品投影。`/api/creative-operations/` 下的模型、价格、账号及数据接口仅允许管理员访问，写入需通过工作区绑定和同源校验；模型密钥只用于服务端保存，不会在读取接口中返回。`POST /api/workspace/logout` 要求同源及当前工作区绑定。

@@ -1,9 +1,10 @@
 import { http } from "@/services/api/request";
 
-export type OneClickKind = "marketing-studio" | "drama-studio" | "ad-reference" | "ad-skit" | "voice-only";
+export type OneClickKind = "marketing-studio" | "drama-studio" | "ad-reference" | "ad-skit" | "voice-only" | "mediakit";
 export type CoreStudioKind = "marketing-studio" | "drama-studio" | "ad-skit" | "ad-reference";
 
 export type OneClickJob = {
+    toolLabel?: string;
     id: string;
     kind: OneClickKind;
     status: string;
@@ -73,6 +74,7 @@ export type SkitPlan = {
 };
 
 export type OneClickJobResult = {
+    media?: import("./creative-media-tools").MediaReport;
     script?: unknown;
     videoResourceId?: string;
     audioResourceId?: string;

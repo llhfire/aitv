@@ -250,6 +250,7 @@ function EditScenarioDialog({
                 <AdminField label="计费单位">
                     <Select
                         value={billingUnit}
+                        disabled={scenario?.fixedBillingUnit}
                         aria-label="计费单位"
                         options={(Object.keys(ADMIN_BILLING_UNIT_LABELS) as AdminBillingUnit[]).map((value) => ({
                             value,

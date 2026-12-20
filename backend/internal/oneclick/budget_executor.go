@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"gorm.io/gorm"
-	"infinite-canvas/backend/internal/creativestudio"
 )
 
 // budgetStep only admits a step frozen by the owner's confirmed quote.
@@ -35,8 +34,7 @@ func (e *Executor) beginBudgetStep(tx *gorm.DB, job *Job, name string, model Res
 		return ErrConflict
 	}
 	if line.Stage != "local_compose" {
-		var current creativestudio.StageModel
-		if line.Model != model.Model || line.ModelVersion != model.Version || tx.Where("stage = ? AND verified = ? AND version = ? AND model = ?", line.Stage, true, line.ModelVersion, line.Model).Take(&current).Error != nil {
+		if line.Model != model.Model || line.ModelVersion != model.Version || !currentBinding(tx, line) {
 			return ErrConflict
 		}
 	}

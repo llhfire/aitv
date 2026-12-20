@@ -33,6 +33,8 @@ func (w *Worker) Available(ctx context.Context, kind string) error {
 		}
 		possible := provider.Supports("video_generate")
 		switch kind {
+		case "mediakit":
+			possible = provider.Supports("mediakit")
 		case "drama-studio":
 			possible = possible || provider.Supports("drama_draft")
 		case "ad-skit":

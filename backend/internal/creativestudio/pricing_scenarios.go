@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"infinite-canvas/backend/internal/mediakit"
 	"math"
 	"regexp"
 	"strings"
@@ -44,19 +45,20 @@ type ScenarioPriceInput struct {
 }
 
 type ScenarioPriceView struct {
-	ScenarioKey    string    `json:"scenarioKey"`
-	Category       string    `json:"category"`
-	Label          string    `json:"label"`
-	StageRef       string    `json:"stageRef"`
-	Credits        int64     `json:"credits"`
-	CostFen        int64     `json:"costFen"`
-	BillingUnit    string    `json:"billingUnit"`
-	Enabled        bool      `json:"enabled"`
-	Version        int64     `json:"version"`
-	UpdatedBy      string    `json:"updatedBy"`
-	UpdatedAt      time.Time `json:"updatedAt"`
-	Configured     bool      `json:"configured"`
-	GrossMarginPct float64   `json:"grossMarginPct"`
+	FixedBillingUnit bool      `json:"fixedBillingUnit,omitempty"`
+	ScenarioKey      string    `json:"scenarioKey"`
+	Category         string    `json:"category"`
+	Label            string    `json:"label"`
+	StageRef         string    `json:"stageRef"`
+	Credits          int64     `json:"credits"`
+	CostFen          int64     `json:"costFen"`
+	BillingUnit      string    `json:"billingUnit"`
+	Enabled          bool      `json:"enabled"`
+	Version          int64     `json:"version"`
+	UpdatedBy        string    `json:"updatedBy"`
+	UpdatedAt        time.Time `json:"updatedAt"`
+	Configured       bool      `json:"configured"`
+	GrossMarginPct   float64   `json:"grossMarginPct"`
 }
 
 type scenarioDefinition struct {
@@ -92,6 +94,13 @@ var scenarioDefinitions = []scenarioDefinition{
 	{"commerce.final_render", "commerce", "带货成片渲染", "local_compose", "per_call", 10, 25},
 }
 
+func init() {
+	for _, t := range mediakit.Catalog() {
+		if !t.IsWorkflow() {
+			scenarioDefinitions = append(scenarioDefinitions, scenarioDefinition{ScenarioKey: mediakit.PriceKey(t.ID), Category: "toolbox", Label: "视频 · " + t.Label, BillingUnit: "per_call"})
+		}
+	}
+}
 func findScenarioDefinition(key string) (scenarioDefinition, bool) {
 	for _, def := range scenarioDefinitions {
 		if def.ScenarioKey == key {
@@ -138,19 +147,20 @@ func scenarioGrossMarginPct(credits, costFen, creditYuanRate int64) float64 {
 
 func buildScenarioView(row ScenarioPrice, configured bool, creditYuanRate int64) ScenarioPriceView {
 	return ScenarioPriceView{
-		ScenarioKey:    row.ScenarioKey,
-		Category:       row.Category,
-		Label:          row.Label,
-		StageRef:       row.StageRef,
-		Credits:        row.Credits,
-		CostFen:        row.CostFen,
-		BillingUnit:    row.BillingUnit,
-		Enabled:        row.Enabled,
-		Version:        row.Version,
-		UpdatedBy:      row.UpdatedBy,
-		UpdatedAt:      row.UpdatedAt,
-		Configured:     configured,
-		GrossMarginPct: scenarioGrossMarginPct(row.Credits, row.CostFen, creditYuanRate),
+		ScenarioKey:      row.ScenarioKey,
+		Category:         row.Category,
+		Label:            row.Label,
+		StageRef:         row.StageRef,
+		Credits:          row.Credits,
+		CostFen:          row.CostFen,
+		BillingUnit:      row.BillingUnit,
+		FixedBillingUnit: strings.HasPrefix(row.ScenarioKey, "mediakit."),
+		Enabled:          row.Enabled,
+		Version:          row.Version,
+		UpdatedBy:        row.UpdatedBy,
+		UpdatedAt:        row.UpdatedAt,
+		Configured:       configured,
+		GrossMarginPct:   scenarioGrossMarginPct(row.Credits, row.CostFen, creditYuanRate),
 	}
 }
 
@@ -188,7 +198,7 @@ func (s *Store) ListScenarioPrices(ctx context.Context, actorID string) ([]Scena
 			Credits:     def.Credits,
 			CostFen:     def.CostFen,
 			BillingUnit: def.BillingUnit,
-			Enabled:     true,
+			Enabled:     !strings.HasPrefix(def.ScenarioKey, "mediakit."),
 		}, false, settings.CreditYuanRate))
 	}
 	for _, row := range rows {
@@ -245,6 +255,9 @@ func (s *Store) SaveScenarioPrice(ctx context.Context, actorID string, in Scenar
 	if billingUnit == "" {
 		billingUnit = "per_call"
 	}
+	if strings.HasPrefix(key, "mediakit.") && (!hasDef || stageRef != "" || billingUnit != "per_call" || category != "toolbox") {
+		return nil, ErrInvalid
+	}
 	if !validBillingUnit(billingUnit) {
 		return nil, ErrInvalid
 	}
@@ -264,7 +277,7 @@ func (s *Store) SaveScenarioPrice(ctx context.Context, actorID string, in Scenar
 		if lookup != nil && !errors.Is(lookup, gorm.ErrRecordNotFound) {
 			return lookup
 		}
-		enabled := true
+		enabled := !strings.HasPrefix(key, "mediakit.")
 		if exists {
 			enabled = old.Enabled
 		}
