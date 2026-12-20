@@ -1,5 +1,12 @@
 # 运行、数据备份与故障恢复
 
+## 接管前的运行边界
+
+- 先确认实际部署采用独立发布目录与 systemd，还是 `deploy/docker-compose.prod.yml`。两套方式的进程、挂载和回滚步骤不同。历史运行记录不能替代现场清点。
+- 直接运行创意预览时 `-oneclick-worker` 默认关闭。正式 Compose 入口默认打开一键队列消费。演练必须显式关闭并隔离其他进程与外部模型出口。仅停一个实例不足以阻止其他实例取单。
+- [发布目录清理](../../deploy/maintenance/retention.md)只适用于对应的单机部署。按最新五个完整版本加受保护版本保留，实际可能多于五个。定时器每小时检查，部署和清理共用发布锁。先预演，核对当前服务、回滚指针及磁盘余量。对象存储、数据库、上传素材和备份另有生命周期。代码存在不代表目标机启用了定时器。
+- 已知生成任务的上游 ID 只用于原任务查询。复核中断可能没有请求回执，先按[故障分流表](production-flow.md)处理。下文“零重复提交”仅适用于满足取回条件的生成步骤。
+
 本文以 `backend/cmd/creative-preview/main.go`、`backend/cmd/media-worker/` 与 `backend/internal/creativepreview/` 当前实现为准。部署速查与生产编排见 [`deploy/README.md`](../../deploy/README.md)；上线前未完成项见 [validation.md](validation.md)。
 
 ## 1. 本机开发与预览

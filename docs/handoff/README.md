@@ -1,10 +1,20 @@
-# BeefTV 创意 SaaS 工作台：源码与运维交接
+# BeefTV 创意 SaaS 工作台交接入口
 
-本项目是以 BeefTV 为基础的 **商用 AI 创作 + 达人带货 SaaS 工作台**，包含独立创意工作台（`/studio/*`、`/tasks`、`/library`）、运营管理后台（`/admin/*`）、双轨账号与邀请码注册、企业入驻申请、推广员工作台、积分流水、移动端 H5 自适应壳、模型渠道/目录/分阶段定价、达人带货四阶段工作台、创作工具箱，以及 PostgreSQL + Caddy + Media Worker 的生产部署编排。分支 `feat/long-video-studio-admin-attention` 已包含阶段五与阶段六提交（阶段六见 [changes.md](changes.md) 阶段六），并已合并时间线导出修复、带货编辑/分享与参考广告命中片段编辑分支，发布 `20261219-hit-edit-merge` 到目标环境；具体提交与发布时点见 [validation.md](validation.md) 1.2/1.3/1.6/1.7，目标环境实际运行配置仍以线上运行检查为准。
+**本次交接以本地 `main` 为准。** 三份开发工作区的代码已经合并，业务代码基线为 `fd82ec0d`，交接文档随后提交。此版本未推送、未发布。远端旧版、历史线上验收、当前源码和隔离实验分别记录。接手时请使用本次交付的 Git 包或本地 `main`，不要仅克隆旧远端。
 
-- 代码仓库：<REPO_URL>（或使用本地 `git remote`），当前分支 `feat/long-video-studio-admin-attention`；阶段六及此前提交已推送至远端，远端具体提交以 `git log` 为准。
+本项目面向创意制作、达人带货和运营管理。SaaS 服务从 `backend/cmd/creative-preview` 启动，画布、助手、素材库和多轨时间线共用 BeefTV 能力。根目录快速开始主要面向通用工作台。接管本项目请先读本目录。
+
+## 接手顺序
+
+1. **负责人**先读[接管清单](takeover.md)，确定代码、数据、账号、授权和运维的移交人，逐项留存证据。线上账务未决项须另行保密交接。
+2. **研发**按[合并验收记录](integration.md)复跑无付费检查，再读[一键复刻与视频处理](production-flow.md)和[架构图](architecture.md)。本机先关闭队列消费。
+3. **测试与产品**对照[功能清单](feature-inventory.md)和[未验收能力](acceptance.md)。逐项记录版本、素材、费用、预期、实测和结论。
+4. **运维**先确认实际部署拓扑，再核对[备份与恢复](operations.md)、[迁移](migration.md)和[部署模板](../../deploy/README.md)。恢复到隔离环境后才评估切换。
+
+> 重点风险是视觉复核收到响应但尚未保存时进程退出。已生成的片段可能存在，任务历史却不完整。此时禁止批量重排或以超时为由重提。先查原回执和账务，详见[异常处理](production-flow.md)。
+
 - 运行数据（数据库备份、`.settings-key`、TOS 凭据、模型上游密钥、第三方 Token 等）不在 Git 中，须通过离线安全渠道交接（见下文清单）。
-- 许可口径：本项目已获商业合规授权，第三方开源侧车许可边界详见 [`deploy/README.md`](../../deploy/README.md) 与 [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md)。
+- 商业授权与素材使用范围须由移交双方核对书面凭据。第三方开源侧车说明见 [`deploy/README.md`](../../deploy/README.md) 与 [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md)。
 - 本文档不记录任何本机私有路径、真实密钥、个人姓名、内部账号或机器专属信息；统一使用 `<DATA_ROOT>`、`<REPO_ROOT>`、`creative.localhost`、`example.com` 等占位。
 
 ## 文档地图
@@ -28,7 +38,11 @@
 - 插件与第三方协议：[第三方 API 总览](../content/docs/plugins/third-party-api.mdx)
 - 仓库根说明：[README](../../README.md)、[快速开始](../../QUICKSTART.md)、[第三方声明](../../THIRD_PARTY_NOTICES.md)、[LICENSE](../../LICENSE)
 
-## 阶段六改动速览（已提交并部署）
+## 历史发布记录
+
+以下小节保留早期里程碑。当时的发布结论只适用于当时运行的版本。
+
+### 阶段六改动速览（已提交并部署）
 
 以下为阶段六已提交改动；行为结论以当前源码与对应测试用例为准。该批改动已推送到远端并在 2026-12-19 更新至目标环境，后续合并发布与生产验收见 [validation.md](validation.md) 1.3/1.6/1.7。完整规则与边界见 [architecture.md](architecture.md) 对应小节与 [changes.md](changes.md) 阶段六。
 
@@ -41,35 +55,35 @@
 - **任务异常提醒**：工作区顶部壳新增 `TaskAlertToast`，定时汇总 `needs_attention` 与 `failed` 任务数量并给出直达 `/tasks` 的入口，按会话可关闭（`web/src/components/creative/task-alert-toast.tsx`）。
 - **组合路径与部署模板现状**：`backend/cmd/creative-preview` 是唯一组合 `internal/creativepreview` 的 SaaS 路径；`deploy/Dockerfile.api`、`deploy/creative-preview-entrypoint.sh` 与 `deploy/docker-compose.prod.yml` 已切换为 `cmd/creative-preview` 生产模板（见 [`deploy/README.md`](../../deploy/README.md)），但仓库 Docker 模板尚未完成本地镜像构建与容器联调；目标环境线上以独立发布包运行 `cmd/creative-preview`（`-prod`），不是通过该 Compose 模板部署；`cmd/server` 仍可独立构建部署。
 
-## 最新合并与生产验证速览（2026-12-19）
+### 历史合并与生产验证速览（2026-12-19）
 
 - **合并发布 `20261219-hit-edit-merge`**：合并 `llhfire/fix-timeline-export-404`（时间线成片导出 404 修复、素材包归档与渲染）、`llhfire/fix-douyin-share-link`（带货分享链接识别、方案内联编辑/预览/TXT·MD 导出、只读分享页）与本分支的参考广告按镜头命中片段异步编辑/3 套自适应带货方案；详见 [changes.md](changes.md) 对应小节与 [validation.md](validation.md) 1.6。
 - **生产全链路测试**：6 个 Pi + WebMCP 子代理并行完成自动化回归、API 烟测、登录态工作区/管理员页面路由渲染、时间线导出/归档/持久化与带货方案生成/编辑/导出/分享/撤销；自动化与核心链路通过，详情、测试残留及待处理项见 [validation.md](validation.md) 1.7 与 [operations.md](operations.md) 3.1/5。
 - **该次发布的生产问题**：生产商品解析 502 `goods_fetch_failed`；仅手动 Brief 无商品时 `generate-plan` 返回 `goods_required` 且无手工商品入口；任务提醒横幅遮挡阶段二底部主按钮；`certificateNote` 未在预览/分享展示；登录页面 `GET /api/assets` 等组合层路由 404；生产 `vision` 阶段 `verified=0` 但 `visionConfigured` 因 `general_text` 回退为 true；反向代理暴露 nginx 版本头；`/studio/reference` 首次导航偏慢；表单字段缺少 `id`/`name`。
 - **仍未验证**：真实付费参考广告命中片段编辑、带货 `generate-slot`/`render` 付费链路、移动端 H5 真机视觉、企业入驻/邀请码/推广员/积分流水写入操作、短信/微信/电商回调与画布图文音视频付费生成。
 
-## 带货修复版（已部署，手填流程通过线上验收）
+### 带货修复版（已部署，手填流程通过线上验收）
 
 带货支持手填 Brief、商品名称或核心卖点后生成脚本。商品解析补充脱敏诊断和失败分类，此前生产测试中的视频分享短链返回 502，实测应用机连接 TikHub 超时。工作区任务提醒改用页面内横幅。视觉阶段验证与工具箱剧本拆解的可用模型分开显示。详见 [带货与工具箱](commerce-and-toolbox.md) 和 [运维排查](operations.md)。
 
 上一版 `20261219-commerce-efe2f2ced930` 已完成带货流程验收。服务、数据库、静态资源和未登录页面已验证。生产已验证手填 Brief、生成脚本、选择版本、进入镜头编排和刷新恢复。验证范围见 [验证记录](validation.md) 1.8。
 
-## 商城商品查询（已部署）
+### 商城商品查询（当时已部署）
 
 商品查询版 `20261219-product-ba0438ec4a46`。抖音商城商品短链、商品链接和商品 ID 只需 JustOneAPI。视频或笔记中的挂车商品还需 TikHub。无法识别的短链会提示重新分享或输入商品 ID。商品解析成功后会保存到当前项目，重新打开可查看原分享文案、商品名称和已导入图片。真实查询和浏览器测试范围见 [验证记录](validation.md) 1.9、1.10。
 
-## 参考广告视觉阶段
+### 参考广告视觉阶段
 
 生产「图片识别」已绑定 `qwen4-max`，已通过模型目录验证和合成视频抽帧识别。当前版本 `20261219-prompt-011d496de0be` 已上线编辑提示词优化与报价片段预览。29 秒真实广告制作完成，主体包装有替换，部分镜头与字幕仍有改动。详见 [验证记录](validation.md) 1.11、1.12。
 
-## Day-1 快速开始
+## 首日构建与隔离启动
 
 ### 1. 环境前置
 
 | 依赖 | 要求 | 说明 |
 | --- | --- | --- |
 | Go | 1.26（以 `backend/go.mod` 为准） | `creative-preview`、`media-worker`、`server` 统一使用 |
-| Bun | 与 `web/bun.lock` 匹配 | 前端安装、测试、构建；仓库不使用 pnpm/npm 锁文件 |
+| Bun | 建议 1.4.2，与部署镜像一致 | 前端与助手安装、测试、构建。Bun 1.3.14 无法读取助手锁文件，勿重写锁文件 |
 | Node.js | 22+（生产镜像用 Node 24） | 内置 `agent-host/` 的 pi SDK 运行时 |
 | FFmpeg / ffprobe | 建议完整版；字幕烧录需 `subtitles` 或 `ass` 滤镜与中文字体 | macOS 本地缺少 libass 时带货字幕自动降级为不烧录（`BurnedSubs=false`）；生产由 `Dockerfile.media-worker` 提供 libass9 + `fonts-noto-cjk` |
 | PostgreSQL 16 | 可选，仅生产/验收 `-database-url` 时使用 | 本地单机预览默认 SQLite |
@@ -78,8 +92,11 @@
 ### 2. 克隆与构建
 
 ```bash
-git clone <REPO_URL>
+# 仅在收到离线 Git 包时执行。已有完整本地 main 可从仓库根目录开始。
+git clone -b main ./BeefTV-main.bundle aitv
 cd aitv
+git merge-base --is-ancestor fd82ec0d HEAD
+(cd agent-host && bun install --frozen-lockfile)
 
 # 前端构建
 cd web
@@ -88,8 +105,11 @@ bun run build
 
 # 后端构建（产物放在仓库外或按需指定构建目录）
 cd ../backend
-go build -o "<BUILD_ROOT>/creative-preview" ./cmd/creative-preview
-go build -o "<BUILD_ROOT>/media-worker" ./cmd/media-worker
+mkdir -p ../.local/bin ../.local/cache/go-build
+export GOCACHE="$PWD/../.local/cache/go-build"
+export BUILD_ROOT="$PWD/../.local/bin"
+go build -o "$BUILD_ROOT/creative-preview" ./cmd/creative-preview
+go build -o "$BUILD_ROOT/media-worker" ./cmd/media-worker
 ```
 
 ### 3. 准备数据目录与配置
@@ -106,7 +126,7 @@ go build -o "<BUILD_ROOT>/media-worker" ./cmd/media-worker
 
 当前仓库**没有公开的 HTTP 注册管理员入口，也没有独立的首次管理员 CLI**；`creativestudio.Store.BootstrapAdmin(ctx, username, password)` 只在空账号表时创建首个 `admin` 账号（写入 `creative_bootstrap_guard` 防重复）。因此首次上线按以下任一方式：
 
-1. **推荐**：直接从离线交接包恢复既有账号库（SQLite 的 `accounts.sqlite` 或生产 PostgreSQL 备份），沿用已存在的管理员账号。
+1. **推荐**：从单独受控移交的备份恢复既有账号库（SQLite 的 `accounts.sqlite` 或 PostgreSQL 备份），先在隔离环境核验原管理员权限。源码交接包不含该备份。
 2. **全新环境**：由接手开发者在模块内写一个**一次性内部工具**，打开目标数据库（`creativestudio.NewStore(db)`，先 `Migrate()`）并调用 `BootstrapAdmin`，密码至少 6 位；登录验证后立即删除该工具，**不要**把初始化能力暴露为公网路由。全新 PostgreSQL 模式同样需要这一步。
 
 管理员创建后，登录入口为站点根路径 `/`（未登录时显示内置的登录/注册页）；登录成功且已挂载前端时自动跳转 `/canvas`。管理员侧栏会出现「运营后台」，或直接访问 `/admin`（默认进入 `/admin/analytics`），在「企业与邀请码」中签发邀请码、创建用户/企业并配置模型与定价。
@@ -114,11 +134,12 @@ go build -o "<BUILD_ROOT>/media-worker" ./cmd/media-worker
 ### 5. 启动本机预览（SQLite）
 
 ```bash
-"<BUILD_ROOT>/creative-preview" \
+"$BUILD_ROOT/creative-preview" \
   -root "<DATA_ROOT>" \
   -host creative.localhost -port 8894 \
   -origin "http://creative.localhost:8894" \
   -canvas-dist "<REPO_ROOT>/web/dist" \
+  -agent-host-dir "<REPO_ROOT>/agent-host" \
   -tos-env-file "<PRIVATE_CONFIG_DIR>/tos.env" \
   -oneclick
 ```

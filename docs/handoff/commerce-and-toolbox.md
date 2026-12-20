@@ -1,5 +1,11 @@
 # 达人带货与创作工具箱手册
 
+## 本地 main 新增视频处理
+
+从 `/studio/tools` 进入，查看 `GET /api/oneclick/jobs/media-tools` 返回的目录、参数、价格与可用性。参考广告入口可把选中的原片带入拍摄方案工具。助手操作 `media.video_plan` 只准备参数。制作前仍需核对素材归属、外部配置和对应动作报价。任务中心按 `mediakit` 筛选，打开详情查看结果。画面价签和口播比对只作人工复核提示。基础动作清单见[功能清单第九节](feature-inventory.md#mediakit)，验收见[待验收清单](acceptance.md)。
+
+接手达人项目时，先选用已授权的测试商品，记录解析来源和保存后的项目，再关闭并重新打开项目。核对商品标题、图片、用户修改和方案。商城详情与视频挂车解析使用不同接口。检查失败时先区分链接类型、外部接口配置、传输异常和项目保存。请勿用重复付费生成代替保存检查。
+
 适用代码：`backend/internal/commerce/`、`backend/internal/mediatools/`、`backend/internal/creativepreview/{commerce_*,tools_api}.go`、`web/src/pages/creative/{creative-commerce*,commerce-*,creative-toolbox,toolbox-*}.tsx`。
 
 ## 1. 达人带货四阶段工作台

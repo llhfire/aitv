@@ -1,5 +1,18 @@
 # 系统架构与功能入口
 
+## 合并版关键路径
+
+| 责任 | 首查位置 | 实际边界 |
+| --- | --- | --- |
+| 页面与费用确认 | `web/src/pages/creative/ad-reference-studio.tsx`、`components/creative/creative-quote-modal.tsx` | 页面持有本次上限，服务端在事务内校验，任务状态由服务端返回 |
+| 创意业务装配 | `backend/cmd/creative-preview/oneclick.go`、`internal/oneclick/http.go` | 进程内装配模型、计费、素材、视觉检测、合成和队列 |
+| 按镜头制作 | `replica_plan.go`、`replica_speech.go`、`executor_replica.go` | 同一报价锁定原片时间线。普通片段、口播、定帧和直通分别处理 |
+| 云视频工具 | `internal/mediakit`、`internal/oneclick/media_*.go`、`internal/operations/media_video_plan.go` | 目录、参数、动作价格与真实提交分开。助手生成草稿 |
+| 达人剪辑 | `internal/commerce`、`internal/creativepreview/commerce_*.go`、`web/src/pages/creative/commerce-edl.ts` | 商品、方案和时间线属于项目。对照原素材起止位置及字幕偏移 |
+| 队列与恢复 | `worker.go`、`worker_quoted.go`、`recover_known.go`、`replica_recovery.go` | 生成回执与视觉判词是两类证据。跨版本清点和视觉检查点尚处实验阶段 |
+
+表中省略的 Go 路径以前缀 `backend/` 或 `backend/internal/oneclick/` 补全，前端路径以 `web/src/` 补全。详见[执行路径](production-flow.md)。
+
 ## 总体架构
 
 ```mermaid
